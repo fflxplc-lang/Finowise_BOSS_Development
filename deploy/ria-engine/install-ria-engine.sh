@@ -56,5 +56,6 @@ curl -fs -H "X-Ria-Engine-Token: $TOKEN" "http://127.0.0.1:$PORT/health" >/dev/n
 
 # the BOSS service reads app.env at start: restart it so Node has the token
 BOSS_SVC=$( [ "$U" = finowise-test ] && echo finowise-test || ( [ "$U" = finowise ] && echo finowise || echo "$U" ) )
-if systemctl list-unit-files | grep -q "^$BOSS_SVC.service"; then systemctl restart "$BOSS_SVC"; echo "restarted $BOSS_SVC"; else echo "restart the BOSS service for $U yourself so it reads RIA_ENGINE_TOKEN"; fi
+# (systemctl cat, not "list-unit-files | grep -q": under pipefail an early-exiting grep made that test fail)
+if systemctl cat "$BOSS_SVC" >/dev/null 2>&1; then systemctl restart "$BOSS_SVC"; echo "restarted $BOSS_SVC"; else echo "restart the BOSS service for $U yourself so it reads RIA_ENGINE_TOKEN"; fi
 echo "done. RIA AI uses the engine as soon as /api/ria/engine/health answers for a signed-in user."
