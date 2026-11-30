@@ -60284,8 +60284,10 @@ function aiReportFileName(rep, ext){
   return String(rep.title||'BOSS report').replace(/[^\w\d \-]+/g,'').trim().replace(/\s+/g,'_').slice(0,60)
     + '_' + new Date().toISOString().slice(0,10) + '.' + ext;
 }
-function aiDownloadReport(fmt){
-  const rep = ai.report;
+function aiDownloadReport(fmt, ti){
+  /* the report of that answer (or, called without one, the latest answer that has a report) */
+  const own = ti != null && ai.turns[ti] ? ai.turns[ti].report : null;
+  const rep = own || ((ai.turns.slice().reverse().find(t=>t.report && t.report.total) || {}).report) || null;
   if(!rep) return;
   const tables = aiReportTables(rep);
   const note = aiReportFooterNote(rep);
@@ -60465,7 +60467,6 @@ function aiDrawPanel(){
             </div>`}
         ${ai.busy && !ai.turns.some(t=>t.live)? `<div class="ai-turn ai-bot"><div class="ai-bubble ai-thinking"><span class="ai-dots" aria-hidden="true"><i></i><i></i><i></i></span>${esc(ai.phase || 'RIA AI is thinking')}</div></div>`:''}
         ${ai.error? `<div class="ai-turn ai-bot"><div class="ai-bubble ai-err">${esc(ai.error)}</div></div>`:''}
-        ${ai.report? aiReportCardHtml(ai.report) : ''}
       </div>
       ${sel? `<div class="ai-sel">
           <div class="ai-sel-head"><b>Selected text</b>
@@ -60719,19 +60720,21 @@ async function aiRunReport(q){
   }
   const built = aiBuildReport(parsed.spec);
   if(built.error) return {error: built.error};
-  ai.report = built;
   const lines = ['Built from BOSS records: ' + built.total + ' ' + built.sourceLabel.toLowerCase()
     + ', ' + built.period + '.'];
   if(built.summary && built.summary.groups.length)
     lines.push('Grouped by ' + built.summary.groupBy.join(' and ') + ' — ' + built.summary.groups.length + ' group(s).');
   if(parsed.dropped && parsed.dropped.length)
     lines.push('BOSS has no column called ' + parsed.dropped.join(', ') + ', so it was left out rather than guessed at.');
-  if(!built.total) lines.push('Nothing matched. Either there is nothing in that period, or the filter is too narrow.');
+  if(!built.total){
+    lines.push('Nothing matched, so there is nothing to download. Either there is nothing in that period, or the filter is too narrow.');
+    if(/\breview/i.test(q) && /review/i.test(built.sourceLabel || '')) lines.push('This read the RMS Reviews records. For a client\'s **portfolio review**, name the client ("<client> ka portfolio review report") or upload their holding statement with 📎.');
+  }
   if(built.notes) lines.push('Assumption: ' + built.notes);
-  ai.turns.push({role:'assistant', content: lines.join('\n')});
+  ai.turns.push({role:'assistant', content: lines.join('\n'), report: built.total ? built : null});
   return {};
 }
-function aiReportCardHtml(rep){
+function aiReportCardHtml(rep, ti){
   const t = aiReportTables(rep);
   const first = t[0];
   return `<div class="ai-report">
@@ -60743,7 +60746,7 @@ function aiReportCardHtml(rep){
     </div>${first.rows.length>12? `<div class="small-note" style="margin:0 0 8px">Showing 12 of ${first.rows.length}. Every row is in the download.</div>`:''}`
       : `<div class="small-note" style="margin:0 0 8px">Nothing matched, so the download would be empty.</div>`}
     <div class="row" style="gap:6px;flex-wrap:wrap">
-      ${['xlsx','csv','pdf','docx'].map(f=>`<button class="btn sm ${f===rep.format?'':'ghost'}" onclick="aiDownloadReport('${f}')">${f.toUpperCase()}</button>`).join('')}
+      ${['xlsx','csv','pdf','docx'].map(f=>`<button class="btn sm ${f===rep.format?'':'ghost'}" onclick="aiDownloadReport('${f}', ${ti == null ? 'null' : ti})">${f.toUpperCase()}</button>`).join('')}
       <button class="btn sm ghost" onclick="aiPrefill('Change the report: ')">Change it</button>
     </div>
   </div>`;
@@ -61656,8 +61659,10 @@ function bossTurnFoot(t){
   const sd = typeof riaSopDocsFor === 'function' ? riaSopDocsFor(t).map(s=>`<button class="quick-chip ria-act" onclick="riaSopView('${esc(s.id)}')">📄 View Visual SOP Guide (Read-Only) — ${esc(s.title)}</button>`).join('') : '';
   /* the matched SOP's own visual guide, inline (riaSopMount puts the drawn viewer in this slot after every redraw) */
   const sv = t.sopInline && t.sopDoc ? `<div class="ria-sopi-slot" data-sop="${esc(t.sopDoc)}" data-ti="${ti}"></div>` : '';
-  if(sv && !(cl || sp || op || ch || mk || chs || ex || sd)) return sv;
-  return (cl || sp || op || ch || mk || chs || ex || sd) ? `${sv}${mk}${ch}${chs}${gov}${ex}<div class="ai-acts" style="flex-wrap:wrap">${op}${pdf}${cl}${sd}</div>${sp}` : '';
+  /* a built report belongs to the answer that built it — never pinned under later answers */
+  const rc = t.report && t.report.total ? aiReportCardHtml(t.report, ti) : '';
+  if(sv && !(cl || sp || op || ch || mk || chs || ex || sd || rc)) return sv;
+  return (cl || sp || op || ch || mk || chs || ex || sd || rc) ? `${sv}${rc}${mk}${ch}${chs}${gov}${ex}<div class="ai-acts" style="flex-wrap:wrap">${op}${pdf}${cl}${sd}</div>${sp}` : '';
 }
 
 /* =====================================================================
@@ -65764,9 +65769,11 @@ function riaUpAnswer(q){
    calculation do", "10 year projection aur protection checklist do") are answered from the client's positions with the same research,
    workbook and Executive PDF. Only the questions that are plainly these diagnostics are taken here; "tax harvesting for X" alone keeps
    its portfolio-intelligence answer. */
+/* "review report", "portfolio review", "diagnostic": a client's Executive Portfolio Diagnostic when a client is named or in focus — not the RMS Reviews list */
+const RIA_REVIEW_REPORT = /\bportfolio\s+review\b|\breview\s+report\b|\bdiagnostic\w*\b|\bexecutive\s+(?:summary|report|pdf)\b/i;
 function riaDiagClientFor(q){
   const t = String(q || '');
-  if(!riaDiagFocus(t) || !/\b(clutter|micro\w*|chote|chhote|tail|drift|ltcg|protection|checklist)\b|target allocation|current vs target/i.test(t)) return null;
+  if(!RIA_REVIEW_REPORT.test(t) && (!riaDiagFocus(t) || !/\b(clutter|micro\w*|chote|chhote|tail|drift|ltcg|protection|checklist)\b|target allocation|current vs target/i.test(t))) return null;
   if(typeof bossClientsNamedIn !== 'function') return null;
   const named = bossClientsNamedIn(t);
   const ctx = typeof aiContextOf === 'function' ? aiContextOf() : ai.context;
