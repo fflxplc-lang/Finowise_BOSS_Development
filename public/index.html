@@ -15,6 +15,7 @@
      their dashboards and the SIPs page. Its own file because it is a
      module of its own; it only defines functions, and BOSS calls them. -->
 <script src="/multi-asset.js"></script>
+<script src="/boss-calls.js" defer></script>
 <!-- The Live AUM book: one calculation for the Dashboard and for RIA AI's
      total AUM (the server require()s the same file). -->
 <script src="/book-aum.js"></script>
@@ -2690,6 +2691,62 @@ tr.alloc-sub td{font-weight:700;background:var(--soft)}
 @media (max-width:700px){ .cg-help{width:34px;height:34px;flex-basis:34px} }
 @media (max-width:700px){ .cg-step{grid-template-columns:22px 1fr} .cg-num{width:22px;height:22px;font-size:11px} }
 
+
+/* ---- calls & meetings ---- */
+.chat-tabs{display:flex;gap:4px;padding:0 12px 8px}
+.chat-tabs button{flex:1;border:1px solid var(--line);background:var(--bg);border-radius:var(--pill);padding:5px 6px;font-size:12px;cursor:pointer;color:var(--text)}
+.chat-tabs button.on{background:var(--navy);color:#fff;border-color:var(--navy)}
+.call-rings{position:fixed;top:70px;right:16px;display:flex;flex-direction:column;gap:8px;z-index:10002}
+.call-ring{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-left:4px solid var(--ok);border-radius:14px;box-shadow:var(--shadow-lift);padding:10px 12px;width:340px;max-width:calc(100vw - 32px);animation:callPulse 1.6s infinite}
+@keyframes callPulse{0%,100%{box-shadow:var(--shadow-lift)}50%{box-shadow:0 0 0 6px rgba(4,120,87,.18),var(--shadow-lift)}}
+.call-btn{position:relative;border:0;border-radius:var(--pill);min-width:44px;height:44px;padding:0 12px;font-size:18px;cursor:pointer;background:rgba(255,255,255,.14);color:#fff}
+.call-ring .call-btn,.call-pre+div .call-btn,#meetPrejoin .call-btn{background:var(--bg);color:var(--text);border:1px solid var(--line)}
+.call-btn.ok{background:var(--ok)!important;color:#fff!important;border:0!important}
+.call-btn.end{background:#DC2626!important;color:#fff!important;border:0!important;font-size:14px;font-weight:700}
+.call-btn.off{background:rgba(220,38,38,.85);color:#fff}
+.call-btn.on{background:#fff;color:#111}
+.call-btn .count{position:absolute;top:-2px;right:-2px;background:var(--gold);color:#fff;border-radius:9px;font-size:10px;min-width:16px;height:16px;line-height:16px}
+.call-stage{position:fixed;inset:0;z-index:10001;background:#0F172A;color:#fff;display:flex;flex-direction:column}
+.call-stage.min{inset:auto 16px 16px auto;width:320px;height:240px;border-radius:16px;overflow:hidden;box-shadow:var(--shadow-lift)}
+.call-stage.min .call-bar,.call-stage.min .call-side{display:none}
+.call-stage.min .call-grid{grid-template-columns:1fr!important}
+.call-stage.min .call-tile:not(.speaking):not(.spot){display:none}
+.call-stage.min .call-grid:not(:has(.speaking)):not(:has(.spot)) .call-tile:first-child{display:flex}
+.call-head{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 16px}
+.call-status{font-size:12px;opacity:.8}
+.call-mini{border:0;background:rgba(255,255,255,.14);color:#fff;border-radius:8px;padding:4px 10px;cursor:pointer;font-size:15px}
+.call-body{flex:1;display:flex;min-height:0}
+.call-grid{flex:1;display:grid;gap:10px;padding:10px 16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));grid-auto-rows:minmax(160px,1fr);align-content:center;overflow:auto}
+.call-grid[data-count="1"]{grid-template-columns:1fr}
+.call-grid[data-count="2"]{grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))}
+.call-grid.presenting{grid-template-columns:3fr 1fr;grid-auto-rows:minmax(120px,auto)}
+.call-grid.presenting .call-tile.spot{grid-row:span 4;min-height:60vh}
+.call-tile{position:relative;background:#1E293B;border-radius:14px;overflow:hidden;display:flex;align-items:center;justify-content:center;min-height:160px;border:3px solid transparent;transition:border-color .15s}
+.call-tile.speaking{border-color:#22C55E}
+.call-tile video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:none;background:#000}
+.call-tile.spot video{object-fit:contain}
+.call-tile.has-video video{display:block}
+.call-tile.has-video .call-face{display:none}
+.call-name{position:absolute;left:8px;bottom:8px;background:rgba(0,0,0,.55);padding:3px 8px;border-radius:8px;font-size:12.5px;max-width:calc(100% - 16px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.call-side{width:0;overflow:hidden;background:var(--card);color:var(--text);transition:width .15s}
+.call-stage.side-open .call-side{width:340px;padding:12px;overflow-y:auto;display:flex;flex-direction:column;gap:6px}
+.call-chat-msgs{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:3px;min-height:120px}
+.call-chat-msgs .chat-bubble{max-width:90%}
+.call-side textarea{flex:1;resize:none;border:1px solid var(--line);border-radius:14px;padding:6px 10px;font:inherit;background:var(--bg);color:var(--text)}
+.call-bar{display:flex;justify-content:center;gap:8px;padding:12px;flex-wrap:wrap;background:rgba(0,0,0,.25)}
+.call-perm{position:fixed;top:12px;left:50%;transform:translateX(-50%);background:var(--navy);color:#fff;padding:10px 16px;border-radius:12px;z-index:10003;box-shadow:var(--shadow-lift);font-size:13px}
+.call-waiting{position:fixed;inset:0;background:rgba(15,23,42,.6);display:flex;align-items:center;justify-content:center;z-index:10002}
+.call-waiting-card{background:var(--card);border-radius:16px;padding:24px;text-align:center;max-width:360px;box-shadow:var(--shadow-lift)}
+.call-pre{position:relative;background:#0F172A;border-radius:12px;overflow:hidden;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center}
+.call-pre video{width:100%;height:100%;object-fit:cover}
+.call-pre-off{position:absolute;color:#fff;font-size:14px}
+@media (max-width:700px){
+  .call-stage.side-open .call-side{position:absolute;inset:56px 0 76px 0;width:auto}
+  .call-grid{grid-template-columns:1fr 1fr;padding:6px;gap:6px}
+  .call-grid[data-count="1"],.call-grid[data-count="2"]{grid-template-columns:1fr}
+  .call-grid.presenting{grid-template-columns:1fr}
+  .call-btn{min-width:40px;height:40px;padding:0 8px}
+}
 /* ---- internal chat ---- */
 .chat-wrap{display:grid;grid-template-columns:320px 1fr;height:calc(100vh - 205px);min-height:440px;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
 .chat-wrap.info-open{grid-template-columns:320px 1fr 300px}
@@ -36414,7 +36471,11 @@ function navigate(view, arg){
   // A chat link (a notification, a search result) opens that conversation.
   if(view==='chat' && arg && typeof arg === 'string'){
     CHAT.open = arg; CHAT.mobileThread = true; CHAT.reply = null; CHAT.edit = null;
-    if(!CHAT.msgs[arg]) chatLoadMessages(arg).then(()=>{ chatMarkRead(arg); chatRedraw(); chatScrollBottom(); }).catch(()=>{});
+    if(typeof CALL !== 'undefined') CALL.tabView = 'chats';
+    // A conversation this page has not heard of yet (just started from elsewhere): fetch it first.
+    if(!CHAT.convs[arg]) chatApi('GET', '/conversations/' + encodeURIComponent(arg)).then(r=>{ chatTakePeople(r.people); chatTakeConv(r.conversation); return chatLoadMessages(arg); })
+      .then(()=>{ chatMarkRead(arg); if(currentView === 'chat') render(); chatScrollBottom(); }).catch(()=>{});
+    else if(!CHAT.msgs[arg]) chatLoadMessages(arg).then(()=>{ chatMarkRead(arg); chatRedraw(); chatScrollBottom(); }).catch(()=>{});
     else setTimeout(()=>chatMarkRead(arg), 0);
   }
   if(view==='cms'){
@@ -36651,7 +36712,7 @@ function chatPerson(id){ return CHAT.people[id] || {name: teamName(id) !== '—'
 function chatName(id){ return id === CHAT.me ? 'You' : chatPerson(id).name; }
 function chatConvTitle(c){
   if(!c) return '';
-  if(c.kind === 'group') return c.name || 'Group';
+  if(c.kind !== 'direct') return c.name || 'Group';
   const other = (c.members || []).find(m=>m.id !== CHAT.me);
   return other ? chatPerson(other.id).name : 'Just you';
 }
@@ -36663,7 +36724,7 @@ function chatAvatar(src, name, size, online){
   return `<span class="chat-av" style="width:${size}px;height:${size}px">${img}${online === undefined ? '' : `<i class="chat-dot ${online ? 'on' : ''}"></i>`}</span>`;
 }
 function chatConvAvatar(c, size){
-  if(c.kind === 'group') return chatAvatar(c.photo, c.name || 'G', size);
+  if(c.kind !== 'direct') return chatAvatar(c.photo, c.name || 'G', size);
   const o = chatOther(c); const p = o ? chatPerson(o.id) : {};
   return chatAvatar(p.photo, p.name, size, o ? !!p.online : undefined);
 }
@@ -36712,7 +36773,7 @@ async function chatInit(){
   try {
     const me = await chatApi('GET', '/me');
     CHAT.available = !!me.available; CHAT.admin = !!me.admin; CHAT.why = me.why || '';
-    CHAT.me = me.meId || null; CHAT.canCreateGroups = !!me.canCreateGroups; CHAT.limits = me.limits || {};
+    CHAT.me = me.meId || null; CHAT.canCreateGroups = !!me.canCreateGroups; CHAT.limits = me.limits || {}; CHAT.extras = me.extras || {};
   } catch(e){ CHAT.available = false; CHAT.why = e.message; }
   if(CHAT.available){
     await chatLoadConversations();
@@ -36740,9 +36801,11 @@ function chatConnect(){
   if(CHAT.es) return;
   const es = new EventSource('/api/chat/stream');
   CHAT.es = es;
+  if(window.bossCallsAttach) bossCallsAttach(es);   // calls and meetings (boss-calls.js) share the stream
   const on = (name, fn)=>es.addEventListener(name, e=>{ let d = null; try { d = JSON.parse(e.data); } catch(x){} if(d) fn(d); });
   on('hello', async ()=>{
-    const back = CHAT.connected === false && CHAT.loaded;
+    // Every (re)connection re-reads the list: anything sent while the stream was down is picked up.
+    const back = CHAT.loaded;
     CHAT.connected = true;
     if(back){
       // Back after a gap: read the list again and top up the open thread.
@@ -36824,7 +36887,7 @@ function chatAfterArrival(m, counted){
 function chatNotify(c, m){
   const who = chatPerson(m.from).name;
   const what = m.file ? '📎 ' + m.file.name : String(m.body || '').slice(0, 90);
-  const title = c.kind === 'group' ? (c.name || 'Group') + ' · ' + who : who;
+  const title = c.kind !== 'direct' ? (c.name || 'Group') + ' · ' + who : who;
   let el = document.getElementById('chatToasts');
   if(!el){ el = document.createElement('div'); el.id = 'chatToasts'; el.className = 'chat-toasts'; document.body.appendChild(el); }
   const t = document.createElement('div');
@@ -36897,8 +36960,9 @@ function viewChat(){
           ${CHAT.admin ? `<button class="btn sm ghost" id="chatAdminBtn" onclick="chatOpenAdmin()" title="Chat settings and usage">⚙</button>` : ''}
         </div>
       </div>
-      <input type="search" class="chat-search" id="chatSearch" placeholder="Search" value="${esc(CHAT.search)}" oninput="chatSearchInput(this.value)">
-      <div class="chat-list" id="chatList">${chatListHtml()}</div>
+      ${typeof callTabsHtml === 'function' ? callTabsHtml() : ''}
+      ${(typeof callTabBody === 'function' && callTabBody()) || `<input type="search" class="chat-search" id="chatSearch" placeholder="Search" value="${esc(CHAT.search)}" oninput="chatSearchInput(this.value)">
+      <div class="chat-list" id="chatList">${chatListHtml()}</div>`}
     </aside>
     <section class="chat-main" id="chatMain">${c ? chatThreadShellHtml(c) : `<div class="chat-empty"><div style="font-size:42px">💬</div>
       <div>Choose a chat, or start a new one.</div>
@@ -36922,9 +36986,9 @@ function chatListHtml(){
   if(!ids.length) return `<div class="chat-none">${q ? 'No chats match.' : 'No conversations yet. Start one with “New chat”.'}</div>`;
   return ids.map(id=>{
     const c = CHAT.convs[id], l = c.last;
-    const prev = !l ? (c.kind === 'group' ? 'Group created' : 'No messages yet')
+    const prev = !l ? (c.kind !== 'direct' ? 'Group created' : 'No messages yet')
       : l.deleted ? '🚫 Message deleted' : l.kind === 'system' ? l.body
-      : (c.kind === 'group' || l.from === CHAT.me ? chatName(l.from) + ': ' : '') + (l.file ? '📎 ' + l.file.name + (l.body ? ' — ' + l.body : '') : l.body);
+      : (c.kind !== 'direct' || l.from === CHAT.me ? chatName(l.from) + ': ' : '') + (l.file ? '📎 ' + l.file.name + (l.body ? ' — ' + l.body : '') : l.body);
     const typing = chatTypers(id);
     return `<div class="chat-item ${CHAT.open === id ? 'on' : ''}" data-conv="${esc(id)}" onclick="chatOpen('${esc(id)}')">
       ${chatConvAvatar(c, 40)}
@@ -36946,12 +37010,12 @@ function chatTypers(convId){
   const who = Object.keys(t).filter(id=>Date.now() - t[id] < 4000 && id !== CHAT.me);
   if(!who.length) return '';
   const c = CHAT.convs[convId];
-  return c && c.kind === 'group' ? who.map(id=>chatPerson(id).name.split(' ')[0]).join(', ') + ' typing…' : 'typing…';
+  return c && c.kind !== 'direct' ? who.map(id=>chatPerson(id).name.split(' ')[0]).join(', ') + ' typing…' : 'typing…';
 }
 function chatHeadSub(c){
   const typing = chatTypers(c.id);
   if(typing) return typing;
-  if(c.kind === 'group') return (c.members || []).length + ' members · ' + (c.members || []).filter(m=>m.id !== CHAT.me && chatPerson(m.id).online).length + ' online';
+  if(c.kind !== 'direct') return (c.members || []).length + ' members · ' + (c.members || []).filter(m=>m.id !== CHAT.me && chatPerson(m.id).online).length + ' online';
   const o = chatOther(c);
   return o ? chatLastSeen(chatPerson(o.id)) : '';
 }
@@ -36963,8 +37027,9 @@ function chatThreadShellHtml(c){
         ${chatConvAvatar(c, 38)}
         <div style="min-width:0"><b id="chatHeadTitle">${esc(chatConvTitle(c))}</b><div class="chat-sub" id="chatHeadSub">${esc(chatHeadSub(c))}</div></div>
       </div>
+      ${typeof callHeadButtons === 'function' ? callHeadButtons(c) : ''}
       <button class="btn sm ghost" onclick="chatSearchHere()" title="Search in this chat">🔍</button>
-      <button class="btn sm ghost" onclick="chatToggleInfo()" title="${c.kind === 'group' ? 'Group info' : 'Contact info'}">ⓘ</button>
+      <button class="btn sm ghost" onclick="chatToggleInfo()" title="${c.kind !== 'direct' ? 'Group info' : 'Contact info'}">ⓘ</button>
     </div>
     <div class="chat-msgs" id="chatMsgs" onscroll="chatOnScroll(this)" ondragover="event.preventDefault()" ondrop="chatOnDrop(event)">${chatMessagesHtml(c)}</div>
     <div class="chat-compose" id="chatCompose">
@@ -36992,8 +37057,8 @@ function chatStatusTick(c, m){
   if(!others.length) return `<span class="chat-tick" title="Sent">✓</span>`;
   const read = others.every(x=>(x.readId || 0) >= m.id), delivered = others.every(x=>(x.deliveredId || 0) >= m.id);
   const title = read ? 'Read' : delivered ? 'Delivered' : 'Sent';
-  return `<span class="chat-tick ${read ? 'read' : ''}" data-status="${title.toLowerCase()}" title="${title}${c.kind === 'group' ? ' — click for details' : ''}"
-    ${c.kind === 'group' ? `onclick="chatReceipts(${m.id})"` : ''}>${read || delivered ? '✓✓' : '✓'}</span>`;
+  return `<span class="chat-tick ${read ? 'read' : ''}" data-status="${title.toLowerCase()}" title="${title}${c.kind !== 'direct' ? ' — click for details' : ''}"
+    ${c.kind !== 'direct' ? `onclick="chatReceipts(${m.id})"` : ''}>${read || delivered ? '✓✓' : '✓'}</span>`;
 }
 function chatMessagesHtml(c){
   const list = CHAT.msgs[c.id];
@@ -37008,7 +37073,7 @@ function chatMessagesHtml(c){
     if(m.kind === 'system'){ out += `<div class="chat-system">${esc(m.body)}</div>`; prevFrom = ''; return; }
     const mine = m.from === CHAT.me;
     const p = chatPerson(m.from);
-    const showName = c.kind === 'group' && !mine && prevFrom !== m.from;
+    const showName = c.kind !== 'direct' && !mine && prevFrom !== m.from;
     prevFrom = m.from;
     const reply = m.replyTo && m.replyTo.earlier ? `<div class="chat-quote"><div><i>Reply to an earlier message</i></div></div>`
       : m.replyTo ? `<div class="chat-quote" onclick="chatJump('${esc(c.id)}', ${m.replyTo.id})"><b>${esc(chatName(m.replyTo.from))}</b>
@@ -37024,7 +37089,7 @@ function chatMessagesHtml(c){
         ${canEdit && m.kind === 'text' || canEdit && m.body ? `<button title="Edit" onclick="chatStartEdit(${m.id})">✎</button>` : ''}
         <button title="Delete" onclick="chatDelete(${m.id})">🗑</button></div>`;
     out += `<div class="chat-msg ${mine ? 'mine' : ''}" id="chatMsg-${m.id || esc(m.clientId)}" data-msg="${m.id || ''}">
-      ${!mine && c.kind === 'group' ? (showName ? chatAvatar(p.photo, p.name, 28) : '<span style="width:28px;flex-shrink:0"></span>') : ''}
+      ${!mine && c.kind !== 'direct' ? (showName ? chatAvatar(p.photo, p.name, 28) : '<span style="width:28px;flex-shrink:0"></span>') : ''}
       <div class="chat-bubble ${m.deleted ? 'deleted' : ''}">
         ${showName ? `<div class="chat-from">${esc(p.name)}</div>` : ''}
         ${m.forwarded && !m.deleted ? `<div class="chat-fwd">⤳ Forwarded</div>` : ''}
@@ -37250,7 +37315,7 @@ function chatCopy(id){ const m = chatFind(id); if(m && navigator.clipboard) navi
 async function chatDelete(id){
   const m = chatFind(id); if(!m) return;
   const c = CHAT.convs[CHAT.open];
-  const mine = m.from === CHAT.me, mod = c && c.kind === 'group' && (c.myRole === 'owner' || c.myRole === 'admin');
+  const mine = m.from === CHAT.me, mod = c && c.kind !== 'direct' && (c.myRole === 'owner' || c.myRole === 'admin');
   const win = CHAT.limits.deleteWindowMins;
   const forAll = (mine && (!win || Date.now() - new Date(m.at) < win * 60000)) || mod;
   let scope = 'me';
@@ -37421,9 +37486,10 @@ async function chatLeave(){
 
 /* ----------------------------------------------- administration */
 async function chatOpenAdmin(){
-  let s, u;
+  let s, u, k = null;
   try { [s, u] = await Promise.all([chatApi('GET', '/admin/settings'), chatApi('GET', '/admin/usage')]); }
   catch(e){ alert(e.message); return; }
+  try { k = await chatApi('GET', '/admin/calls'); } catch(e){ k = null; }
   const st = s.settings, us = u.usage;
   const roleBoxes = (name, chosen)=>s.roles.map(r=>`<label style="display:inline-flex;gap:4px;margin:0 10px 4px 0"><input type="checkbox" name="${name}" value="${esc(r)}" ${chosen.includes(r) ? 'checked' : ''}> ${esc(r)}</label>`).join('') || '<span class="chat-sub">No roles on file.</span>';
   const days = (us.perDay || []).map(d=>`<div class="chat-bar" title="${esc(d.day)}: ${d.n}"><i style="height:${Math.max(4, Math.round(d.n / Math.max(1, ...us.perDay.map(x=>x.n)) * 60))}px"></i><small>${esc(d.day.slice(5))}</small></div>`).join('');
@@ -37459,9 +37525,65 @@ async function chatOpenAdmin(){
       <div class="field"><label>Delete for everyone allowed for (minutes, 0 = always)</label><input type="number" id="chatSetDelete" min="0" value="${st.deleteWindowMins}"></div>
       <div class="field"><label>Largest attachment (MB, up to 15)</label><input type="number" id="chatSetFile" min="1" max="15" value="${st.maxFileMb}"></div></div>
     <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="chatSetPreview" ${st.pushPreview ? 'checked' : ''}> Show the message text in device notifications (off: “New message” only)</label>
+    ${k ? chatCallsAdminHtml(k, s.roles) : ''}
     ${(u.log || []).length ? `<div class="section-title">Recent changes</div>${u.log.slice(0, 8).map(l=>`<div class="chat-sub">${esc(fmtDate(l.at))} · ${esc(l.byName)} · ${esc(l.detail || l.action)}</div>`).join('')}` : ''}
     </div>`,
     `<button class="btn" onclick="closeModal()">Close</button><button class="btn primary" id="chatSetSave" onclick="chatSaveAdmin()">Save</button>`);
+}
+/* Calls: who may call, video and screen sharing, meetings, and the
+   network pieces (STUN/TURN, the LiveKit meeting server). Secrets are
+   written here and never shown again — only whether one is set. */
+function chatCallsAdminHtml(k, roles){
+  const c = k.settings, set = k.secretsSet || {}, us = k.usage || {};
+  const roleBoxes = roles.map(r=>`<label style="display:inline-flex;gap:4px;margin:0 10px 4px 0"><input type="checkbox" name="callSetRole" value="${esc(r)}" ${c.meetingCreatorRoles.includes(r) ? 'checked' : ''}> ${esc(r)}</label>`).join('');
+  const secret = (id, isSet, ph)=>`<input type="password" id="${id}" autocomplete="new-password" placeholder="${isSet ? 'Set — leave blank to keep' : esc(ph)}">${isSet ? `<label class="small-note" style="display:inline-flex;gap:4px"><input type="checkbox" id="${id}Clear"> clear it</label>` : ''}`;
+  return `<div class="section-title">Calls &amp; meetings</div>
+    <div class="chat-kv" id="callUsage"><div><span>Calls · meetings (last 7 days)</span><b>${us.calls7d || 0} · ${us.meetings7d || 0}</b></div>
+      <div><span>Missed calls (last 7 days)</span><b>${us.missed7d || 0}</b></div><div><span>Minutes in calls (last 7 days)</span><b>${us.minutes7d || 0}</b></div>
+      <div><span>Live now · scheduled ahead</span><b>${us.liveNow || 0} · ${us.scheduled || 0}</b></div></div>
+    <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="callSetEnabled" ${c.enabled ? 'checked' : ''}> Voice and video calling is on for everyone who can chat</label>
+    <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="callSetVideo" ${c.video ? 'checked' : ''}> Video allowed</label>
+    <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="callSetShare" ${c.screenShare ? 'checked' : ''}> Screen sharing allowed</label>
+    <div class="field"><label>Who can create meetings</label><select id="callSetCreators" onchange="document.getElementById('callSetRolesBox').style.display=this.value==='roles'?'':'none'">
+      <option value="all" ${c.meetingCreators === 'all' ? 'selected' : ''}>Everyone who can call</option><option value="admins" ${c.meetingCreators === 'admins' ? 'selected' : ''}>Administrators only</option>
+      <option value="roles" ${c.meetingCreators === 'roles' ? 'selected' : ''}>These roles</option></select>
+      <div id="callSetRolesBox" style="margin-top:6px;${c.meetingCreators === 'roles' ? '' : 'display:none'}">${roleBoxes}</div></div>
+    <div class="row" style="gap:12px;flex-wrap:wrap">
+      <div class="field"><label>Ring for (seconds)</label><input type="number" id="callSetRing" min="15" max="120" value="${c.ringSeconds}"></div>
+      <div class="field"><label>Largest group call without a meeting server</label><input type="number" id="callSetMesh" min="2" max="8" value="${c.meshMax}"></div></div>
+    <div class="section-title">Network (STUN / TURN)</div>
+    <div class="small-note" style="margin:0 0 6px">STUN lets browsers find a direct route; TURN relays the call when none exists (strict office firewalls, some mobile networks). Without TURN some calls between networks will not connect.</div>
+    <div class="field"><label>STUN servers (one per line)</label><textarea id="callSetStun" rows="2">${esc(c.stunUrls.join('\n'))}</textarea></div>
+    <div class="field"><label>TURN servers (one per line, e.g. turn:turn.example.com:3478)</label><textarea id="callSetTurn" rows="2">${esc(c.turnUrls.join('\n'))}</textarea></div>
+    <div class="row" style="gap:12px;flex-wrap:wrap">
+      <div class="field"><label>TURN sign-in</label><select id="callSetTurnMode"><option value="secret" ${c.turnMode === 'secret' ? 'selected' : ''}>Shared secret (coturn “use-auth-secret”) — recommended</option><option value="static" ${c.turnMode === 'static' ? 'selected' : ''}>Fixed username and password</option></select></div>
+      <div class="field"><label>TURN shared secret</label>${secret('callSetTurnSecret', set.turnSecret, 'the static-auth-secret')}</div>
+      <div class="field"><label>TURN username (fixed)</label><input type="text" id="callSetTurnUser" value="${esc(c.turnUser)}"></div>
+      <div class="field"><label>TURN password (fixed)</label>${secret('callSetTurnPass', set.turnPass, 'password')}</div></div>
+    <div class="section-title">Meeting server (SFU)</div>
+    <div class="small-note" style="margin:0 0 6px">Group calls and meetings go through a LiveKit server when one is set here — that is what lets a meeting hold many people. Without it, groups connect browser to browser, up to the size above. ${k.sfuReady ? '<b style="color:var(--ok)">Configured.</b>' : 'Not configured.'}</div>
+    <div class="row" style="gap:12px;flex-wrap:wrap">
+      <div class="field"><label>Server</label><select id="callSetSfu"><option value="none" ${c.sfu === 'none' ? 'selected' : ''}>None</option><option value="livekit" ${c.sfu === 'livekit' ? 'selected' : ''}>LiveKit</option></select></div>
+      <div class="field" style="flex:1;min-width:220px"><label>LiveKit URL</label><input type="text" id="callSetSfuUrl" value="${esc(c.sfuUrl)}" placeholder="wss://livekit.example.com"></div></div>
+    <div class="row" style="gap:12px;flex-wrap:wrap">
+      <div class="field"><label>API key</label><input type="text" id="callSetSfuKey" value="${esc(c.sfuApiKey)}"></div>
+      <div class="field"><label>API secret</label>${secret('callSetSfuSecret', set.sfuApiSecret, 'secret')}</div>
+      <div class="field"><label>Use it for calls of (people or more)</label><input type="number" id="callSetSfuFrom" min="2" max="50" value="${c.sfuFrom}"></div></div>
+    <label class="small-note" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="callSetSfuTest" checked> Test the meeting server when saving</label>`;
+}
+function chatCallsAdminValues(){
+  const v = id=>(document.getElementById(id) || {}).value || '';
+  const on = id=>!!(document.getElementById(id) || {}).checked;
+  const out = {enabled: on('callSetEnabled'), video: on('callSetVideo'), screenShare: on('callSetShare'), meetingCreators: v('callSetCreators'),
+    meetingCreatorRoles: [...document.querySelectorAll('input[name="callSetRole"]:checked')].map(x=>x.value),
+    ringSeconds: Number(v('callSetRing')), meshMax: Number(v('callSetMesh')), stunUrls: v('callSetStun'), turnUrls: v('callSetTurn'),
+    turnMode: v('callSetTurnMode'), turnUser: v('callSetTurnUser'), sfu: v('callSetSfu'), sfuUrl: v('callSetSfuUrl'), sfuApiKey: v('callSetSfuKey'),
+    sfuFrom: Number(v('callSetSfuFrom')), testSfu: on('callSetSfuTest')};
+  [['callSetTurnSecret', 'turnSecret'], ['callSetTurnPass', 'turnPass'], ['callSetSfuSecret', 'sfuApiSecret']].forEach(([id, k])=>{
+    if(v(id).trim()) out[k] = v(id).trim();
+    if(on(id + 'Clear')) out['clear_' + k] = true;
+  });
+  return out;
 }
 async function chatSaveAdmin(){
   const val = id=>(document.getElementById(id) || {}).value;
@@ -37471,6 +37593,10 @@ async function chatSaveAdmin(){
       allowRoles: ticked('chatSetRole'), groupCreators: val('chatSetGroups'), groupCreatorRoles: ticked('chatSetGroupRole'),
       blocked: ticked('chatSetBlocked'), editWindowMins: Number(val('chatSetEdit')), deleteWindowMins: Number(val('chatSetDelete')),
       maxFileMb: Number(val('chatSetFile')), pushPreview: document.getElementById('chatSetPreview').checked});
+    if(document.getElementById('callSetEnabled')){
+      const r = await chatApi('PUT', '/admin/calls', chatCallsAdminValues());
+      if(r.sfuCheck && !r.sfuCheck.ok){ alert('Saved. The meeting server did not answer the test: ' + (r.sfuCheck.message || ('HTTP ' + r.sfuCheck.status)) + '.\n\nCheck its URL, API key and secret.'); }
+    }
     closeModal();
   } catch(e){ alert(e.message); }
 }

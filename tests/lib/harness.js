@@ -56,14 +56,17 @@ async function suite(opts, body){
       mail = smtp.start(SMTP_PORT);
       await mail.ready;
     }
-    browser = await launcher.launch({executablePath: CHROME});
+    /* {media:true}: a camera and a microphone that exist (Chromium's fake
+       devices: a test pattern and a tone), already allowed, for the call suites. */
+    browser = await launcher.launch({executablePath: CHROME,
+      args: opts.media ? ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required'] : []});
     /* A punch needs a location, because BOSS now refuses one without
        it. A real browser has a device behind it; a headless one has
        nothing, so it is given a fixed reading here. Varanasi, where
        the firm is. A suite that wants to test the refusal turns the
        permission off for itself. */
     const page = await browser.newPage({viewport: opts.viewport || {width:1500, height:950},
-      permissions: ['geolocation'],
+      permissions: opts.media ? ['geolocation', 'camera', 'microphone'] : ['geolocation'],
       geolocation: {latitude: 25.317645, longitude: 82.973915, accuracy: 18}});
 
     page.on('pageerror', e => errors.push('PAGEERROR: ' + e.message));

@@ -1,0 +1,15 @@
+# LiveKit meeting server for BOSS — /etc/livekit/livekit.yaml
+# Group calls and meetings go through this when it is configured in
+# BOSS › Chat › ⚙ Chat settings › Meeting server (SFU).
+port: 7880                      # signalling (WebSocket), proxied by nginx as wss://
+bind_addresses: ["127.0.0.1"]   # only nginx talks to it directly
+rtc:
+  tcp_port: 7881                # media over TCP (fallback) — open in the firewall
+  udp_port: 7882                # media over UDP (one port, multiplexed) — open in the firewall
+  use_external_ip: true         # advertise the VPS's public address to browsers
+keys:
+  # API key: secret. Generate a long random secret, e.g.  openssl rand -base64 48
+  # Put the same key and secret in BOSS's Chat settings; never commit them.
+  boss: REPLACE_WITH_A_LONG_RANDOM_SECRET
+logging:
+  level: info
