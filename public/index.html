@@ -64969,7 +64969,21 @@ async function riaUpParse(file){
   if(file.size > RIA_UP_MAX_BYTES) throw new Error('"' + fname + '" is ' + (Math.round(file.size / 1048576 * 10) / 10) + ' MB; RIA AI reads files up to 10 MB.');
   const notes = [];
   let rows = [], meta = {};
-  if(/^pdf$/i.test(kind)){
+  let demat = null;
+  if(/^pdf$/i.test(kind) && typeof MaExtract !== 'undefined' && MaExtract.pdfPages){
+    /* a demat holding statement (NSDL / ICICI Bank / CDSL) is read by its own reader: closing balances only */
+    let pages = null;
+    try { pages = await MaExtract.pdfPages(await file.arrayBuffer()); } catch(e){ pages = null; }
+    const ptext = pages ? pages.map(p=>(p.lines || []).map(cs=>cs.map(c=>c.text).join(' ')).join('\n')).join('\n') : '';
+    if(pages && riaDematLooks(ptext)){
+      demat = riaDematParse(pages);
+      rows = demat.rows.map((r, i)=>({src: 'ISIN ' + (i + 1), name: r.name, noName: !r.name, assetClass: /^INF/.test(r.isin) ? (/\b(gold|silver)\b/i.test(r.name) ? 'Gold' : '') : 'Equity', category: '', folio: '', isin: r.isin, symbol: '',
+        units: r.qty, avg: null, price: r.price, invested: null, current: r.value, date: '', note: '', sector: ''}));
+      meta = {client: demat.meta.holders[0] || '', account: demat.meta.account, asOn: demat.meta.asOn};
+      if(!rows.length) notes.push('No holding with a closing balance could be read from this demat statement.');
+    }
+  }
+  if(/^pdf$/i.test(kind) && !demat){
     if(typeof MaExtract === 'undefined') throw new Error('The PDF reader is not loaded on this page.');
     let got;
     try { got = await MaExtract.extract(file, await file.arrayBuffer(), 'pdf', '', 'aum'); }
@@ -64988,7 +65002,7 @@ async function riaUpParse(file){
         meta = {client: meta.client || head.client, account: meta.account || head.account, asOn: meta.asOn || head.asOn}; } catch(e){}
     }
     if(!rows.length) notes.push('No holdings table could be read from this PDF' + ((got.notes || []).some(n=>/scanned/i.test(n)) ? ' (it is a scanned image)' : '') + '. Upload the Excel export of the same statement for a full read.');
-  } else {
+  } else if(!demat){
     const book = await workbookSheets(file);
     (book.sheets || []).forEach(s=>{
       const srows = (s.rows || []).map(r=>Array.from(r || [], v=>v === undefined ? null : v));
@@ -65006,7 +65020,7 @@ async function riaUpParse(file){
   if(rows.length > RIA_UP_MAX_ROWS){ notes.push('Only the first ' + RIA_UP_MAX_ROWS + ' of ' + rows.length + ' rows were read.'); rows = rows.slice(0, RIA_UP_MAX_ROWS); }
   const base = riaUpNorm(fname.replace(RIA_UP_EXT, '')), whole = riaUpNorm(fname);
   rows.forEach((r, i)=>{ r.n = i + 1; const nn = riaUpNorm(r.name); r.noName = riaNoName(r.name) || nn === base || nn === whole || r.name === MA_UNNAMED_HOLDING; });
-  return {name: fname, kind: kind.toLowerCase(), rows, notes, meta, at: new Date().toISOString()};
+  return Object.assign({name: fname, kind: kind.toLowerCase(), rows, notes, meta, at: new Date().toISOString()}, demat ? {demat} : {});
 }
 /* The statement's own header: who it is for, the account, and the date — never a PAN, Aadhaar, mobile, e-mail, bank or address.
    "Client Name : X", "Client Code : 123", "Client Holding Ason 28/11/2026", "As on 28-Nov-2026". */
@@ -65560,6 +65574,7 @@ function riaUpProfileLine(p, meta){
 }
 /* The answer under the file (or the client): what was asked, with the research view and the downloads. */
 function riaUpTurn(up, x, focus){
+  if(up.demat && up.demat.review && focus !== 'import') return riaDematTurn(up);
   const q = x.quality, n = up.rows.length, d = x.diag, M = riaUpMoney;
   const mix = Object.keys(x.mix).sort((a, b)=>x.mix[b] - x.mix[a]).map(k=>k + ' ' + riaPct(x.mix[k], x.total) + '% (' + M(x.mix[k]) + ')').join(', ');
   const nm = r => r.noName ? 'Unidentified holding ' + String(r.n).padStart(2, '0') : r.name;
@@ -65664,12 +65679,420 @@ function riaUpCharts(up, x, focus){
 }
 function riaUpDownload(ti, which, fmt){
   const t = ai.turns[ti], f = t && t.upFiles && t.upFiles[which]; if(!f) return null;
-  if(which === 'pdf'){ downloadPdf(f.blocks, f.file, {title: 'Finowise · Freedom LifeX — Executive Portfolio Diagnostic', footer: typeof RIA_PDF_FOOT !== 'undefined' ? RIA_PDF_FOOT : ''}); return {filename: f.file, blocks: f.blocks.length}; }
+  if(which === 'pdf'){ downloadPdf(f.blocks, f.file, {title: f.title || 'Finowise · Freedom LifeX — Executive Portfolio Diagnostic', footer: typeof RIA_PDF_FOOT !== 'undefined' ? RIA_PDF_FOOT : ''}); return {filename: f.file, blocks: f.blocks.length}; }
   if(fmt === 'csv'){ aiDownload(aiCsvOf(f.rows.map(x=>Object.fromEntries(f.cols.map((c, k)=>[c, x[k]]))), f.cols), f.file + '.csv', 'text/csv'); return {filename: f.file + '.csv', rows: f.rows.length}; }
   if(f.sheets){ aiDownload(xlsxWrite(f.sheets), f.file + '.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); return {filename: f.file + '.xlsx', sheets: f.sheets.length}; }
   aiDownload(xlsxBuild([{name: 'Investment Details', cols: f.cols, rows: f.rows}]), f.file + '.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   return {filename: f.file + '.xlsx', rows: f.rows.length};
 }
+/* =====================================================================
+   DEMAT STATEMENT ANALYSIS — STOCK RATING MATRIX & CLEANUP ROADMAP (30-11-2026)
+
+   A demat holding statement PDF (NSDL / ICICI Bank / CDSL) uploaded to RIA
+   AI is read for what it holds on the statement date:
+     · transacted ISINs — only the "Closing Balance-Beneficiary Balance"
+       row of each (never the opening balance or the Cr / Dr lines, so
+       nothing is counted twice); an ISIN that closes at 0 (an old ISIN
+       after a sub-division) is left out;
+     · "Balances for ISINs for which no transactions were recorded" — the
+       scrip name cleaned of "EQ NEW FV RS … (Rs. price) /- Beneficiary
+       Balance", its price, quantity and value;
+     · corporate benefits (dividends) when listed;
+     · the header: holders, the account (masked to its last 4), statement
+       date / period, "Nomination Availed" and the portfolio value — the
+       holdings are reconciled against it.
+   Each stock is rated from the firm's Trendlyne export (Setup → Trendlyne
+   Stock Scores): Durability 30% · Quality 30% · Valuation 20% · Technical
+   20%, on 1–10. Gold / silver ETFs, unlisted and distressed scrips have
+   their own fallbacks, and a stock the sheet does not cover is shown as
+   unrated — never a made-up score. Signals are the firm's advisory words
+   (Accumulate / Core Add · Hold · Trim / Reduce · Switch / Cleanup-Exit
+   Review), never the words for placing orders, with the governance line.
+   ===================================================================== */
+const RIA_TL_COLS = {
+  isin: ['isin', 'isin code', 'isin no'],
+  nse: ['nse code', 'nse symbol', 'symbol', 'nse', 'ticker'],
+  bse: ['bse code', 'bse'],
+  name: ['stock', 'stock name', 'company', 'company name', 'name', 'security name'],
+  sector: ['sector', 'sector name', 'broad sector'],
+  industry: ['industry', 'industry name', 'sub sector'],
+  durability: ['durability score', 'durability', 'trendlyne durability score', 'd score'],
+  valuation: ['valuation score', 'valuation', 'trendlyne valuation score', 'v score'],
+  momentum: ['momentum score', 'momentum', 'trendlyne momentum score', 'technical score', 'm score'],
+  roe: ['roe annual %', 'roe annual', 'roe %', 'roe', 'return on equity', 'roe ttm %'],
+  roa: ['roa annual %', 'roa annual', 'roa %', 'roa', 'return on assets'],
+  pe: ['pe ttm price to earnings', 'pe ttm', 'p/e', 'pe', 'price to earnings', 'pe ratio'],
+  pb: ['price to book value', 'p/b', 'pb', 'price to book', 'pbv'],
+  piotroski: ['piotroski score', 'piotroski', 'piotroski f score'],
+  de: ['total debt to total equity annual', 'debt to equity', 'd/e', 'debt equity', 'debt to equity annual'],
+  opm: ['operating profit margin qtr %', 'operating profit margin', 'opm %', 'opm', 'operating margin %'],
+  price: ['current price', 'price', 'ltp', 'cmp', 'last price'],
+  mcap: ['market capitalization', 'market cap', 'mcap', 'market capitalisation'],
+  status: ['status', 'remarks', 'insolvency status', 'flag', 'notes']
+};
+const riaTlNorm = s => String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9%/]+/g, ' ').trim();
+/* A Trendlyne export (its first sheet) → the rows the server keeps. */
+function riaTlRowsOf(grid){
+  const rows = (grid || []).map(r=>Array.from(r || [], v=>v == null ? '' : v));
+  let head = -1, map = null;
+  for(let i = 0; i < Math.min(30, rows.length) && head < 0; i++){
+    const m = {}, used = new Set();
+    rows[i].forEach((c, k)=>{ const n = riaTlNorm(c); if(!n) return;
+      for(const f of Object.keys(RIA_TL_COLS)) if(!used.has(f) && RIA_TL_COLS[f].includes(n)){ m[k] = f; used.add(f); return; } });
+    rows[i].forEach((c, k)=>{ const n = riaTlNorm(c); if(!n || m[k]) return;
+      for(const f of ['durability', 'valuation', 'momentum', 'piotroski', 'roe', 'roa']) if(!used.has(f) && n.indexOf(f) >= 0){ m[k] = f; used.add(f); return; } });
+    if((used.has('isin') || used.has('nse') || used.has('name')) && ['durability', 'valuation', 'momentum', 'roe', 'pe'].some(f=>used.has(f))){ head = i; map = m; }
+  }
+  if(head < 0) return {rows: [], error: 'No Trendlyne columns found — the sheet needs ISIN (or NSE code / name) and the Durability / Valuation / Momentum scores or RoE / P/E.'};
+  const num = v => { const n = Number(String(v).replace(/[,%₹\s]/g, '')); return String(v).trim() !== '' && isFinite(n) ? n : null; };
+  const out = [];
+  rows.slice(head + 1).forEach(r=>{
+    const o = {};
+    Object.keys(map).forEach(k=>{ const f = map[k], v = r[k];
+      if(['isin', 'nse', 'bse', 'name', 'sector', 'industry', 'status'].includes(f)){ const s = String(v || '').trim(); if(s) o[f] = f === 'isin' ? s.toUpperCase() : s; }
+      else { const n = num(v); if(n != null) o[f] = n; } });
+    if(o.isin || o.nse || o.name) out.push(o);
+  });
+  return {rows: out};
+}
+const riaTl = {at: 0, meta: null, byIsin: new Map(), byName: new Map(), rows: []};
+async function riaTlLoad(force){
+  if(!force && riaTl.at && Date.now() - riaTl.at < 600000) return riaTl;
+  try {
+    const r = await fetch('/api/ria/trendlyne', {headers: apiHeaders(), credentials: 'same-origin', cache: 'no-store'});
+    const j = r.ok ? await r.json() : {rows: [], meta: null};
+    riaTl.rows = j.rows || []; riaTl.meta = j.meta || null; riaTl.byIsin = new Map(); riaTl.byName = new Map();
+    riaTl.rows.forEach(x=>{ if(x.isin) riaTl.byIsin.set(x.isin, x); if(x.name) riaTl.byName.set(riaDematKey(x.name), x); if(x.nse) riaTl.byName.set(riaDematKey(x.nse), x); });
+    riaTl.at = Date.now();
+  } catch(e){ /* offline: every stock shows as unrated */ }
+  return riaTl;
+}
+const riaDematKey = s => String(s || '').toUpperCase().replace(/\b(LIMITED|LTD|EQ|EQUITY|SHARES?|NEW|FV|RS|RE)\b|[^A-Z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+/* ---------- the statement ---------- */
+const RIA_ISIN_RE = /\b(IN[A-Z0-9]{10})\b/;
+const RIA_DATE_RE = /\b\d{1,2}[-\/ ](?:[A-Za-z]{3,9}|\d{1,2})[-\/ ]\d{2,4}\b/g;
+const riaDematNum = s => { const t = String(s).replace(/[₹,\s]/g, '').replace(/^Rs\.?/i, ''); return /^-?\d+(\.\d+)?$/.test(t) ? Number(t) : null; };
+function riaDematLooks(text){ return /Beneficiary Balance/i.test(text) && RIA_ISIN_RE.test(text) && /(NSDL|CDSL|Demat|Depository|DP\s*ID|Client\s*ID|Beneficiary)/i.test(text); }
+/* pages: MaExtract.pdfPages() — each line a list of cells {text, x}. */
+function riaDematParse(pages){
+  const lines = [];
+  (pages || []).forEach(p=>(p.lines || []).forEach(cells=>{ const cs = cells.map(c=>String(c.text || '').trim()).filter(Boolean); if(cs.length) lines.push({cells: cs, text: cs.join(' ')}); }));
+  const all = lines.map(l=>l.text).join('\n');
+  const meta = {}, rows = [], benefits = [], skipped = [];
+  const grab = re => { const m = re.exec(all); return m ? m[1].trim() : ''; };
+  const holderRe = k => new RegExp(k + '\\s*(?:Holder)?(?:\\s*Name)?\\s*[:\\-]\\s*([A-Za-z][A-Za-z .\']{1,60}?)(?=\\s{2,}|\\s+(?:Second|Third|PAN|DP|Client|Holder|Statement|Nomination|Account)\\b|\\n|$)', 'i');
+  meta.holders = ['First', 'Second', 'Third'].map(k=>grab(holderRe(k))).filter(Boolean);
+  const acct = grab(/Client\s*ID\s*[:\-]?\s*([A-Z0-9]{6,20})/i) || grab(/(?:BO\s*ID|DP\s*ID|Account\s*(?:No\.?|Number|ID))\s*[:\-]?\s*([A-Z0-9]{6,20})/i);
+  meta.account = acct ? '••••' + acct.slice(-4) : '';
+  meta.statementDate = grab(/Statement\s*Date\s*[:\-]?\s*(\d{1,2}[-\/ ][A-Za-z0-9]{2,9}[-\/ ]\d{2,4})/i);
+  const per = /Statement\s*(?:Period|for the period)\s*[:\-]?\s*(?:from\s*)?(\d{1,2}[-\/ ][A-Za-z0-9]{2,9}[-\/ ]\d{2,4})\s*(?:to|-|–)\s*(\d{1,2}[-\/ ][A-Za-z0-9]{2,9}[-\/ ]\d{2,4})/i.exec(all);
+  meta.period = per ? per[1] + ' to ' + per[2] : '';
+  const nom = /Nomination\s*(?:Availed|Registered|Status)?\s*[:\-]?\s*(YES|NO|Y|N)\b/i.exec(all);
+  meta.nomination = nom ? (/^y/i.test(nom[1]) ? 'YES' : 'NO') : '';
+  const pv = /PORTFOLIO\s*VALUE\s*(?:\((?:₹|Rs\.?|INR)\))?\s*(?:₹|Rs\.?|INR)?\s*[:\-]?\s*(?:₹|Rs\.?|INR)?\s*([\d,]+(?:\.\d+)?)/i.exec(all);
+  meta.portfolioValue = pv ? Number(pv[1].replace(/,/g, '')) : null;
+  meta.asOn = (meta.period.split(' to ')[1] || meta.statementDate || '').trim();
+  let sec = 'tx', cur = null, nt = null;
+  const flushNt = () => {
+    if(!nt) return;
+    const nums = nt.nums.length >= 2 ? nt.nums.slice(-2) : nt.nums;
+    const raw = nt.name.join(' ');
+    const price = (/\(\s*Rs\.?\s*([\d,]+(?:\.\d+)?)\s*\)/i.exec(raw) || [])[1];
+    const name = raw.replace(/\s+EQ\b.*$/i, '').replace(/\s*\(\s*Rs\.?[^)]*\)\s*/ig, ' ').replace(/\/-|\bBeneficiary Balance\b|\bNEW\b\s*FV.*$|\bFV\s*R[SE]\.?.*$/ig, ' ').replace(/\s+/g, ' ').trim();
+    const qty = nums.length === 2 ? nums[0] : null, value = nums.length ? nums[nums.length - 1] : null;
+    if(qty === 0 || value === 0 && !qty) skipped.push({isin: nt.isin, name, why: 'zero balance'});
+    else if(qty != null) rows.push({isin: nt.isin, name, qty, price: price ? Number(price.replace(/,/g, '')) : (qty ? value / qty : null), value, section: 'Not transacted'});
+    nt = null;
+  };
+  lines.forEach(l=>{
+    const t = l.text;
+    if(/Balances for ISINs for which no transactions/i.test(t)){ flushNt(); sec = 'nontx'; cur = null; return; }
+    if(/Corporate Benefits?/i.test(t) && !RIA_ISIN_RE.test(t)){ flushNt(); sec = 'benefits'; return; }
+    if(/^(Transactions|Holding Statement|Statement of Transactions)\b/i.test(t) && sec !== 'tx'){ flushNt(); sec = 'tx'; }
+    const isin = (RIA_ISIN_RE.exec(t) || [])[1];
+    if(sec === 'tx'){
+      if(isin && !/Closing Balance|Opening Balance/i.test(t)){
+        const name = t.replace(/ISIN\s*(Code)?\s*[:\-]?/ig, ' ').replace(isin, ' ').replace(/^[\s:\-–]+|[\s:\-–]+$/g, '').replace(/\s+EQ\b.*$/i, '').replace(/\s+/g, ' ').trim();
+        cur = {isin, name};
+        return;
+      }
+      if(cur && !cur.name && !/\d{2}[-\/]/.test(t) && !/Opening|Closing|Balance|Particulars|Date/i.test(t)) cur.name = t.replace(/\s+EQ\b.*$/i, '').trim();
+      if(cur && /Closing\s*Balance\s*[-–]?\s*Beneficiary\s*Balance/i.test(t)){
+        const at = l.cells.findIndex(c=>/Closing\s*Balance/i.test(c));
+        const nums = l.cells.slice(at + 1).map(riaDematNum).filter(v=>v != null);
+        const qty = nums.length ? nums[0] : null, value = nums.length >= 2 ? nums[nums.length - 1] : null;
+        if(!qty) skipped.push({isin: cur.isin, name: cur.name, why: 'closing balance 0 (e.g. an old ISIN after a sub-division)'});
+        else rows.push({isin: cur.isin, name: cur.name, qty, price: value != null && qty ? value / qty : null, value, section: 'Transacted'});
+        cur = null;
+      }
+      return;
+    }
+    if(sec === 'nontx'){
+      if(/^ISIN\b/i.test(t) && /Scrip|Name|Quantity|Value/i.test(t)) return;
+      if(isin){ flushNt(); nt = {isin, name: [], nums: []}; }
+      if(!nt) return;
+      l.cells.forEach(c=>{ if(c === isin) return; const n = riaDematNum(c); if(n != null && !/\(|FV/i.test(c)) nt.nums.push(n); else nt.name.push(c); });
+      return;
+    }
+    if(sec === 'benefits' && isin){
+      const dates = t.match(RIA_DATE_RE) || [];
+      const nature = (/((?:Interim|Final|Special)\s+Dividend|Dividend|Bonus|Rights|Split|Sub[- ]?Division|Interest|Redemption|Buy[- ]?back)/i.exec(t) || [])[1] || '';
+      const after = t.slice(t.lastIndexOf(dates[dates.length - 1] || nature) + (dates.length ? dates[dates.length - 1].length : nature.length));
+      const nums = l.cells.map(riaDematNum).filter(v=>v != null);
+      const tail = (after.match(/[\d,]+(?:\.\d+)?/g) || []).map(x=>Number(x.replace(/,/g, '')));
+      const value = tail.length ? tail[tail.length - 1] : (nums.length ? nums[nums.length - 1] : null);
+      const units = (/(\d[\d,]*)\s+\d{1,2}[-\/ ][A-Za-z]{3}/.exec(t.slice(t.indexOf(dates[0] || '') + (dates[0] || '').length)) || [])[1];
+      const name = t.split(nature)[0].replace(isin, ' ').replace(/\s+EQ\b.*$/i, '').replace(/\s+/g, ' ').trim();
+      benefits.push({isin, name, nature: nature.replace(/buy[- ]?back/i, 'Buyback offer'), recordDate: dates[0] || '', paymentDate: dates[1] || '', units: units ? Number(units.replace(/,/g, '')) : null, value});
+    }
+  });
+  flushNt();
+  const total = rows.reduce((n, r)=>n + (r.value || 0), 0);
+  const recon = meta.portfolioValue != null ? {header: meta.portfolioValue, holdings: total, diff: Math.round((total - meta.portfolioValue) * 100) / 100} : null;
+  if(recon) recon.ok = Math.abs(recon.diff) <= 1;
+  return {meta, rows, benefits, skipped, recon};
+}
+
+/* ---------- rating ---------- */
+const RIA_DEMAT_SIGNALS = ['Accumulate / Core Add', 'Hold', 'Trim / Reduce', 'Switch / Cleanup-Exit Review'];
+const RIA_DEMAT_GUIDE = {'Accumulate / Core Add': 'High-conviction quality at a fair price — the core to add to through SIPs / fresh money (within the 10% single-stock cap).',
+  'Hold': 'Sound or not yet rated — keep, monitor quarterly; no fresh money until rated or reviewed.',
+  'Trim / Reduce': 'Overweight or weak on the scores — trim toward the caps (10% a stock, 10% gold) and recycle into the core.',
+  'Switch / Cleanup-Exit Review': 'Distressed, delisted or micro-tail — review for exit / switch to clean up the portfolio (tax and liquidity first).'};
+const riaTl10 = v => v == null ? null : Math.max(1, Math.min(10, Math.round((v > 10 ? v / 10 : v) * 10) / 10));
+function riaTlQuality(t){
+  const parts = [];
+  if(t.roe != null) parts.push(t.roe >= 25 ? 10 : t.roe >= 20 ? 9 : t.roe >= 15 ? 8 : t.roe >= 12 ? 7 : t.roe >= 10 ? 6 : t.roe >= 5 ? 4.5 : t.roe >= 0 ? 3 : 1);
+  if(t.roa != null) parts.push(t.roa >= 15 ? 10 : t.roa >= 10 ? 8.5 : t.roa >= 5 ? 7 : t.roa >= 2 ? 5.5 : t.roa >= 0 ? 3.5 : 1);
+  if(t.piotroski != null) parts.push(Math.max(1, Math.min(10, t.piotroski / 9 * 10)));
+  if(t.de != null) parts.push(t.de <= 0.3 ? 9 : t.de <= 1 ? 7 : t.de <= 2 ? 4.5 : 2);
+  return parts.length ? Math.round(parts.reduce((a, b)=>a + b, 0) / parts.length * 10) / 10 : null;
+}
+const RIA_DEMAT_W = {d: 0.3, q: 0.3, v: 0.2, t: 0.2};
+function riaDematComposite(s){
+  const ks = ['d', 'q', 'v', 't'].filter(k=>s[k] != null);
+  if(!ks.length) return null;
+  const w = ks.reduce((n, k)=>n + RIA_DEMAT_W[k], 0);
+  return Math.round(ks.reduce((n, k)=>n + RIA_DEMAT_W[k] * s[k], 0) / w * 100) / 100;
+}
+const RIA_DISTRESS_RE = /\b(cirp|insolven\w*|ibc|nclt|suspend\w*|delist\w*|liquidat\w*|default\w*|wound up|bankrupt\w*|distress\w*)\b/i;
+function riaDematReview(st, tl){
+  tl = tl || riaTl;
+  const total = st.rows.reduce((n, r)=>n + (r.value || 0), 0) || 1;
+  const sheetDate = tl.meta ? (tl.meta.asOf || String(tl.meta.uploadedAt || '').slice(0, 10)) : '';
+  const rows = st.rows.map(r=>{
+    const t = tl.byIsin.get(r.isin) || tl.byName.get(riaDematKey(r.name)) || null;
+    const weight = Math.round((r.value || 0) / total * 10000) / 100;
+    const gold = /^INF/.test(r.isin) && /\b(gold|silver)\b/i.test(r.name);
+    const fund = /^INF/.test(r.isin);
+    const unlisted = !t && (/unlisted|pre[- ]?ipo|private\s+ltd|pvt\.?\s*ltd/i.test(r.name) || !r.price);
+    const distressed = RIA_DISTRESS_RE.test((t && t.status) || '') || RIA_DISTRESS_RE.test(r.name) || (r.price != null && r.price < 10 && (r.value || 0) < 5000);
+    const tail = (r.value || 0) < 5000;
+    let s = {d: null, q: null, v: null, t: null}, source = 'unrated — not in the Trendlyne sheet', sector = (t && (t.sector || t.industry)) || '';
+    if(t && !gold){ s = {d: riaTl10(t.durability), q: riaTlQuality(t), v: riaTl10(t.valuation), t: riaTl10(t.momentum)}; source = 'Trendlyne sheet' + (sheetDate ? ' (' + sheetDate + ')' : ''); }
+    if(gold){ s = {d: 8, q: 7, v: 6, t: t && t.momentum != null ? riaTl10(t.momentum) : 6}; source = 'fallback — gold / silver ETF as a portfolio hedge'; sector = 'Commodities / Gold ETF'; }
+    else if(distressed && !t){ s = {d: 1, q: 1, v: 2, t: 1}; source = 'fallback — distressed / micro-tail'; }
+    else if(unlisted){ source = 'fallback — unlisted / illiquid (unrated)'; sector = sector || 'Unlisted / Illiquid'; }
+    else if(fund && !t){ sector = 'ETF / Mutual Fund'; source = 'unrated — fund not in the Trendlyne sheet'; }
+    if(!sector) sector = 'Unclassified (not in the sheet)';
+    const composite = riaDematComposite(s);
+    return Object.assign({}, r, {weight, gold, unlisted, distressed, tail, tl: t, scores: s, composite, rated: composite != null, partial: composite != null && ['d', 'q', 'v', 't'].some(k=>s[k] == null), source, sector});
+  }).sort((a, b)=>(b.value || 0) - (a.value || 0));
+  const goldV = rows.filter(r=>r.gold).reduce((n, r)=>n + r.value, 0), goldPct = Math.round(goldV / total * 10000) / 100;
+  const goldExcess = Math.max(0, goldV - 0.10 * total);
+  rows.forEach(r=>{
+    const c = r.composite, t = r.tl || {};
+    let sig = c == null ? 'Hold' : c >= 7.5 ? 'Accumulate / Core Add' : c >= 6 ? 'Hold' : c >= 4.5 ? 'Trim / Reduce' : 'Switch / Cleanup-Exit Review';
+    const bits = [];
+    if(t.roe != null) bits.push('RoE ' + t.roe + '%'); if(t.roa != null) bits.push('RoA ' + t.roa + '%'); if(t.pe != null) bits.push('P/E ' + t.pe); if(t.pb != null) bits.push('P/B ' + t.pb);
+    if(t.de != null) bits.push('D/E ' + t.de); if(t.opm != null) bits.push('OPM ' + t.opm + '%'); if(t.piotroski != null) bits.push('Piotroski ' + t.piotroski + '/9');
+    const sc = r.rated ? 'D ' + (r.scores.d ?? '—') + ' · Q ' + (r.scores.q ?? '—') + ' · V ' + (r.scores.v ?? '—') + ' · T ' + (r.scores.t ?? '—') : '';
+    let why;
+    if(r.distressed){ sig = 'Switch / Cleanup-Exit Review'; why = (RIA_DISTRESS_RE.test(t.status || '') ? 'Status: ' + t.status + '. ' : '') + (r.price != null && r.price < 10 ? 'Penny price ₹' + Math.round(r.price * 100) / 100 + '; ' : '') + 'worth ' + money(Math.round(r.value)) + ' — distressed cleanup tail; review for exit (book the capital loss against gains) or keep only if a revival is documented.'; }
+    else if(r.tail){ sig = 'Switch / Cleanup-Exit Review'; why = 'Micro-tail: ' + money(Math.round(r.value)) + ' (' + r.weight + '%) — too small to matter; consolidate into a core holding.' + (bits.length ? ' ' + bits.slice(0, 3).join(', ') + '.' : ''); }
+    else if(r.unlisted){ sig = 'Hold'; why = 'Unlisted / illiquid' + (r.price ? '' : ' (no market price in the statement)') + ' — hold for a liquidity event (IPO, buyback, secondary sale); no fresh money; confirm the valuation basis.'; }
+    else if(r.gold){ sig = goldPct > 10 ? 'Trim / Reduce' : 'Hold'; why = 'Gold / silver ETF — the portfolio hedge. Gold & silver together are ' + goldPct + '% of the portfolio' + (goldPct > 10 ? ' — above the 10% cap; trim the excess (' + money(Math.round(goldExcess * r.value / goldV)) + ' from this ETF) into core equity.' : ', within the 10% cap.'); }
+    else if(!r.rated){ sig = 'Hold'; why = r.source.replace(/^unrated — /, 'Unrated: ') + ' — add it to the Trendlyne export before acting; ' + r.weight + '% of the portfolio.'; }
+    else {
+      const strong = [], weak = [];
+      if(r.scores.d >= 7) strong.push('durable franchise (D ' + r.scores.d + ')'); else if(r.scores.d != null && r.scores.d < 4.5) weak.push('weak durability (D ' + r.scores.d + ')');
+      if(r.scores.q >= 7) strong.push('high quality (Q ' + r.scores.q + ')'); else if(r.scores.q != null && r.scores.q < 4.5) weak.push('poor quality (Q ' + r.scores.q + ')');
+      if(r.scores.v >= 7) strong.push('attractive valuation (V ' + r.scores.v + ')'); else if(r.scores.v != null && r.scores.v < 4) weak.push('rich valuation (V ' + r.scores.v + ')');
+      if(r.scores.t >= 7) strong.push('positive momentum (T ' + r.scores.t + ')'); else if(r.scores.t != null && r.scores.t < 4) weak.push('weak momentum (T ' + r.scores.t + ')');
+      why = (t.industry || r.sector) + ': ' + (bits.length ? bits.join(', ') + '. ' : '') + (strong.length ? strong.join(', ') + '. ' : '') + (weak.length ? 'Watch: ' + weak.join(', ') + '. ' : '') + 'Composite ' + r.composite + (r.partial ? ' (partial — ' + ['d', 'q', 'v', 't'].filter(k=>r.scores[k] == null).map(k=>({d: 'Durability', q: 'Quality', v: 'Valuation', t: 'Technical'})[k]).join(', ') + ' not in the sheet)' : '') + '.';
+      if(r.weight > 25){ sig = 'Trim / Reduce'; why += ' ' + r.weight + '% of the portfolio — above 25%; trim toward 10% (≈ ' + money(Math.round(r.value - 0.10 * total)) + ').'; }
+      else if(r.weight > 10 && sig !== 'Switch / Cleanup-Exit Review'){ if(c >= 7.5){ sig = 'Hold'; why += ' Already ' + r.weight + '% — hold, add nothing more above the 10% cap.'; } else { sig = 'Trim / Reduce'; why += ' ' + r.weight + '% of the portfolio — trim toward 10% (≈ ' + money(Math.round(r.value - 0.10 * total)) + ').'; } }
+    }
+    r.signal = sig; r.why = why;
+  });
+  const wavg = (k, f) => { const g = rows.filter(r=>f(r) != null); const v = g.reduce((n, r)=>n + r.value, 0); return v ? Math.round(g.reduce((n, r)=>n + r.value * f(r), 0) / v * 100) / 100 : null; };
+  const ratedV = rows.filter(r=>r.rated).reduce((n, r)=>n + r.value, 0);
+  const bySig = RIA_DEMAT_SIGNALS.map(s=>{ const g = rows.filter(r=>r.signal === s), v = g.reduce((n, r)=>n + r.value, 0); return {signal: s, n: g.length, value: v, pct: Math.round(v / total * 10000) / 100, guide: RIA_DEMAT_GUIDE[s]}; });
+  const secs = {};
+  rows.forEach(r=>{ (secs[r.sector] = secs[r.sector] || []).push(r); });
+  const bySector = Object.keys(secs).map(k=>{ const g = secs[k], v = g.reduce((n, r)=>n + r.value, 0), rated = g.filter(r=>r.rated), rv = rated.reduce((n, r)=>n + r.value, 0);
+    const pct = Math.round(v / total * 10000) / 100;
+    return {sector: k, n: g.length, value: v, pct, score: rv ? Math.round(rated.reduce((n, r)=>n + r.value * r.composite, 0) / rv * 100) / 100 : null,
+      flag: k === 'Commodities / Gold ETF' ? (pct > 10 ? 'Gold above 10%' : '') : pct > 20 ? 'Overweight (>20%)' : pct > 15 ? 'Heavy (>15%)' : ''}; }).sort((a, b)=>b.value - a.value);
+  const divs = st.benefits.reduce((n, b)=>n + (b.value || 0), 0);
+  const roadmap = {
+    core: rows.filter(r=>r.signal === 'Accumulate / Core Add').map(r=>({name: r.name, value: r.value, weight: r.weight, composite: r.composite, why: r.why})),
+    trims: rows.filter(r=>r.signal === 'Trim / Reduce').map(r=>({name: r.name, value: r.value, weight: r.weight, amount: r.gold ? goldExcess * r.value / (goldV || 1) : Math.max(0, r.value - 0.10 * total), why: r.why})),
+    cleanup: rows.filter(r=>r.signal === 'Switch / Cleanup-Exit Review').map(r=>({name: r.name, value: r.value, weight: r.weight, why: r.why}))};
+  return {rows, total, ratedPct: Math.round(ratedV / total * 1000) / 10, weighted: {d: wavg('d', r=>r.scores.d), q: wavg('q', r=>r.scores.q), v: wavg('v', r=>r.scores.v), t: wavg('t', r=>r.scores.t), c: wavg('c', r=>r.composite)},
+    top5: Math.round(rows.slice(0, 5).reduce((n, r)=>n + r.weight, 0) * 100) / 100, tails: rows.filter(r=>r.distressed || r.tail).length,
+    goldPct, goldExcess, bySig, bySector, divs, roadmap, sheet: tl.meta, meta: st.meta, recon: st.recon, benefits: st.benefits, skipped: st.skipped};
+}
+
+/* ---------- the three outputs ---------- */
+function riaDematAlerts(d){
+  const a = [];
+  if(d.meta.nomination === 'NO') a.push('⚠ Nomination Availed: NO — register a nominee on this demat account now.');
+  else if(!d.meta.nomination) a.push('Nomination status not shown in the statement — confirm a nominee is registered.');
+  if(d.recon && !d.recon.ok) a.push('Reconciliation: holdings add up to ' + money(Math.round(d.recon.holdings)) + ' but the statement’s portfolio value is ' + money(Math.round(d.recon.header)) + ' (difference ' + money(Math.round(d.recon.diff)) + ') — check for a holding the reader missed.');
+  if(d.goldPct > 10) a.push('Gold / silver ETFs are ' + d.goldPct + '% — above the 10% cap; rebalance the excess (' + money(Math.round(d.goldExcess)) + ').');
+  d.bySector.filter(s=>/Overweight/.test(s.flag)).forEach(s=>a.push('Sector ' + s.sector + ' is ' + s.pct + '% — overweight.'));
+  if(d.benefits.length) a.push('Corporate benefits in the period: ' + d.benefits.length + ' — ' + money(Math.round(d.divs)) + ' in all (' + [...new Set(d.benefits.map(b=>b.nature))].join(', ') + ').');
+  if(d.ratedPct < 100) a.push(d.ratedPct + '% of the value is rated from the Trendlyne sheet' + (d.sheet ? ' (' + (d.sheet.asOf || String(d.sheet.uploadedAt || '').slice(0, 10)) + ')' : ' — no sheet is loaded') + '; the rest is fallback or unrated, marked as such.');
+  return a;
+}
+const riaDematCell = v => v == null ? '—' : String(v);
+function riaDematMatrix(d){
+  const head = ['S.No', 'ISIN', 'Stock / ETF Name', 'Sector', 'Qty', 'Price (₹)', 'Market Value (₹)', 'Weight (%)', 'Durability (30%)', 'Quality (30%)', 'Valuation (20%)', 'Technical (20%)', 'Composite Score', 'Action Signal', 'Investment Rationale & Key Triggers', 'Score source'];
+  const rows = d.rows.map((r, i)=>[i + 1, r.isin, r.name, r.sector, r.qty, r.price == null ? '' : Math.round(r.price * 100) / 100, Math.round(r.value * 100) / 100, r.weight,
+    r.scores.d ?? '', r.scores.q ?? '', r.scores.v ?? '', r.scores.t ?? '', r.composite ?? 'unrated', r.signal, r.why, r.source]);
+  rows.push(['', '', 'TOTAL PORTFOLIO', '', '', '', Math.round(d.total * 100) / 100, 100, d.weighted.d ?? '', d.weighted.q ?? '', d.weighted.v ?? '', d.weighted.t ?? '', d.weighted.c ?? '', '', 'Value-weighted over the rated holdings (' + d.ratedPct + '% of value)', '']);
+  return {head, rows};
+}
+function riaDematFiles(up, d){
+  const day = new Date().toISOString().slice(0, 10), stem = up.name.replace(RIA_UP_EXT, '').replace(/[^\w\d \-]+/g, ' ').trim().replace(/\s+/g, '_').slice(0, 50) || 'demat';
+  const M = riaDematMatrix(d), r2 = v => Math.round(v * 100) / 100;
+  const dash = [['RIA AI — Demat Portfolio Analysis', up.name], ['Holders', d.meta.holders.join(', ')], ['Account', d.meta.account], ['Statement', [d.meta.statementDate, d.meta.period].filter(Boolean).join(' · ')],
+    ['Nomination Availed', d.meta.nomination || 'not shown'], [], ['Total Portfolio Value (₹)', r2(d.total)], ['Statement Portfolio Value (₹)', d.recon ? d.recon.header : ''], ['Reconciliation', d.recon ? (d.recon.ok ? 'Matches' : 'Difference ₹' + d.recon.diff) : 'No portfolio value in the statement'],
+    ['Total Holdings', d.rows.length], ['Weighted Composite Score', d.weighted.c ?? 'unrated'], ['Top 5 Holdings Weight (%)', d.top5], ['Distressed / Tail (<₹5,000)', d.tails], ['Dividends / corporate benefits (₹)', r2(d.divs)], [],
+    ['Action Signal', 'Stock Count', 'Market Value (₹)', 'Portfolio Weight (%)', 'Strategic Guidance'], ...d.bySig.map(s=>[s.signal, s.n, r2(s.value), s.pct, s.guide]), ['Total', d.rows.length, r2(d.total), 100, ''], [],
+    ['Sector', 'Scrip Count', 'Market Value (₹)', 'Portfolio Weight (%)', 'Weighted Composite Score', 'Flag'], ...d.bySector.map(s=>[s.sector, s.n, r2(s.value), s.pct, s.score ?? 'unrated', s.flag]), ['Total', d.rows.length, r2(d.total), 100, d.weighted.c ?? '', ''], [],
+    ['Alerts'], ...riaDematAlerts(d).map(a=>[a]), [], ['Recommendations are for the advisor to review — human advisor & client approval is mandatory before any transaction.']];
+  const road = [['Bucket', 'Holding', 'Market Value (₹)', 'Weight (%)', 'Amount (₹)', 'Rationale'],
+    ...d.roadmap.core.map(x=>['High-conviction core / Accumulate', x.name, r2(x.value), x.weight, '', x.why]),
+    ...d.roadmap.trims.map(x=>['Overweight trim', x.name, r2(x.value), x.weight, Math.round(x.amount), x.why]),
+    ...d.roadmap.cleanup.map(x=>['Distressed / micro-tail cleanup', x.name, r2(x.value), x.weight, '', x.why])];
+  const sheets = [{name: 'Executive Dashboard', rows: dash, autoWidth: true, boldRows: [0]}, {name: 'Stock Rating Matrix', rows: [M.head].concat(M.rows), autoWidth: true, boldRows: [0, M.rows.length]},
+    {name: 'Rebalancing Roadmap', rows: road, autoWidth: true, boldRows: [0]}];
+  if(d.benefits.length) sheets.push({name: 'Corporate Benefits', rows: [['ISIN', 'Scrip Name', 'Nature', 'Record Date', 'Units', 'Payment Date', 'Benefit Value (₹)']].concat(d.benefits.map(b=>[b.isin, b.name, b.nature, b.recordDate, b.units ?? '', b.paymentDate, b.value ?? ''])).concat([['', 'Total', '', '', '', '', r2(d.divs)]]), autoWidth: true, boldRows: [0]});
+  return {research: {file: 'RIA_Demat_Analysis_' + stem + '_' + day, sheets, cols: M.head, rows: M.rows},
+    pdf: {file: 'RIA_Demat_Diagnostic_' + stem + '_' + day + '.pdf', blocks: riaDematPdfBlocks(up, d), title: 'Finowise · Freedom LifeX — Demat Portfolio Analysis & Cleanup Roadmap'}};
+}
+function riaDematPdfBlocks(up, d){
+  const C = typeof PDF_DECK !== 'undefined' ? PDF_DECK : {}, M = v => money(Math.round(v || 0)), K = v => riaCompact2(Math.round(v || 0));
+  const b = [{t: 'banner', kicker: 'RIA AI · DEMAT PORTFOLIO ANALYSIS, STOCK RATING MATRIX & CLEANUP ROADMAP', title: d.meta.holders[0] || up.name,
+    subtitle: [d.meta.holders.slice(1).join(' · '), d.meta.account ? 'Account ' + d.meta.account : '', d.meta.statementDate ? 'Statement ' + d.meta.statementDate : '', d.meta.period].filter(Boolean).join(' · '),
+    chips: d.bySig.map(s=>s.signal.split(' /')[0] + ' ' + s.n)}];
+  b.push({t: 'cards', items: [{label: 'Portfolio value', value: K(d.total), note: d.recon ? (d.recon.ok ? 'matches the statement' : 'statement says ' + K(d.recon.header)) : '', accent: C.teal},
+    {label: 'Holdings', value: String(d.rows.length), note: d.skipped.length ? d.skipped.length + ' zero-balance ISIN(s) left out' : 'active ISINs', accent: C.blue},
+    {label: 'Weighted composite', value: d.weighted.c == null ? '—' : String(d.weighted.c), note: d.ratedPct + '% of value rated', accent: C.emerald},
+    {label: 'Top 5 weight', value: d.top5 + '%', note: d.tails + ' distressed / tail (<₹5,000)', accent: d.top5 > 60 ? C.amber : C.blue}]});
+  b.push({t: 'panel', title: 'Governance & hygiene alerts', tone: d.meta.nomination === 'NO' ? (C.coral || C.amber) : C.amber, badge: d.meta.nomination === 'NO' ? 'Nomination: NO' : '', lines: riaDematAlerts(d)});
+  b.push({t: 'band', text: '1 · Portfolio Executive Dashboard', sub: 'Durability 30% · Quality 30% · Valuation 20% · Technical 20%, each 1–10, from the firm’s Trendlyne export.'});
+  b.push({t: 'h3', text: 'Action Recommendation Breakdown'});
+  b.push({t: 'table', size: 8, cols: [{label: 'Action Signal', w: 1.8, bold: true}, {label: 'Stocks', w: 0.6}, {label: 'Market value', w: 1.1}, {label: 'Weight', w: 0.7}, {label: 'Strategic guidance', w: 3.6}],
+    rows: d.bySig.map(s=>[s.signal, String(s.n), M(s.value), s.pct + '%', s.guide]).concat([['Total', String(d.rows.length), M(d.total), '100%', '']])});
+  b.push({t: 'bars', labelW: 170, items: d.bySig.filter(s=>s.n).map((s, i)=>({label: s.signal, value: s.value, color: [C.emerald, C.blue, C.amber, C.coral][RIA_DEMAT_SIGNALS.indexOf(s.signal)], note: K(s.value) + ' · ' + s.pct + '%'}))});
+  b.push({t: 'h3', text: 'Sector-Wise Exposure & Weighted Quality'});
+  b.push({t: 'table', size: 8, cols: [{label: 'Sector', w: 2.2, bold: true}, {label: 'Scrips', w: 0.6}, {label: 'Market value', w: 1.1}, {label: 'Weight', w: 0.7}, {label: 'Weighted composite', w: 1}, {label: 'Flag', w: 1.3}],
+    rows: d.bySector.map(s=>[s.sector, String(s.n), M(s.value), s.pct + '%', s.score == null ? 'unrated' : String(s.score), s.flag]).concat([['Total', String(d.rows.length), M(d.total), '100%', d.weighted.c == null ? '—' : String(d.weighted.c), '']])});
+  b.push({t: 'bars', labelW: 190, items: d.bySector.slice(0, 14).map((s, i)=>({label: s.sector, value: s.value, color: s.flag ? C.amber : PDF_PAL[i % PDF_PAL.length], note: s.pct + '%'}))});
+  b.push({t: 'h3', text: 'Top 10 holdings & composite score', keep: 230});
+  b.push({t: 'bars', labelW: 210, items: d.rows.slice(0, 10).map((r, i)=>({label: r.name, value: r.value, color: r.composite == null ? C.slate : r.composite >= 7.5 ? C.emerald : r.composite >= 6 ? C.blue : r.composite >= 4.5 ? C.amber : C.coral,
+    note: K(r.value) + ' · ' + (r.composite == null ? 'unrated' : 'score ' + r.composite)}))});
+  b.push({t: 'band', text: '2 · Full Stock Rating Matrix', sub: 'All holdings by market value. The workbook has every column in one sheet.'});
+  b.push({t: 'table', size: 7, cols: [{label: 'S.No', w: 0.45}, {label: 'ISIN', w: 1.25}, {label: 'Stock / ETF', w: 2.2, bold: true}, {label: 'Sector', w: 1.5}, {label: 'Qty', w: 0.7}, {label: 'Price', w: 0.8}, {label: 'Market value', w: 1.1}, {label: 'Weight', w: 0.7}],
+    rows: d.rows.map((r, i)=>[String(i + 1), r.isin, r.name, r.sector, riaN(r.qty), r.price == null ? '—' : String(Math.round(r.price * 100) / 100), M(r.value), r.weight + '%']).concat([['', '', 'TOTAL PORTFOLIO', '', '', '', M(d.total), '100%']])});
+  b.push({t: 'table', size: 7, cols: [{label: 'S.No', w: 0.45}, {label: 'Stock / ETF', w: 1.8, bold: true}, {label: 'D 30%', w: 0.55}, {label: 'Q 30%', w: 0.55}, {label: 'V 20%', w: 0.55}, {label: 'T 20%', w: 0.55}, {label: 'Score', w: 0.8}, {label: 'Action signal', w: 1.3}, {label: 'Investment rationale & key triggers', w: 3.8}],
+    rows: d.rows.map((r, i)=>[String(i + 1), r.name, riaDematCell(r.scores.d), riaDematCell(r.scores.q), riaDematCell(r.scores.v), riaDematCell(r.scores.t), r.composite == null ? 'unrated' : String(r.composite), r.signal, r.why + (r.rated && !/^Trendlyne/.test(r.source) ? ' [' + r.source + ']' : '')])
+      .concat([['', 'TOTAL PORTFOLIO', riaDematCell(d.weighted.d), riaDematCell(d.weighted.q), riaDematCell(d.weighted.v), riaDematCell(d.weighted.t), riaDematCell(d.weighted.c), '', 'Value-weighted over the rated holdings (' + d.ratedPct + '% of value).']])});
+  b.push({t: 'band', text: '3 · Actionable Rebalancing & Portfolio Cleanup Roadmap'});
+  const R = d.roadmap;
+  b.push({t: 'panel', title: 'High-conviction core — Accumulate / Core Add', tone: C.emerald, badge: R.core.length + '', lines: R.core.length ? R.core.map(x=>x.name + ' (' + M(x.value) + ', ' + x.weight + '%, score ' + x.composite + ')') : ['None scores 7.5 or more yet.']});
+  b.push({t: 'panel', title: 'Overweight trims — Trim / Reduce', tone: C.amber, badge: R.trims.length + '', lines: R.trims.length ? R.trims.map(x=>x.name + ' — ' + x.weight + '%' + (x.amount ? '; trim ≈ ' + M(x.amount) : '') + '. ' + String(x.why).slice(0, 320)) : ['No holding above its cap.']});
+  b.push({t: 'panel', title: 'Distressed / delisted / micro-tail cleanup — Switch / Cleanup-Exit Review', tone: C.coral || C.amber, badge: R.cleanup.length + '', lines: R.cleanup.length ? R.cleanup.map(x=>x.name + ' (' + M(x.value) + '). ' + String(x.why).slice(0, 320)) : ['No distressed or micro-tail holding.']});
+  if(d.benefits.length) b.push({t: 'table', size: 7.5, cols: [{label: 'Corporate benefit', w: 2, bold: true}, {label: 'Nature', w: 1.3}, {label: 'Record date', w: 1}, {label: 'Units', w: 0.6}, {label: 'Payment date', w: 1}, {label: 'Value', w: 1}],
+    rows: d.benefits.map(x=>[x.name, x.nature, x.recordDate, x.units == null ? '—' : riaN(x.units), x.paymentDate, M(x.value)]).concat([['Total', '', '', '', '', M(d.divs)]])});
+  b.push({t: 'band', text: 'Note', sub: 'Advisory signals, not orders. Scores come from the firm’s Trendlyne export as uploaded; fallbacks and unrated holdings are marked. RIA AI provides analytical suggestions for the advisor to review. The statement was read in the browser and not stored.'});
+  b.push({t: 'note', tone: 'warn', text: 'Human advisor & client approval is mandatory before any transaction.'});
+  return b;
+}
+function riaDematTurn(up){
+  const d = up.demat.review, M = v => money(Math.round(v || 0));
+  const L = ['**🏦 Demat Portfolio Analysis — ' + (d.meta.holders[0] || up.name) + '**' + (d.meta.statementDate || d.meta.period ? ' (statement ' + (d.meta.statementDate || d.meta.period) + ')' : ''),
+    '**' + d.rows.length + ' holdings worth ' + M(d.total) + '**' + (d.recon ? (d.recon.ok ? ' — matches the statement’s portfolio value.' : ' — the statement says ' + M(d.recon.header) + ' (difference ' + M(d.recon.diff) + ').') : '.')
+      + ' Weighted composite score **' + (d.weighted.c == null ? 'unrated' : d.weighted.c) + '** (' + d.ratedPct + '% of value rated) · top 5 weight ' + d.top5 + '% · ' + d.tails + ' distressed / tail.', '',
+    '| Action Signal | Stocks | Market value | Weight |', '|---|---|---|---|', ...d.bySig.map(s=>'| ' + s.signal + ' | ' + s.n + ' | ' + M(s.value) + ' | ' + s.pct + '% |'), '| **Total** | ' + d.rows.length + ' | ' + M(d.total) + ' | 100% |', '',
+    '**Sectors:** ' + d.bySector.slice(0, 6).map(s=>s.sector + ' ' + s.pct + '%' + (s.flag ? ' ⚠' : '')).join(', ')];
+  const al = riaDematAlerts(d);
+  if(al.length) L.push('', '**Alerts:**', ...al.map(a=>'- ' + a));
+  const R = d.roadmap;
+  L.push('', '**Roadmap:** ' + R.core.length + ' to accumulate (' + R.core.slice(0, 3).map(x=>x.name).join(', ') + (R.core.length > 3 ? '…' : '') + ') · ' + R.trims.length + ' to trim' + (R.trims.length ? ' (' + R.trims.slice(0, 3).map(x=>x.name + ' ' + x.weight + '%').join(', ') + ')' : '') + ' · ' + R.cleanup.length + ' to clean up.');
+  if(d.skipped.length) L.push('Left out: ' + d.skipped.length + ' ISIN(s) with a zero closing balance (' + d.skipped.map(s=>s.name || s.isin).join(', ') + ').');
+  L.push('', 'Downloads below: the **Executive PDF** (dashboard, full rating matrix, roadmap) and the **workbook** (.xlsx: Executive Dashboard, Stock Rating Matrix, Rebalancing Roadmap' + (d.benefits.length ? ', Corporate Benefits' : '') + '; .csv: the matrix).',
+    'Read in your browser: the statement was not uploaded or stored. Advisory signals only — human advisor & client approval is mandatory before any transaction.');
+  const files = riaDematFiles(up, d);
+  const charts = [{kind: 'hbar', module: 'portfolio', title: 'Sector exposure', fmt: 'pct', series: ['% of portfolio'], rows: d.bySector.slice(0, 12).map(s=>({label: s.sector, values: [s.pct]}))},
+    {kind: 'hbar', module: 'actions', title: 'Action breakdown', fmt: 'pct', series: ['% of portfolio'], rows: d.bySig.map(s=>({label: s.signal + ' (' + s.n + ')', values: [s.pct]}))}];
+  return {content: L.join('\n'), upFiles: files, charts,
+    upView: {file: up.name, client: false, title: 'Stock Rating Matrix — ' + up.name, total: d.rows.length, all: d.rows.length,
+      strip: {holdings: d.rows.length, invested: null, current: d.total, gainPct: null, conc: d.rows.filter(r=>r.weight > 10).length, issues: d.rows.filter(r=>!r.rated).length},
+      rows: d.rows.slice(0, 40).map((r, i)=>({n: i + 1, name: r.name, noName: false, cls: r.sector, tier: r.composite == null ? 'unrated' : 'score ' + r.composite, isin: r.isin, current: r.value, weight: r.weight,
+        action: r.signal, why: r.why, target: '', record: ''}))},
+    actions: [{label: '📊 Demat workbook (.xlsx)', act: {t: 'updl', file: 'research', fmt: 'xlsx'}}, {label: '📑 Rating matrix (.csv)', act: {t: 'updl', file: 'research', fmt: 'csv'}},
+      {label: '📄 Download Executive PDF', act: {t: 'updl', file: 'pdf', fmt: 'pdf'}}, {label: '☰ Main Menu', act: {t: 'menu'}}]};
+}
+
+/* ---------- Setup → Trendlyne Stock Scores ---------- */
+const riaTlAdmin = {msg: '', busy: false};
+function riaTlAdminRefresh(){ if(typeof navigate === 'function') navigate('settings', 'trendlyne'); }
+function riaTlPick(){
+  if(!(typeof isAdmin === 'function' && isAdmin())) return;
+  const i = document.createElement('input'); i.type = 'file'; i.accept = '.xlsx,.xls,.csv';
+  i.onchange = () => { const f = i.files && i.files[0]; if(f) riaTlUpload(f).then(()=>riaTlAdminRefresh()); };
+  i.click();
+}
+async function riaTlUpload(file){
+  riaTlAdmin.busy = true; riaTlAdmin.msg = '⏳ Reading ' + file.name + '…';
+  try {
+    const book = await workbookSheets(file);
+    const grid = ((book.sheets || [])[0] || {}).rows || [];
+    const p = riaTlRowsOf(grid);
+    if(!p.rows.length){ riaTlAdmin.msg = '⚠ ' + (p.error || 'No stock rows found in ' + file.name + '.'); return null; }
+    const r = await fetch('/api/ria/trendlyne', {method: 'PUT', headers: Object.assign({'Content-Type': 'application/json'}, apiHeaders()), credentials: 'same-origin',
+      body: JSON.stringify({file: file.name, asOf: new Date().toISOString().slice(0, 10), rows: p.rows})});
+    const j = await r.json().catch(()=>({}));
+    if(!r.ok){ riaTlAdmin.msg = '⚠ ' + (j.error || 'The sheet could not be saved.'); return null; }
+    await riaTlLoad(true);
+    riaTlAdmin.msg = '✅ Loaded ' + riaN(j.meta.rows) + ' stocks from ' + file.name + ' — columns: ' + j.meta.columns.join(', ') + '.';
+    return j;
+  } catch(e){ riaTlAdmin.msg = '⚠ ' + (e && e.message || e); return null; }
+  finally { riaTlAdmin.busy = false; }
+}
+function renderSettingsTrendlyne(){
+  if(!(typeof isAdmin === 'function' && isAdmin())) return `<div class="empty">Only an administrator manages the Trendlyne stock scores.</div>`;
+  if(!riaTl.at){ riaTlLoad().then(()=>riaTlAdminRefresh()); return `<div class="empty">Loading the Trendlyne sheet…</div>`; }
+  const m = riaTl.meta;
+  return `
+    <div class="section-title" style="margin-top:0">Trendlyne Stock Scores (RIA AI)</div>
+    <p style="color:var(--muted);font-size:13px;margin-top:0">When a demat statement is uploaded to RIA AI, each stock is rated from this sheet — Durability 30%, Quality 30% (from RoE, RoA, Piotroski and debt / equity),
+      Valuation 20%, Technical / Momentum 20%, on 1–10. Upload the firm's Trendlyne screener export (.xlsx or .csv) with ISIN or NSE code, sector, the three Trendlyne scores and the fundamentals.
+      A stock not in the sheet is shown as unrated — RIA AI never invents a score. Kept on the server beside the data, never in git.</p>
+    ${kpiCards([{label: 'Stocks in the sheet', value: m ? riaN(m.rows) : 0}, {label: 'Sheet date', value: m ? (m.asOf || String(m.uploadedAt).slice(0, 10)) : '—'}, {label: 'Columns', value: m ? m.columns.length : 0}])}
+    <div class="row" style="gap:8px;flex-wrap:wrap;margin:12px 0"><button class="btn primary" id="tlUploadBtn" ${riaTlAdmin.busy ? 'disabled' : ''} onclick="riaTlPick()">⬆ Upload Trendlyne export</button></div>
+    ${riaTlAdmin.msg ? `<div class="card" id="tlAdminMsg" style="padding:10px 12px;margin-bottom:12px;white-space:pre-line;font-size:13px">${esc(riaTlAdmin.msg)}</div>` : ''}
+    ${m ? `<div class="small-note">From <b>${esc(m.file)}</b>, uploaded ${esc(fmtDate(m.uploadedAt))}${m.uploadedBy ? ' by ' + esc(m.uploadedBy) : ''}. Columns: ${esc(m.columns.join(', '))}.</div>
+      <div class="table-wrap" style="margin-top:8px"><table class="table" id="tlTable"><thead><tr><th>ISIN</th><th>Stock</th><th>Sector</th><th>Durability</th><th>Valuation</th><th>Momentum</th><th>RoE</th><th>P/E</th></tr></thead><tbody>
+      ${riaTl.rows.slice(0, 15).map(r=>`<tr><td>${esc(r.isin || '')}</td><td>${esc(r.name || r.nse || '')}</td><td>${esc(r.sector || '')}</td><td>${r.durability ?? ''}</td><td>${r.valuation ?? ''}</td><td>${r.momentum ?? ''}</td><td>${r.roe ?? ''}</td><td>${r.pe ?? ''}</td></tr>`).join('')}
+      </tbody></table></div>${riaTl.rows.length > 15 ? `<div class="small-note">Showing 15 of ${riaN(riaTl.rows.length)}.</div>` : ''}` : '<div class="empty">No Trendlyne sheet yet — every stock in a demat statement will show as unrated until one is uploaded.</div>'}`;
+}
+
 /* 📎 stages the file beside the input, like any chat: the advisor types what they want of it (or nothing, for the full research) and sends both together. */
 const riaUpIcon = k => /pdf/i.test(k || '') ? '📄' : /csv/i.test(k || '') ? '🧾' : '📊';
 const riaUpSize = b => { b = Number(b) || 0; return b >= 1048576 ? (Math.round(b / 1048576 * 10) / 10) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB'; };
@@ -65701,6 +66124,7 @@ async function riaUpSendStaged(q){
   try {
     const up = await riaUpParse(st.file);
     if(conv !== (ai.conv || 0)) return {};
+    if(up.demat){ ai.phase = 'RIA AI is rating the stocks'; aiDrawPanel(); await riaTlLoad(); up.demat.review = riaDematReview(up.demat, riaTl); }
     const uc = riaUpClientOf(up);
     const x = riaUpAnalyse(up, uc ? Object.assign(riaClientHorizon(uc), {client: uc}) : {});
     ai.upload = {up, x}; ai.subject = 'upload';
@@ -81864,6 +82288,7 @@ const SETTINGS_CATEGORIES = [
     ['notifications','Notifications','manageModuleSettings','tab','What BOSS tells somebody about, and how loudly.'],
     ['sops','SOP Library','manageFields','tab','The procedures an adviser is shown inside a review.'],
     ['sopguides','SOP Visual Guides (RIA AI)','manageFields','tab','The read-only decks RIA AI shows under an SOP answer — which guides have theirs, and adding them (administrators only).'],
+    ['trendlyne','Trendlyne Stock Scores (RIA AI)','manageFields','tab','The firm’s Trendlyne export that RIA AI rates demat-statement stocks from — Durability, Quality, Valuation, Technical (administrators only).'],
     ['allocdrafts','Asset Allocation Drafts','manageFields','tab','The standing wording on an allocation \u2014 objective and conclusion.'],
   ]},
   {id:'forms', label:'Forms & Fields', icon:'\ud83d\udcd0', tabs:[
@@ -81988,6 +82413,7 @@ const SETTINGS_TAB_VIEWS = {
   gab: ()=>renderSettingsGab(),
   sops: ()=>renderSettingsSops(),
   sopguides: ()=>renderSettingsSopGuides(),
+  trendlyne: ()=>renderSettingsTrendlyne(),
   cifconfig: ()=>renderSettingsCifConfig(),
   templatesettings: ()=>campTemplatesTab(),
   schememaster: ()=>viewSchemeMaster(), multiproduct: ()=>viewMultiProductMaster(),

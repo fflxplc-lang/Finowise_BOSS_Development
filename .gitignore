@@ -29,3 +29,6 @@ __pycache__/
 # Internal chat: the live messages, beside data.json on the server
 chat.db
 chat.db-*
+# Trendlyne stock-score sheet uploaded in Setup: beside data.json on the server, never in git
+trendlyne-sheet.json
+trendlyne-sheet.json.*.tmp

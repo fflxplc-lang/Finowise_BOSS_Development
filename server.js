@@ -1151,6 +1151,51 @@ app.put('/api/sops/pdf/:file', checkApiKey, express.raw({ type: 'application/pdf
   } catch (e) { res.status(500).json({ error: 'The SOP guide could not be saved.' }); }
 });
 
+/* TRENDLYNE STOCK SCORES FOR RIA AI (30-11-2026)
+
+   RIA AI rates the stocks of an uploaded demat statement from the firm's
+   Trendlyne screener export: an administrator uploads it in Setup →
+   Trendlyne Stock Scores; the page reads the sheet (xlsx / csv) and sends
+   its rows here, normalised (ISIN, NSE code, name, sector, industry,
+   Durability / Valuation / Momentum scores, RoE, RoA, P/E, P/B, Piotroski,
+   debt / equity, margin, status). It is kept beside data.json (outside git;
+   deploys never touch it) and served to any signed-in user — stock data
+   only, nothing about a client. Nothing here calls Trendlyne. */
+const TL_FILE = path.join(path.dirname(DB_FILE), 'trendlyne-sheet.json');
+const TL_NUM = ['durability', 'valuation', 'momentum', 'roe', 'roa', 'pe', 'pb', 'piotroski', 'de', 'opm', 'price', 'mcap'];
+const TL_TXT = ['isin', 'nse', 'bse', 'name', 'sector', 'industry', 'status'];
+app.get('/api/ria/trendlyne', checkApiKey, (req, res) => {
+  if (!signedInUser(req)) return res.status(401).json({ error: 'not signed in' });
+  let j = null;
+  try { j = JSON.parse(fs.readFileSync(TL_FILE, 'utf8')); } catch (e) { j = null; }
+  res.set('Cache-Control', 'no-store').json(j && Array.isArray(j.rows) ? j : { rows: [], meta: null });
+});
+app.put('/api/ria/trendlyne', checkApiKey, (req, res) => {
+  const user = signedInUser(req);
+  if (!user || user.role !== 'admin') return res.status(403).json({ error: 'Only an admin can replace the Trendlyne sheet.' });
+  const b = req.body || {};
+  if (!Array.isArray(b.rows) || b.rows.length > 20000) return res.status(400).json({ error: 'rows: a list of up to 20,000 stocks' });
+  const rows = [];
+  for (const r of b.rows) {
+    if (!r || typeof r !== 'object') continue;
+    const o = {};
+    TL_TXT.forEach(k => { if (r[k] != null && r[k] !== '') o[k] = String(r[k]).slice(0, k === 'name' ? 160 : 80); });
+    TL_NUM.forEach(k => { const v = Number(r[k]); if (r[k] !== null && r[k] !== '' && isFinite(v)) o[k] = v; });
+    if (o.isin) o.isin = o.isin.toUpperCase();
+    if (o.isin && !/^IN[A-Z0-9]{10}$/.test(o.isin)) delete o.isin;
+    if (o.isin || o.nse || o.name) rows.push(o);
+  }
+  const meta = rows.length ? { file: String(b.file || 'Trendlyne export').slice(0, 160), asOf: String(b.asOf || '').slice(0, 10), uploadedAt: new Date().toISOString(),
+    uploadedBy: user.name || user.email || '', rows: rows.length, columns: TL_NUM.filter(k => rows.some(r => r[k] != null)) } : null;
+  try {
+    fs.mkdirSync(path.dirname(TL_FILE), { recursive: true });
+    const tmp = TL_FILE + '.' + process.pid + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify({ meta, rows }));
+    fs.renameSync(tmp, TL_FILE);
+  } catch (e) { return res.status(500).json({ error: 'The Trendlyne sheet could not be saved.' }); }
+  res.json({ ok: true, meta });
+});
+
 // GET /api/storage/:key -> { key, value } | 404
 app.get('/api/storage/:key', checkApiKey, (req, res) => {
   const value = store[req.params.key];
