@@ -2689,6 +2689,95 @@ tr.alloc-sub td{font-weight:700;background:var(--soft)}
 .cg-help:focus-visible{outline:2px solid var(--info);outline-offset:2px;color:var(--ink)}
 @media (max-width:700px){ .cg-help{width:34px;height:34px;flex-basis:34px} }
 @media (max-width:700px){ .cg-step{grid-template-columns:22px 1fr} .cg-num{width:22px;height:22px;font-size:11px} }
+
+/* ---- internal chat ---- */
+.chat-wrap{display:grid;grid-template-columns:320px 1fr;height:calc(100vh - 205px);min-height:440px;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+.chat-wrap.info-open{grid-template-columns:320px 1fr 300px}
+.chat-side{display:flex;flex-direction:column;border-right:1px solid var(--line);min-width:0}
+.chat-side-head{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px;flex-wrap:wrap}
+.chat-search{width:calc(100% - 24px);margin:0 12px 8px;padding:8px 12px;border:1px solid var(--line);border-radius:var(--pill);background:var(--bg);color:var(--text);box-sizing:border-box}
+.chat-list{flex:1;overflow-y:auto}
+.chat-item{display:flex;gap:10px;padding:10px 12px;cursor:pointer;border-bottom:1px solid var(--line);align-items:center}
+.chat-item:hover{background:var(--bg)} .chat-item.on{background:var(--gold-light)}
+.chat-item-main{flex:1;min-width:0}
+.chat-item-main b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-prev{color:var(--muted);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block;max-width:100%}
+.chat-when{color:var(--muted);font-size:11px;flex-shrink:0;margin-left:6px}
+.chat-unread{background:var(--ok);color:#fff;border-radius:var(--pill);min-width:20px;height:20px;font-size:11px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;padding:0 6px;flex-shrink:0}
+.chat-none{color:var(--muted);text-align:center;padding:18px 12px;font-size:13px}
+.chat-av{position:relative;display:inline-flex;flex-shrink:0}
+.chat-dot{position:absolute;right:0;bottom:0;width:10px;height:10px;border-radius:50%;background:#9CA3AF;border:2px solid var(--card)}
+.chat-dot.on{background:#22C55E}
+.chat-main{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--bg)}
+.chat-empty{margin:auto;text-align:center;color:var(--muted)}
+.chat-head{display:flex;align-items:center;gap:8px;padding:10px 12px;background:var(--card);border-bottom:1px solid var(--line)}
+.chat-sub{color:var(--muted);font-size:12px}
+.chat-back{display:none}
+.chat-msgs{flex:1;overflow-y:auto;padding:12px 16px;display:flex;flex-direction:column;gap:3px}
+.chat-day{text-align:center;margin:10px 0 6px}
+.chat-day span{background:var(--card);border:1px solid var(--line);border-radius:var(--pill);padding:2px 10px;font-size:11px;color:var(--muted)}
+.chat-system{text-align:center;font-size:12px;color:var(--muted);margin:4px 0}
+.chat-msg{display:flex;gap:6px;align-items:flex-end;max-width:100%}
+.chat-msg.mine{justify-content:flex-end}
+.chat-msg.flash .chat-bubble{box-shadow:0 0 0 3px var(--gold)}
+.chat-bubble{position:relative;max-width:min(560px,75%);background:var(--card);border:1px solid var(--line);border-radius:14px 14px 14px 4px;padding:6px 10px 4px;word-wrap:break-word;overflow-wrap:anywhere}
+.chat-msg.mine .chat-bubble{background:#E7F6EE;border-color:#CDEBD9;border-radius:14px 14px 4px 14px}
+.chat-bubble.deleted{color:var(--muted);background:transparent}
+.chat-from{font-size:12px;font-weight:700;color:var(--navy-2);margin-bottom:2px}
+.chat-fwd{font-size:11px;color:var(--muted);font-style:italic}
+.chat-body{font-size:14px;line-height:1.4}
+.chat-body a{color:var(--info);text-decoration:underline}
+.chat-meta{font-size:10.5px;color:var(--muted);text-align:right;margin-top:2px;white-space:nowrap}
+.chat-tick{margin-left:3px;letter-spacing:-2px;cursor:default} .chat-tick.read{color:#2563EB} .chat-tick.fail{color:var(--danger);cursor:pointer;letter-spacing:0}
+.chat-quote{border-left:3px solid var(--gold);background:rgba(0,0,0,.04);border-radius:6px;padding:4px 8px;margin-bottom:4px;font-size:12.5px;cursor:pointer}
+.chat-quote div{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:420px}
+.chat-img img{max-width:260px;max-height:260px;border-radius:10px;display:block;margin-bottom:2px}
+.chat-file{display:flex;gap:8px;align-items:center;padding:6px 8px;background:rgba(0,0,0,.04);border-radius:8px;color:var(--text);text-decoration:none;margin-bottom:2px}
+.chat-acts{display:none;position:absolute;top:-14px;right:6px;background:var(--card);border:1px solid var(--line);border-radius:var(--pill);box-shadow:var(--shadow-soft);padding:1px 4px;z-index:2}
+.chat-msg:not(.mine) .chat-acts{right:auto;left:6px}
+.chat-bubble:hover .chat-acts,.chat-bubble:focus-within .chat-acts{display:flex}
+.chat-acts button{border:0;background:none;cursor:pointer;padding:2px 5px;font-size:13px;color:var(--text)}
+.chat-compose{background:var(--card);border-top:1px solid var(--line);padding:8px 10px}
+.chat-tray{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
+.chat-tray:empty{display:none}
+.chat-chip{display:flex;align-items:center;gap:6px;max-width:220px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:4px 4px 4px 6px}
+.chat-chip img{width:36px;height:36px;object-fit:cover;border-radius:6px;flex-shrink:0}
+.chat-chip-ico{font-size:22px;flex-shrink:0}
+.chat-chip-name{display:flex;flex-direction:column;min-width:0;font-size:12px}
+.chat-chip-name b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-chip-name small{color:var(--muted)}
+.chat-chip button{border:0;background:none;cursor:pointer;color:var(--muted);font-size:13px;padding:2px 4px;flex-shrink:0}
+.chat-chip button:hover{color:var(--danger)}
+.chat-compose-row{display:flex;gap:6px;align-items:flex-end}
+.chat-compose textarea{flex:1;resize:none;border:1px solid var(--line);border-radius:18px;padding:8px 12px;font:inherit;max-height:160px;background:var(--bg);color:var(--text)}
+.chat-banner{display:flex;justify-content:space-between;align-items:center;gap:8px;border-left:3px solid var(--gold);background:var(--bg);border-radius:6px;padding:4px 8px;margin-bottom:6px;font-size:12.5px}
+.chat-emoji{position:absolute;bottom:38px;left:0;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-lift);padding:6px;display:grid;grid-template-columns:repeat(8,32px);gap:2px;z-index:5}
+.chat-emoji[hidden]{display:none}
+.chat-emoji button{border:0;background:none;font-size:20px;cursor:pointer;border-radius:6px;padding:2px}
+.chat-emoji button:hover{background:var(--bg)}
+.chat-info{border-left:1px solid var(--line);overflow-y:auto;padding:12px;min-width:0}
+.chat-info-head{display:flex;justify-content:space-between;align-items:center}
+.chat-kv>div{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--line);font-size:13px}
+.chat-kv span{color:var(--muted)}
+.chat-member{display:flex;gap:8px;align-items:center;padding:6px 4px;border-bottom:1px solid var(--line)}
+.chat-pick{max-height:340px;overflow-y:auto;margin-top:6px}
+.chat-toasts{position:fixed;right:16px;bottom:16px;display:flex;flex-direction:column;gap:8px;z-index:9999}
+.chat-toast{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--ok);border-radius:12px;box-shadow:var(--shadow-lift);padding:10px 12px;max-width:320px;cursor:pointer;font-size:13px}
+.chat-toast div{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-bars{display:flex;gap:4px;align-items:flex-end;height:84px;margin-top:8px}
+.chat-bar{display:flex;flex-direction:column;align-items:center;gap:2px;flex:1}
+.chat-bar i{display:block;width:100%;max-width:22px;background:var(--navy-2);border-radius:4px 4px 0 0}
+.chat-bar small{font-size:9px;color:var(--muted)}
+@media (max-width:860px){
+  .chat-wrap,.chat-wrap.info-open{grid-template-columns:1fr;height:calc(100vh - 170px)}
+  .chat-wrap.thread-open .chat-side{display:none}
+  .chat-wrap:not(.thread-open) .chat-main,.chat-wrap:not(.thread-open) .chat-info{display:none}
+  .chat-wrap.info-open .chat-main{display:none}
+  .chat-back{display:inline-flex}
+  .chat-bubble{max-width:85%}
+}
+html.dark .chat-msg.mine .chat-bubble{background:rgba(52,211,153,.16);border-color:rgba(52,211,153,.28)}
+html.dark .chat-item.on{background:rgba(242,92,42,.14)}
 /* ---- the RIA AI Assistant ----
    A panel beside the page rather than a page of its own, so opening it
    never costs the work in progress behind it. */
@@ -35871,7 +35960,7 @@ function pageAllowList(user){
    anything refused puts them. A page allow-list narrows what of the
    firm somebody sees; it was never meant to take away their own
    record. */
-const PERSONAL_PAGES = ['profile', 'dashboard'];
+const PERSONAL_PAGES = ['profile', 'dashboard', 'chat'];   // chat: who may use it is the chat server's answer (Chat settings)
 function pageIsPersonal(view){ return PERSONAL_PAGES.indexOf(view) >= 0; }
 function pageOpenToMe(view, user){
   const u = user || me();
@@ -36322,6 +36411,12 @@ function navigate(view, arg){
   window._notifOpen = false;
   // A notification about a policy opens the policy, over its module.
   if(INS_MODULES[view] && arg) setTimeout(()=>openInsPolicy(arg), 60);
+  // A chat link (a notification, a search result) opens that conversation.
+  if(view==='chat' && arg && typeof arg === 'string'){
+    CHAT.open = arg; CHAT.mobileThread = true; CHAT.reply = null; CHAT.edit = null;
+    if(!CHAT.msgs[arg]) chatLoadMessages(arg).then(()=>{ chatMarkRead(arg); chatRedraw(); chatScrollBottom(); }).catch(()=>{});
+    else setTimeout(()=>chatMarkRead(arg), 0);
+  }
   if(view==='cms'){
     clientDetailId = (arg!==undefined) ? arg : null;
   } else if(view==='lms'){
@@ -36476,6 +36571,7 @@ async function boot(){
   // speed, and the catch-up underneath it for the times the stream
   // cannot deliver — see liveCatchUp().
   liveConnect();
+  chatInit();
   liveWatchWindow();
   livePoll();
   liveReportBuild();
@@ -36528,6 +36624,857 @@ const LIVE_KEY_TO_DB = {
 };
 const live = {src:null, version:0, applied:0, connected:false, pendingDraw:false, lastAt:'', misses:0,
   queue:new Set(), queueTo:0, wantAll:false, retry:null, checkedAt:''};
+/* =====================================================================
+   CHAT — the internal messaging page (served by chat.js on the server)
+
+   Everything a conversation holds comes from /api/chat, which answers only
+   for the signed-in person: the page never sees a conversation it is not in.
+   New messages, edits, receipts, typing and presence arrive on the person's
+   own stream (/api/chat/stream) — no reload, no polling.
+
+   The page is drawn once by viewChat(); after that the list and the thread
+   are redrawn in place, so the message being typed is never wiped by a
+   message arriving.
+   ===================================================================== */
+const CHAT = {me:null, available:false, admin:false, canCreateGroups:false, limits:{}, why:'',
+  convs:{}, order:[], people:{}, msgs:{}, more:{}, open:null, es:null, connected:false,
+  typing:{}, drafts:{}, reply:null, edit:null, search:'', results:null, info:false, mobileThread:false,
+  loaded:false, started:false};
+const CHAT_EMOJI = ['😀','😂','😊','😍','🤔','😎','😢','😮','🙏','👍','👎','👏','🙌','💪','🎉','🔥','✅','❌','⭐','💯',
+  '❤️','👀','📌','📎','📞','📅','⏰','💼','📈','💰','🏦','📝','✍️','🤝','👋','☕','🚀','⚠️','❓','💡'];
+function chatApi(method, path, body){
+  return fetch('/api/chat' + path, {method, headers: Object.assign({'Content-Type':'application/json'}, apiHeaders()),
+    body: body === undefined ? undefined : JSON.stringify(body)})
+    .then(async r=>{ const j = await r.json().catch(()=>({})); if(!r.ok) { const e = new Error(j.message || ('Chat request failed (' + r.status + ')')); e.status = r.status; e.code = j.code; throw e; } return j; });
+}
+function chatPerson(id){ return CHAT.people[id] || {name: teamName(id) !== '—' ? teamName(id) : 'Someone'}; }
+function chatName(id){ return id === CHAT.me ? 'You' : chatPerson(id).name; }
+function chatConvTitle(c){
+  if(!c) return '';
+  if(c.kind === 'group') return c.name || 'Group';
+  const other = (c.members || []).find(m=>m.id !== CHAT.me);
+  return other ? chatPerson(other.id).name : 'Just you';
+}
+function chatOther(c){ return c && c.kind === 'direct' ? (c.members || []).find(m=>m.id !== CHAT.me) : null; }
+function chatAvatar(src, name, size, online){
+  size = size || 36;
+  const img = src ? `<img src="${esc(src)}" alt="" style="width:${size}px;height:${size}px;border-radius:50%;object-fit:cover">`
+    : `<div class="avatar" style="width:${size}px;height:${size}px;min-width:${size}px;font-size:${Math.round(size*0.36)}px">${esc(initials(name))}</div>`;
+  return `<span class="chat-av" style="width:${size}px;height:${size}px">${img}${online === undefined ? '' : `<i class="chat-dot ${online ? 'on' : ''}"></i>`}</span>`;
+}
+function chatConvAvatar(c, size){
+  if(c.kind === 'group') return chatAvatar(c.photo, c.name || 'G', size);
+  const o = chatOther(c); const p = o ? chatPerson(o.id) : {};
+  return chatAvatar(p.photo, p.name, size, o ? !!p.online : undefined);
+}
+function chatTime(at){
+  const d = new Date(at); if(isNaN(d)) return '';
+  return d.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+}
+function chatDay(at){
+  const d = new Date(at), t = new Date(); if(isNaN(d)) return '';
+  const k = x=>x.toDateString();
+  if(k(d) === k(t)) return 'Today';
+  const y = new Date(t); y.setDate(t.getDate() - 1);
+  if(k(d) === k(y)) return 'Yesterday';
+  return d.toLocaleDateString([], {day:'numeric', month:'short', year: d.getFullYear() === t.getFullYear() ? undefined : 'numeric'});
+}
+function chatLastSeen(p){
+  if(!p) return '';
+  if(p.online) return 'Online';
+  if(!p.lastSeen) return 'Offline';
+  return 'Last seen ' + chatDay(p.lastSeen).replace('Today', 'today').replace('Yesterday', 'yesterday') + ' at ' + chatTime(p.lastSeen);
+}
+function chatSize(n){ return n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB'; }
+function chatUnreadTotal(){ return CHAT.order.reduce((s, id)=>s + ((CHAT.convs[id] || {}).unread || 0), 0); }
+/* Plain text, links made clickable — nothing the sender typed is ever HTML. */
+function chatText(s){
+  return esc(s || '').replace(/(https?:\/\/[^\s<]+)/g, u=>`<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`).replace(/\n/g, '<br>');
+}
+function chatSort(){
+  CHAT.order = Object.keys(CHAT.convs).sort((a, b)=>{
+    const x = CHAT.convs[a], y = CHAT.convs[b];
+    return String((y.last && y.last.at) || y.updatedAt).localeCompare(String((x.last && x.last.at) || x.updatedAt));
+  });
+}
+function chatTakePeople(p){ Object.keys(p || {}).forEach(id=>{ CHAT.people[id] = Object.assign({}, CHAT.people[id], p[id]); }); }
+function chatTakeConv(c){
+  if(!c) return;
+  const had = CHAT.convs[c.id];
+  CHAT.convs[c.id] = Object.assign({}, had, c);
+  chatSort();
+}
+
+/* ------------------------------------------------------------ start */
+async function chatInit(){
+  if(CHAT.started || inPublicMode() || typeof EventSource === 'undefined') return;
+  CHAT.started = true;
+  try {
+    const me = await chatApi('GET', '/me');
+    CHAT.available = !!me.available; CHAT.admin = !!me.admin; CHAT.why = me.why || '';
+    CHAT.me = me.meId || null; CHAT.canCreateGroups = !!me.canCreateGroups; CHAT.limits = me.limits || {};
+  } catch(e){ CHAT.available = false; CHAT.why = e.message; }
+  if(CHAT.available){
+    await chatLoadConversations();
+    chatConnect();
+    const want = new URLSearchParams(location.search).get('chat');
+    if(want && CHAT.convs[want]) navigate('chat', want);
+  }
+  chatBadge();
+  if(currentView === 'chat') render();
+}
+async function chatReinit(){
+  if(CHAT.es){ try { CHAT.es.close(); } catch(e){} CHAT.es = null; }
+  CHAT.started = false; CHAT.convs = {}; CHAT.order = []; CHAT.msgs = {}; CHAT.more = {}; CHAT.loaded = false;
+  await chatInit();
+}
+async function chatLoadConversations(){
+  const r = await chatApi('GET', '/conversations');
+  chatTakePeople(r.people);
+  const keep = {};
+  (r.conversations || []).forEach(c=>{ keep[c.id] = Object.assign({}, CHAT.convs[c.id], c); });
+  CHAT.convs = keep; chatSort(); CHAT.loaded = true;
+  if(CHAT.open && !CHAT.convs[CHAT.open]) CHAT.open = null;
+}
+function chatConnect(){
+  if(CHAT.es) return;
+  const es = new EventSource('/api/chat/stream');
+  CHAT.es = es;
+  const on = (name, fn)=>es.addEventListener(name, e=>{ let d = null; try { d = JSON.parse(e.data); } catch(x){} if(d) fn(d); });
+  on('hello', async ()=>{
+    const back = CHAT.connected === false && CHAT.loaded;
+    CHAT.connected = true;
+    if(back){
+      // Back after a gap: read the list again and top up the open thread.
+      await chatLoadConversations().catch(()=>{});
+      if(CHAT.open) await chatLoadMessages(CHAT.open, {fresh:true}).catch(()=>{});
+      chatRedraw();
+    }
+  });
+  es.onerror = ()=>{ CHAT.connected = false; };
+  on('message', chatOnMessage);
+  on('message-updated', m=>{ chatReplaceMessage(m); chatRedraw(); });
+  on('message-hidden', d=>{ const list = CHAT.msgs[d.conv]; if(list) CHAT.msgs[d.conv] = list.filter(x=>x.id !== d.id); chatRedraw(); });
+  on('receipt', d=>{
+    const c = CHAT.convs[d.conv]; if(!c) return;
+    const m = (c.members || []).find(x=>x.id === d.member);
+    if(m){ m.readId = Math.max(m.readId || 0, d.readId || 0); m.deliveredId = Math.max(m.deliveredId || 0, d.deliveredId || 0); }
+    if(d.member === CHAT.me){ c.readId = Math.max(c.readId || 0, d.readId || 0); }
+    chatRedrawThread(true);
+  });
+  on('typing', d=>{
+    CHAT.typing[d.conv] = CHAT.typing[d.conv] || {};
+    CHAT.typing[d.conv][d.member] = Date.now();
+    chatTypingLine();
+    setTimeout(chatTypingLine, 4200);
+  });
+  on('presence', p=>{
+    CHAT.people[p.id] = Object.assign({}, CHAT.people[p.id], {online: p.online, lastSeen: p.lastSeen});
+    Object.values(CHAT.convs).forEach(c=>(c.members || []).forEach(m=>{ if(m.id === p.id){ m.online = p.online; m.lastSeen = p.lastSeen; } }));
+    if(CHAT.directory) CHAT.directory.forEach(x=>{ if(x.id === p.id){ x.online = p.online; x.lastSeen = p.lastSeen; } });
+    chatRedraw();
+  });
+  on('conversation', async d=>{
+    if(d.reason === 'removed'){
+      delete CHAT.convs[d.id]; delete CHAT.msgs[d.id]; chatSort();
+      if(CHAT.open === d.id){ CHAT.open = null; CHAT.info = false; if(currentView === 'chat') render(); }
+    } else {
+      try { const r = await chatApi('GET', '/conversations/' + encodeURIComponent(d.id)); chatTakePeople(r.people); chatTakeConv(r.conversation); }
+      catch(e){}
+    }
+    chatRedraw();
+  });
+  on('policy', ()=>chatReinit());
+}
+
+/* -------------------------------------------------------- arriving */
+function chatOnMessage(m){
+  let c = CHAT.convs[m.conv];
+  if(!c){
+    // A conversation this tab has not seen yet (a new chat, a new group).
+    chatApi('GET', '/conversations/' + encodeURIComponent(m.conv)).then(r=>{
+      // The server's unread count already includes this message.
+      chatTakePeople(r.people); chatTakeConv(r.conversation); chatAfterArrival(m, true); chatRedraw();
+    }).catch(()=>{});
+    return;
+  }
+  const list = CHAT.msgs[m.conv];
+  if(list && !list.some(x=>x.id === m.id)){
+    // Replace the optimistic copy this tab sent, if that is what this is.
+    const i = list.findIndex(x=>x.pending && x.from === m.from && x.clientId && x.clientId === m.clientId);
+    if(i >= 0) list.splice(i, 1, m); else list.push(m);
+    list.sort((a, b)=>(a.id || 1e15) - (b.id || 1e15));
+  }
+  if(!c.last || m.id >= c.last.id) c.last = m;
+  c.updatedAt = m.at;
+  chatSort();
+  chatAfterArrival(m);
+  chatRedraw();
+}
+function chatViewing(convId){ return currentView === 'chat' && CHAT.open === convId && document.visibilityState === 'visible'; }
+function chatAfterArrival(m, counted){
+  const c = CHAT.convs[m.conv]; if(!c || m.from === CHAT.me) return;
+  if(CHAT.typing[m.conv]) delete CHAT.typing[m.conv][m.from];
+  chatApi('POST', '/delivered', {upTo: {[m.conv]: m.id}}).catch(()=>{});
+  if(m.kind === 'system') return;
+  if(chatViewing(m.conv)){ chatMarkRead(m.conv); return; }
+  if(!counted) c.unread = (c.unread || 0) + 1;
+  chatNotify(c, m);
+}
+function chatNotify(c, m){
+  const who = chatPerson(m.from).name;
+  const what = m.file ? '📎 ' + m.file.name : String(m.body || '').slice(0, 90);
+  const title = c.kind === 'group' ? (c.name || 'Group') + ' · ' + who : who;
+  let el = document.getElementById('chatToasts');
+  if(!el){ el = document.createElement('div'); el.id = 'chatToasts'; el.className = 'chat-toasts'; document.body.appendChild(el); }
+  const t = document.createElement('div');
+  t.className = 'chat-toast'; t.dataset.conv = c.id;
+  while(el.children.length >= 3) el.firstChild.remove();
+  t.innerHTML = `<b>💬 ${esc(title)}</b><div>${esc(what)}</div>`;
+  t.onclick = ()=>{ t.remove(); navigate('chat', c.id); };
+  el.appendChild(t);
+  setTimeout(()=>t.remove(), 6000);
+  if(document.visibilityState !== 'visible' && typeof Notification !== 'undefined' && Notification.permission === 'granted'){
+    try { const n = new Notification(title, {body: what, tag: 'chat-' + c.id}); n.onclick = ()=>{ window.focus(); navigate('chat', c.id); n.close(); }; } catch(e){}
+  }
+}
+function chatMarkRead(convId){
+  document.querySelectorAll('.chat-toast').forEach(x=>{ if(x.dataset.conv === convId) x.remove(); });
+  const c = CHAT.convs[convId]; if(!c) return;
+  const list = CHAT.msgs[convId] || [];
+  const top = Math.max((c.last && c.last.id) || 0, ...list.filter(x=>x.id).map(x=>x.id));
+  c.unread = 0;
+  if(top > (c.readId || 0)){ c.readId = top; chatApi('POST', '/conversations/' + encodeURIComponent(convId) + '/read', {upTo: top}).catch(()=>{}); }
+  chatBadge();
+}
+document.addEventListener('visibilitychange', ()=>{ if(CHAT.open && chatViewing(CHAT.open)){ chatMarkRead(CHAT.open); chatRedrawList(); } });
+function chatReplaceMessage(m){
+  const list = CHAT.msgs[m.conv];
+  if(list){ const i = list.findIndex(x=>x.id === m.id); if(i >= 0) list[i] = m; }
+  const c = CHAT.convs[m.conv];
+  if(c && c.last && c.last.id === m.id) c.last = m;
+}
+
+/* -------------------------------------------------------- loading */
+async function chatLoadMessages(convId, opts){
+  opts = opts || {};
+  const list = CHAT.msgs[convId];
+  const before = opts.older && list && list.length ? Math.min(...list.filter(x=>x.id).map(x=>x.id)) : 0;
+  const r = await chatApi('GET', '/conversations/' + encodeURIComponent(convId) + '/messages' + (before ? '?before=' + before : ''));
+  const got = r.messages || [];
+  if(opts.older && list){ CHAT.msgs[convId] = got.concat(list); }
+  else if(opts.fresh && list){
+    const byId = new Map(list.filter(x=>x.id).map(x=>[x.id, x]));
+    got.forEach(x=>byId.set(x.id, x));
+    CHAT.msgs[convId] = [...byId.values()].concat(list.filter(x=>x.pending)).sort((a, b)=>(a.id || 1e15) - (b.id || 1e15));
+  } else CHAT.msgs[convId] = got;
+  if(!opts.fresh) CHAT.more[convId] = !!r.more;
+}
+async function chatOpen(convId){
+  CHAT.open = convId; CHAT.reply = null; CHAT.edit = null; CHAT.mobileThread = true;
+  if(!CHAT.msgs[convId]) { try { await chatLoadMessages(convId); } catch(e){ alert(e.message); } }
+  chatMarkRead(convId);
+  if(currentView !== 'chat') navigate('chat', convId); else render();
+  chatScrollBottom();
+}
+
+/* --------------------------------------------------------- drawing */
+function viewChat(){
+  if(!CHAT.started){ chatInit(); }
+  if(!CHAT.available){
+    return `<div class="mod-head"><div><h2>Chat</h2><div class="mod-sub">Internal messaging between team members</div></div></div>
+      <div class="card empty" id="chatUnavailable">${CHAT.started && CHAT.why ? esc(CHAT.why) : 'Connecting to chat…'}
+      ${CHAT.admin ? `<div style="margin-top:12px"><button class="btn sm" onclick="chatOpenAdmin()">⚙ Chat settings</button></div>` : ''}</div>`;
+  }
+  const c = CHAT.convs[CHAT.open];
+  return `<div class="chat-wrap ${CHAT.mobileThread && c ? 'thread-open' : ''} ${CHAT.info && c ? 'info-open' : ''}" id="chatWrap">
+    <aside class="chat-side">
+      <div class="chat-side-head">
+        <b>Chats</b>
+        <div class="row" style="gap:6px">
+          <button class="btn sm" id="chatNewBtn" onclick="chatNewDirect()" title="Message a colleague">✎ New chat</button>
+          ${CHAT.canCreateGroups ? `<button class="btn sm" id="chatNewGroupBtn" onclick="chatNewGroup()" title="Create a group">👥 New group</button>` : ''}
+          ${CHAT.admin ? `<button class="btn sm ghost" id="chatAdminBtn" onclick="chatOpenAdmin()" title="Chat settings and usage">⚙</button>` : ''}
+        </div>
+      </div>
+      <input type="search" class="chat-search" id="chatSearch" placeholder="Search" value="${esc(CHAT.search)}" oninput="chatSearchInput(this.value)">
+      <div class="chat-list" id="chatList">${chatListHtml()}</div>
+    </aside>
+    <section class="chat-main" id="chatMain">${c ? chatThreadShellHtml(c) : `<div class="chat-empty"><div style="font-size:42px">💬</div>
+      <div>Choose a chat, or start a new one.</div>
+      ${typeof Notification !== 'undefined' && Notification.permission === 'default' ? `<button class="btn sm" style="margin-top:10px" onclick="Notification.requestPermission().then(()=>render())">🔔 Notify me of new messages</button>` : ''}</div>`}</section>
+    ${c && CHAT.info ? `<aside class="chat-info" id="chatInfo">${chatInfoHtml(c)}</aside>` : ''}
+  </div>`;
+}
+function chatListHtml(){
+  if(CHAT.results){
+    if(!CHAT.results.length) return `<div class="chat-none">No messages match “${esc(CHAT.search)}”.</div>`;
+    return `<div class="chat-none" style="text-align:left">Messages matching “${esc(CHAT.search)}”</div>` + CHAT.results.map(m=>{
+      const c = CHAT.convs[m.conv];
+      return `<div class="chat-item" data-result="${m.id}" onclick="chatJump('${esc(m.conv)}', ${m.id})">
+        ${c ? chatConvAvatar(c, 34) : chatAvatar('', '?', 34)}
+        <div class="chat-item-main"><div class="between"><b>${esc(c ? chatConvTitle(c) : 'Chat')}</b><span class="chat-when">${esc(chatDay(m.at))}</span></div>
+        <div class="chat-prev">${esc(chatName(m.from))}: ${chatHighlight(m.file && !m.body ? m.file.name : m.body)}</div></div></div>`;
+    }).join('');
+  }
+  const q = CHAT.search.trim().toLowerCase();
+  const ids = CHAT.order.filter(id=>!q || chatConvTitle(CHAT.convs[id]).toLowerCase().includes(q));
+  if(!ids.length) return `<div class="chat-none">${q ? 'No chats match.' : 'No conversations yet. Start one with “New chat”.'}</div>`;
+  return ids.map(id=>{
+    const c = CHAT.convs[id], l = c.last;
+    const prev = !l ? (c.kind === 'group' ? 'Group created' : 'No messages yet')
+      : l.deleted ? '🚫 Message deleted' : l.kind === 'system' ? l.body
+      : (c.kind === 'group' || l.from === CHAT.me ? chatName(l.from) + ': ' : '') + (l.file ? '📎 ' + l.file.name + (l.body ? ' — ' + l.body : '') : l.body);
+    const typing = chatTypers(id);
+    return `<div class="chat-item ${CHAT.open === id ? 'on' : ''}" data-conv="${esc(id)}" onclick="chatOpen('${esc(id)}')">
+      ${chatConvAvatar(c, 40)}
+      <div class="chat-item-main">
+        <div class="between"><b>${esc(chatConvTitle(c))}</b><span class="chat-when">${l ? esc(chatDay(l.at) === 'Today' ? chatTime(l.at) : chatDay(l.at)) : ''}</span></div>
+        <div class="between"><span class="chat-prev">${typing ? `<i style="color:var(--ok)">${esc(typing)}</i>` : esc(String(prev || '').slice(0, 80))}</span>
+          ${c.unread ? `<span class="chat-unread" data-unread="${c.unread}">${c.unread > 99 ? '99+' : c.unread}</span>` : ''}</div>
+      </div></div>`;
+  }).join('');
+}
+function chatHighlight(s){
+  const text = esc(String(s || '').slice(0, 140)), q = esc(CHAT.search.trim());
+  if(!q) return text;
+  const i = text.toLowerCase().indexOf(q.toLowerCase());
+  return i < 0 ? text : text.slice(0, i) + '<mark>' + text.slice(i, i + q.length) + '</mark>' + text.slice(i + q.length);
+}
+function chatTypers(convId){
+  const t = CHAT.typing[convId] || {};
+  const who = Object.keys(t).filter(id=>Date.now() - t[id] < 4000 && id !== CHAT.me);
+  if(!who.length) return '';
+  const c = CHAT.convs[convId];
+  return c && c.kind === 'group' ? who.map(id=>chatPerson(id).name.split(' ')[0]).join(', ') + ' typing…' : 'typing…';
+}
+function chatHeadSub(c){
+  const typing = chatTypers(c.id);
+  if(typing) return typing;
+  if(c.kind === 'group') return (c.members || []).length + ' members · ' + (c.members || []).filter(m=>m.id !== CHAT.me && chatPerson(m.id).online).length + ' online';
+  const o = chatOther(c);
+  return o ? chatLastSeen(chatPerson(o.id)) : '';
+}
+function chatThreadShellHtml(c){
+  const editing = CHAT.edit, replying = CHAT.reply;
+  return `<div class="chat-head">
+      <button class="btn sm ghost chat-back" onclick="CHAT.mobileThread=false; render()" aria-label="Back to chats">←</button>
+      <div class="row" style="gap:10px;cursor:pointer;flex:1;min-width:0" onclick="chatToggleInfo()" id="chatHeadInfo">
+        ${chatConvAvatar(c, 38)}
+        <div style="min-width:0"><b id="chatHeadTitle">${esc(chatConvTitle(c))}</b><div class="chat-sub" id="chatHeadSub">${esc(chatHeadSub(c))}</div></div>
+      </div>
+      <button class="btn sm ghost" onclick="chatSearchHere()" title="Search in this chat">🔍</button>
+      <button class="btn sm ghost" onclick="chatToggleInfo()" title="${c.kind === 'group' ? 'Group info' : 'Contact info'}">ⓘ</button>
+    </div>
+    <div class="chat-msgs" id="chatMsgs" onscroll="chatOnScroll(this)" ondragover="event.preventDefault()" ondrop="chatOnDrop(event)">${chatMessagesHtml(c)}</div>
+    <div class="chat-compose" id="chatCompose">
+      ${replying ? `<div class="chat-banner" id="chatReplyBanner"><div><b>Replying to ${esc(chatName(replying.from))}</b><div class="chat-prev">${esc(replying.file && !replying.body ? '📎 ' + replying.file.name : String(replying.body || '').slice(0, 120))}</div></div><button class="btn sm ghost" onclick="CHAT.reply=null; render()">✕</button></div>` : ''}
+      ${editing ? `<div class="chat-banner" id="chatEditBanner"><div><b>Editing message</b></div><button class="btn sm ghost" onclick="chatCancelEdit()">✕</button></div>` : ''}
+      ${editing ? '' : `<div class="chat-tray" id="chatTray">${chatTrayHtml(c.id)}</div>`}
+      <div class="chat-compose-row">
+        <div style="position:relative">
+          <button class="btn sm ghost" id="chatEmojiBtn" onclick="chatToggleEmoji(event)" title="Emoji">😊</button>
+          <div class="chat-emoji" id="chatEmoji" hidden>${CHAT_EMOJI.map(e=>`<button type="button" onclick="chatInsert('${e}')">${e}</button>`).join('')}</div>
+        </div>
+        ${editing ? '' : `<label class="btn sm ghost" title="Attach files — up to ${CHAT_STAGE_MAX} at once, ${esc(String(CHAT.limits.maxFileMb || 10))} MB each" style="margin:0;cursor:pointer">📎
+          <input type="file" id="chatFile" multiple style="display:none" onchange="chatStageFiles(this.files); this.value=''"></label>`}
+        <textarea id="chatInput" rows="1" maxlength="${CHAT.limits.maxBody || 4000}" placeholder="${editing ? 'Edit your message' : 'Type a message'}"
+          oninput="chatOnInput(this)" onkeydown="chatOnKey(event)" onpaste="chatOnPaste(event)">${esc(editing ? editing.body : (CHAT.drafts[c.id] || ''))}</textarea>
+        <button class="btn primary sm" id="chatSendBtn" onclick="chatSend()">${editing ? 'Save' : 'Send'}</button>
+      </div>
+    </div>`;
+}
+function chatStatusTick(c, m){
+  if(m.from !== CHAT.me || m.kind === 'system' || m.deleted) return '';
+  if(m.pending) return `<span class="chat-tick" title="Sending">🕓</span>`;
+  if(m.failed) return `<span class="chat-tick fail" title="Not sent — click to retry" onclick="chatRetry('${esc(m.clientId)}')">⚠ Retry</span>`;
+  const others = (c.members || []).filter(x=>x.id !== CHAT.me);
+  if(!others.length) return `<span class="chat-tick" title="Sent">✓</span>`;
+  const read = others.every(x=>(x.readId || 0) >= m.id), delivered = others.every(x=>(x.deliveredId || 0) >= m.id);
+  const title = read ? 'Read' : delivered ? 'Delivered' : 'Sent';
+  return `<span class="chat-tick ${read ? 'read' : ''}" data-status="${title.toLowerCase()}" title="${title}${c.kind === 'group' ? ' — click for details' : ''}"
+    ${c.kind === 'group' ? `onclick="chatReceipts(${m.id})"` : ''}>${read || delivered ? '✓✓' : '✓'}</span>`;
+}
+function chatMessagesHtml(c){
+  const list = CHAT.msgs[c.id];
+  if(!list) return `<div class="chat-none">Loading…</div>`;
+  let out = CHAT.more[c.id] ? `<div class="chat-none"><button class="btn sm ghost" onclick="chatOlder()">Load earlier messages</button></div>` : '';
+  if(!list.length) out += `<div class="chat-none">No messages yet. Say hello 👋</div>`;
+  let day = '', prevFrom = '';
+  const limits = CHAT.limits || {};
+  list.forEach(m=>{
+    const d = chatDay(m.at);
+    if(d !== day){ out += `<div class="chat-day"><span>${esc(d)}</span></div>`; day = d; prevFrom = ''; }
+    if(m.kind === 'system'){ out += `<div class="chat-system">${esc(m.body)}</div>`; prevFrom = ''; return; }
+    const mine = m.from === CHAT.me;
+    const p = chatPerson(m.from);
+    const showName = c.kind === 'group' && !mine && prevFrom !== m.from;
+    prevFrom = m.from;
+    const reply = m.replyTo && m.replyTo.earlier ? `<div class="chat-quote"><div><i>Reply to an earlier message</i></div></div>`
+      : m.replyTo ? `<div class="chat-quote" onclick="chatJump('${esc(c.id)}', ${m.replyTo.id})"><b>${esc(chatName(m.replyTo.from))}</b>
+      <div>${m.replyTo.deleted ? '<i>Message deleted</i>' : esc(m.replyTo.file && !m.replyTo.body ? '📎 ' + m.replyTo.file.name : m.replyTo.body || '')}</div></div>` : '';
+    const file = m.file ? (/^image\//.test(m.file.mime)
+      ? `<a href="/api/chat/files/${esc(m.file.id)}" target="_blank" rel="noopener" class="chat-img"><img src="/api/chat/files/${esc(m.file.id)}" alt="${esc(m.file.name)}" loading="lazy"></a>`
+      : `<a class="chat-file" href="/api/chat/files/${esc(m.file.id)}?download=1" download="${esc(m.file.name)}">📄 <span><b>${esc(m.file.name)}</b><br><small>${esc(chatSize(m.file.size))}</small></span></a>`) : '';
+    const canEdit = mine && !m.deleted && m.id && (!limits.editWindowMins || Date.now() - new Date(m.at) < limits.editWindowMins * 60000);
+    const acts = m.deleted || !m.id ? '' : `<div class="chat-acts">
+        <button title="Reply" onclick="chatReply(${m.id})">↩</button>
+        <button title="Forward" onclick="chatForward(${m.id})">⤳</button>
+        ${m.body ? `<button title="Copy" onclick="chatCopy(${m.id})">⧉</button>` : ''}
+        ${canEdit && m.kind === 'text' || canEdit && m.body ? `<button title="Edit" onclick="chatStartEdit(${m.id})">✎</button>` : ''}
+        <button title="Delete" onclick="chatDelete(${m.id})">🗑</button></div>`;
+    out += `<div class="chat-msg ${mine ? 'mine' : ''}" id="chatMsg-${m.id || esc(m.clientId)}" data-msg="${m.id || ''}">
+      ${!mine && c.kind === 'group' ? (showName ? chatAvatar(p.photo, p.name, 28) : '<span style="width:28px;flex-shrink:0"></span>') : ''}
+      <div class="chat-bubble ${m.deleted ? 'deleted' : ''}">
+        ${showName ? `<div class="chat-from">${esc(p.name)}</div>` : ''}
+        ${m.forwarded && !m.deleted ? `<div class="chat-fwd">⤳ Forwarded</div>` : ''}
+        ${m.deleted ? `<i>🚫 This message was deleted</i>` : reply + file + (m.body ? `<div class="chat-body">${chatText(m.body)}</div>` : '')}
+        <div class="chat-meta">${m.editedAt && !m.deleted ? 'edited · ' : ''}${esc(chatTime(m.at))} ${chatStatusTick(c, m)}</div>
+        ${acts}
+      </div></div>`;
+  });
+  return out;
+}
+function chatInfoHtml(c){
+  if(c.kind === 'direct'){
+    const o = chatOther(c); const p = o ? chatPerson(o.id) : {};
+    return `<div class="chat-info-head"><b>Contact info</b><button class="btn sm ghost" onclick="chatToggleInfo()">✕</button></div>
+      <div style="text-align:center;padding:14px 0">${chatAvatar(p.photo, p.name, 84, !!p.online)}
+        <h3 style="margin:8px 0 2px">${esc(p.name || '')}</h3><div class="chat-sub">${esc(chatLastSeen(p))}</div></div>
+      <div class="chat-kv">${[['Designation', p.designation], ['Department', p.department], ['Branch', p.branch], ['Role', p.role]]
+        .filter(x=>x[1]).map(x=>`<div><span>${esc(x[0])}</span><b>${esc(x[1])}</b></div>`).join('')}</div>`;
+  }
+  const manage = c.myRole === 'owner' || c.myRole === 'admin';
+  const members = (c.members || []).slice().sort((a, b)=>(a.role === 'owner' ? -1 : b.role === 'owner' ? 1 : 0) || chatPerson(a.id).name.localeCompare(chatPerson(b.id).name));
+  return `<div class="chat-info-head"><b>Group info</b><button class="btn sm ghost" onclick="chatToggleInfo()">✕</button></div>
+    <div style="text-align:center;padding:14px 0">${chatAvatar(c.photo, c.name, 84)}
+      <h3 style="margin:8px 0 2px" id="chatGroupName">${esc(c.name)}</h3>
+      <div class="chat-sub">Group · ${members.length} members · created by ${esc(chatName(c.createdBy))}</div>
+      ${manage ? `<div class="row" style="gap:6px;justify-content:center;margin-top:8px">
+        <button class="btn sm" id="chatRenameBtn" onclick="chatRenameGroup()">✎ Rename</button>
+        <label class="btn sm" style="margin:0;cursor:pointer">🖼 Picture<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" style="display:none" onchange="chatGroupPhoto(this)"></label></div>` : ''}
+    </div>
+    <div class="between" style="margin:6px 0"><b>Members</b>${manage ? `<button class="btn sm" id="chatAddMembersBtn" onclick="chatAddMembers()">+ Add</button>` : ''}</div>
+    <div id="chatMembers">${members.map(m=>{
+      const p = chatPerson(m.id);
+      const canRemove = manage && m.id !== CHAT.me && m.role !== 'owner' && (m.role !== 'admin' || c.myRole === 'owner');
+      return `<div class="chat-member" data-member="${esc(m.id)}">${chatAvatar(p.photo, p.name, 32, !!p.online)}
+        <div style="flex:1;min-width:0"><b>${esc(m.id === CHAT.me ? 'You' : p.name)}</b><div class="chat-sub">${esc(p.designation || chatLastSeen(p))}</div></div>
+        ${m.role !== 'member' ? `<span class="badge ${m.role === 'owner' ? 'warn' : 'info'}">${m.role === 'owner' ? 'Owner' : 'Admin'}</span>` : ''}
+        ${c.myRole === 'owner' && m.id !== CHAT.me && m.role !== 'owner' ? `<button class="btn sm ghost" title="${m.role === 'admin' ? 'Remove as admin' : 'Make group admin'}" onclick="chatSetRole('${esc(m.id)}', '${m.role === 'admin' ? 'member' : 'admin'}')">${m.role === 'admin' ? '⬇' : '⬆'}</button>` : ''}
+        ${canRemove ? `<button class="btn sm ghost" title="Remove from group" data-remove="${esc(m.id)}" onclick="chatRemoveMember('${esc(m.id)}')">✕</button>` : ''}</div>`;
+    }).join('')}</div>
+    <button class="btn sm" style="margin-top:14px;color:var(--danger)" id="chatLeaveBtn" onclick="chatLeave()">↪ Leave group</button>`;
+}
+/* Redraw the parts in place. The composer is left alone. */
+function chatRedrawList(){ const el = document.getElementById('chatList'); if(el) el.innerHTML = chatListHtml(); chatBadge(); }
+function chatRedrawThread(keepScroll){
+  const c = CHAT.convs[CHAT.open]; const el = document.getElementById('chatMsgs');
+  if(!c || !el) return;
+  const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  const top = el.scrollTop;
+  el.innerHTML = chatMessagesHtml(c);
+  if(atBottom && !keepScroll) el.scrollTop = el.scrollHeight; else if(atBottom) el.scrollTop = el.scrollHeight; else el.scrollTop = top;
+  const sub = document.getElementById('chatHeadSub'); if(sub) sub.textContent = chatHeadSub(c);
+  const info = document.getElementById('chatInfo'); if(info && CHAT.info) info.innerHTML = chatInfoHtml(c);
+}
+function chatRedraw(){
+  chatBadge();
+  if(currentView !== 'chat') return;
+  if(!document.getElementById('chatWrap')){ render(); return; }
+  if(CHAT.open && !document.getElementById('chatMsgs')){ render(); chatScrollBottom(); return; }
+  chatRedrawList(); chatRedrawThread();
+}
+function chatTypingLine(){
+  if(currentView !== 'chat') return;
+  const c = CHAT.convs[CHAT.open];
+  const sub = document.getElementById('chatHeadSub'); if(c && sub) sub.textContent = chatHeadSub(c);
+  chatRedrawList();
+}
+function chatScrollBottom(){ setTimeout(()=>{ const el = document.getElementById('chatMsgs'); if(el) el.scrollTop = el.scrollHeight; }, 0); }
+function chatBadge(){
+  const n = chatUnreadTotal();
+  const b = document.getElementById('chatTopBadge');
+  if(b){ b.textContent = n > 99 ? '99+' : String(n); b.style.display = n ? '' : 'none'; }
+  document.title = (n ? '(' + n + ') ' : '') + document.title.replace(/^\(\d+\+?\) /, '');
+}
+function chatTopButton(){
+  if(!CHAT.available) return '';
+  const n = chatUnreadTotal();
+  return `<button class="topnav-icon-btn notif-badge" id="chatTopBtn" title="Chat" onclick="navigate('chat')">💬<span class="count" id="chatTopBadge" style="${n ? '' : 'display:none'}">${n > 99 ? '99+' : n}</span></button>`;
+}
+
+/* ------------------------------------------------------ composing */
+function chatOnInput(el){
+  el.style.height = 'auto'; el.style.height = Math.min(160, el.scrollHeight) + 'px';
+  if(CHAT.edit) return;
+  CHAT.drafts[CHAT.open] = el.value;
+  if(el.value.trim() && CHAT.open){
+    const now = Date.now();
+    if(now - (CHAT._typedAt || 0) > 2500){ CHAT._typedAt = now; chatApi('POST', '/conversations/' + encodeURIComponent(CHAT.open) + '/typing', {}).catch(()=>{}); }
+  }
+}
+function chatOnKey(e){
+  if(e.key === 'Enter' && !e.shiftKey && !e.isComposing){ e.preventDefault(); chatSend(); }
+  if(e.key === 'Escape'){ if(CHAT.edit) chatCancelEdit(); else if(CHAT.reply){ CHAT.reply = null; render(); } }
+}
+function chatToggleEmoji(e){ e.stopPropagation(); const el = document.getElementById('chatEmoji'); if(el) el.hidden = !el.hidden; }
+document.addEventListener('click', e=>{ const el = document.getElementById('chatEmoji'); if(el && !el.hidden && !el.contains(e.target) && e.target.id !== 'chatEmojiBtn') el.hidden = true; });
+function chatInsert(text){
+  const el = document.getElementById('chatInput'); if(!el) return;
+  const s = el.selectionStart || el.value.length, t = el.selectionEnd || el.value.length;
+  el.value = el.value.slice(0, s) + text + el.value.slice(t);
+  el.focus(); el.selectionStart = el.selectionEnd = s + text.length;
+  chatOnInput(el);
+}
+function chatClientId(){ return 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10); }
+async function chatSend(){
+  const el = document.getElementById('chatInput'); const convId = CHAT.open;
+  if(!el || !convId) return;
+  const text = el.value.trim();
+  if(CHAT.edit){
+    const m = CHAT.edit;
+    try { const r = await chatApi('PATCH', '/messages/' + m.id, {body: text}); chatReplaceMessage(r.message); CHAT.edit = null; render(); chatScrollBottom(); }
+    catch(e){ alert(e.message); }
+    return;
+  }
+  const staged = (CHAT.staged[convId] || []).slice();
+  if(staged.some(f=>!f.data)){ alert('Still reading ' + staged.filter(f=>!f.data).map(f=>f.name).join(', ') + ' — a moment, then press Send.'); return; }
+  if(!text && !staged.length) return;
+  el.value = ''; CHAT.drafts[convId] = ''; chatOnInput(el);
+  const reply = CHAT.reply; CHAT.reply = null;
+  if(reply) { const b = document.getElementById('chatReplyBanner'); if(b) b.remove(); }
+  CHAT.staged[convId] = []; chatRedrawTray();
+  if(!staged.length){ await chatPost(convId, {body: text, replyTo: reply ? reply.id : null, clientId: chatClientId()}, reply); return; }
+  /* One message per file, in the order they were chosen; the text and the
+     reply go with the first, as a caption. */
+  for(let i = 0; i < staged.length; i++){
+    const f = staged[i];
+    await chatPost(convId, {body: i === 0 ? text : '', replyTo: i === 0 && reply ? reply.id : null, clientId: chatClientId(),
+      file: {name: f.name, size: f.size, data: f.data}}, i === 0 ? reply : null);
+    if(f.thumb) URL.revokeObjectURL(f.thumb);
+  }
+}
+/* Shown at once as "sending", replaced by the server's copy when it lands.
+   The client id makes a retry the same message, never a second one. */
+async function chatPost(convId, payload, reply){
+  const list = CHAT.msgs[convId] = CHAT.msgs[convId] || [];
+  const temp = {id: 0, clientId: payload.clientId, conv: convId, from: CHAT.me, kind: payload.file ? 'file' : 'text', body: payload.body || null,
+    at: new Date().toISOString(), pending: true, payload,
+    file: payload.file ? {id: '', name: payload.file.name, mime: '', size: payload.file.size || 0} : null,
+    replyTo: reply ? {id: reply.id, from: reply.from, body: reply.body, file: reply.file} : null};
+  list.push(temp);
+  chatRedrawThread(); chatScrollBottom();
+  try {
+    const r = await chatApi('POST', '/conversations/' + encodeURIComponent(convId) + '/messages', Object.assign({}, payload, {file: payload.file ? {name: payload.file.name, data: payload.file.data} : undefined}));
+    const m = Object.assign({}, r.message, {clientId: payload.clientId});
+    const cur = CHAT.msgs[convId] || [];
+    const i = cur.findIndex(x=>x.clientId === payload.clientId && x.pending);
+    if(cur.some(x=>x.id === m.id)){ if(i >= 0) cur.splice(i, 1); }
+    else if(i >= 0) cur.splice(i, 1, m); else cur.push(m);
+    const c = CHAT.convs[convId];
+    if(c && (!c.last || m.id >= c.last.id)){ c.last = m; c.updatedAt = m.at; c.readId = Math.max(c.readId || 0, m.id); chatSort(); }
+  } catch(e){
+    temp.pending = false; temp.failed = true; temp.error = e.message;
+    if(e.status && e.status !== 429 && e.status < 500) alert(e.message);
+  }
+  chatRedraw(); chatScrollBottom();
+}
+function chatRetry(clientId){
+  const list = CHAT.msgs[CHAT.open] || [];
+  const i = list.findIndex(x=>x.clientId === clientId && x.failed); if(i < 0) return;
+  const m = list.splice(i, 1)[0];
+  chatPost(CHAT.open, m.payload, m.replyTo);
+}
+/* Files wait in a tray above the box until Send: pick several (or paste,
+   or drop them on the thread), take any back out, add a message, send. */
+const CHAT_STAGE_MAX = 10;
+CHAT.staged = {};
+function chatStageFiles(list){
+  const convId = CHAT.open; if(!convId || !list || !list.length) return;
+  const tray = CHAT.staged[convId] = CHAT.staged[convId] || [];
+  const max = (CHAT.limits.maxFileMb || 10) * 1048576, types = CHAT.limits.types || [];
+  const refused = [];
+  Array.from(list).forEach(f=>{
+    const name = f.name || ('pasted-' + Date.now() + '.' + ((f.type || '').split('/')[1] || 'png').replace('jpeg', 'jpg'));
+    const ext = ((name.match(/\.([a-z0-9]+)$/i) || [])[1] || '').toLowerCase();
+    if(tray.length >= CHAT_STAGE_MAX) return refused.push(name + ' — up to ' + CHAT_STAGE_MAX + ' files at once');
+    if(!ext || types.indexOf(ext) < 0) return refused.push(name + ' — this kind of file cannot be shared');
+    if(f.size > max) return refused.push(name + ' — larger than ' + (CHAT.limits.maxFileMb || 10) + ' MB');
+    if(tray.some(x=>x.name === name && x.size === f.size)) return;   // the same file twice
+    const item = {key: Math.random().toString(36).slice(2), name, size: f.size, data: '',
+      thumb: /^image\//.test(f.type || '') ? URL.createObjectURL(f) : ''};
+    tray.push(item);
+    const rd = new FileReader();
+    rd.onload = ()=>{ item.data = String(rd.result).split(',')[1] || ''; };
+    rd.onerror = ()=>{ CHAT.staged[convId] = (CHAT.staged[convId] || []).filter(x=>x !== item); chatRedrawTray(); alert('“' + name + '” could not be read.'); };
+    rd.readAsDataURL(f);
+  });
+  chatRedrawTray();
+  if(refused.length) alert('Not attached:\n\n• ' + refused.join('\n• '));
+  const el = document.getElementById('chatInput'); if(el) el.focus();
+}
+function chatUnstage(key){
+  const tray = CHAT.staged[CHAT.open] || [];
+  const f = tray.find(x=>x.key === key); if(f && f.thumb) URL.revokeObjectURL(f.thumb);
+  CHAT.staged[CHAT.open] = tray.filter(x=>x.key !== key);
+  chatRedrawTray();
+}
+function chatTrayHtml(convId){
+  const tray = CHAT.staged[convId] || [];
+  if(!tray.length) return '';
+  return tray.map(f=>`<div class="chat-chip" data-staged="${esc(f.key)}" title="${esc(f.name)}">
+      ${f.thumb ? `<img src="${esc(f.thumb)}" alt="">` : `<span class="chat-chip-ico">📄</span>`}
+      <span class="chat-chip-name"><b>${esc(f.name)}</b><small>${esc(chatSize(f.size))}</small></span>
+      <button type="button" title="Remove" aria-label="Remove ${esc(f.name)}" onclick="chatUnstage('${esc(f.key)}')">✕</button></div>`).join('')
+    + `<span class="chat-sub" style="align-self:center">${tray.length} file${tray.length === 1 ? '' : 's'} — add a message if you like, then Send</span>`;
+}
+function chatRedrawTray(){ const el = document.getElementById('chatTray'); if(el) el.innerHTML = chatTrayHtml(CHAT.open); }
+function chatOnPaste(e){
+  const files = Array.from((e.clipboardData && e.clipboardData.files) || []);
+  if(files.length){ e.preventDefault(); chatStageFiles(files); }
+}
+function chatOnDrop(e){
+  e.preventDefault();
+  if(CHAT.edit) return;
+  const files = e.dataTransfer && e.dataTransfer.files;
+  if(files && files.length) chatStageFiles(files);
+}
+
+/* ------------------------------------------------- message actions */
+function chatFind(id){ return (CHAT.msgs[CHAT.open] || []).find(x=>x.id === id); }
+function chatReply(id){ const m = chatFind(id); if(!m) return; CHAT.reply = m; CHAT.edit = null; render(); const el = document.getElementById('chatInput'); if(el) el.focus(); chatScrollBottom(); }
+function chatStartEdit(id){ const m = chatFind(id); if(!m) return; CHAT.edit = m; CHAT.reply = null; render(); const el = document.getElementById('chatInput'); if(el){ el.focus(); el.selectionStart = el.value.length; } }
+function chatCancelEdit(){ CHAT.edit = null; render(); }
+function chatCopy(id){ const m = chatFind(id); if(m && navigator.clipboard) navigator.clipboard.writeText(m.body || '').catch(()=>{}); }
+async function chatDelete(id){
+  const m = chatFind(id); if(!m) return;
+  const c = CHAT.convs[CHAT.open];
+  const mine = m.from === CHAT.me, mod = c && c.kind === 'group' && (c.myRole === 'owner' || c.myRole === 'admin');
+  const win = CHAT.limits.deleteWindowMins;
+  const forAll = (mine && (!win || Date.now() - new Date(m.at) < win * 60000)) || mod;
+  let scope = 'me';
+  if(forAll){
+    const a = prompt('Delete this message?\n\nType 1 to delete it for everyone, or 2 to delete it just for you.', '1');
+    if(a === null) return;
+    scope = String(a).trim() === '1' ? 'everyone' : 'me';
+  } else if(!confirm('Delete this message for you? Everyone else still sees it.')) return;
+  try {
+    const r = await chatApi('DELETE', '/messages/' + id + (scope === 'me' ? '?for=me' : ''));
+    if(scope === 'me') CHAT.msgs[CHAT.open] = (CHAT.msgs[CHAT.open] || []).filter(x=>x.id !== id);
+    else if(r.message) chatReplaceMessage(r.message);
+    chatRedraw();
+  } catch(e){ alert(e.message); }
+}
+async function chatReceipts(id){
+  try {
+    const r = await chatApi('GET', '/messages/' + id + '/receipts');
+    const row = (x, mark)=>`<div class="chat-member">${chatAvatar(chatPerson(x.id).photo, x.name, 28)}<b style="flex:1">${esc(x.name)}</b><span>${mark}</span></div>`;
+    const read = r.receipts.filter(x=>x.read), got = r.receipts.filter(x=>!x.read && x.delivered), not = r.receipts.filter(x=>!x.delivered);
+    openModal('Message info', `<div id="chatReceiptsBox">
+      <div class="section-title">Read by ${read.length}</div>${read.map(x=>row(x, '<span class="chat-tick read">✓✓</span>')).join('') || '<div class="chat-sub">Nobody yet</div>'}
+      <div class="section-title">Delivered to ${got.length}</div>${got.map(x=>row(x, '✓✓')).join('') || '<div class="chat-sub">—</div>'}
+      ${not.length ? `<div class="section-title">Not delivered yet</div>${not.map(x=>row(x, '✓')).join('')}` : ''}</div>`,
+      `<button class="btn" onclick="closeModal()">Close</button>`);
+  } catch(e){ alert(e.message); }
+}
+function chatForward(id){
+  const m = chatFind(id); if(!m) return;
+  CHAT._fwd = id;
+  openModal('Forward message', `<div class="chat-prev" style="margin-bottom:8px">${esc(m.file && !m.body ? '📎 ' + m.file.name : String(m.body || '').slice(0, 160))}</div>
+    <input type="search" class="chat-search" placeholder="Search" oninput="chatPickFilter(this.value)">
+    <div class="chat-pick" id="chatFwdList">${CHAT.order.map(cid=>{ const c = CHAT.convs[cid];
+      return `<label class="chat-member" data-name="${esc(chatConvTitle(c).toLowerCase())}"><input type="checkbox" value="${esc(cid)}"> ${chatConvAvatar(c, 30)} <b>${esc(chatConvTitle(c))}</b></label>`; }).join('')}</div>`,
+    `<button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" id="chatFwdSend" onclick="chatForwardSend()">Forward</button>`);
+}
+function chatPickFilter(v){ v = String(v || '').toLowerCase(); document.querySelectorAll('.chat-pick [data-name]').forEach(el=>{ el.style.display = el.dataset.name.indexOf(v) >= 0 ? '' : 'none'; }); }
+async function chatForwardSend(){
+  const ids = [...document.querySelectorAll('#chatFwdList input:checked')].map(x=>x.value);
+  if(!ids.length){ alert('Choose at least one chat.'); return; }
+  try { await chatApi('POST', '/messages/' + CHAT._fwd + '/forward', {conversationIds: ids}); closeModal(); }
+  catch(e){ alert(e.message); }
+}
+async function chatOlder(){
+  const el = document.getElementById('chatMsgs'); const h = el ? el.scrollHeight : 0;
+  await chatLoadMessages(CHAT.open, {older: true}).catch(e=>alert(e.message));
+  chatRedrawThread(true);
+  if(el) el.scrollTop = el.scrollHeight - h;
+}
+function chatOnScroll(el){ if(el.scrollTop < 40 && CHAT.more[CHAT.open] && !CHAT._loadingOlder){ CHAT._loadingOlder = true; chatOlder().finally(()=>{ CHAT._loadingOlder = false; }); } }
+/* Open a conversation at a message, loading back far enough to reach it. */
+async function chatJump(convId, msgId){
+  if(CHAT.open !== convId) await chatOpen(convId);
+  for(let i = 0; i < 20 && !(CHAT.msgs[convId] || []).some(x=>x.id === msgId) && CHAT.more[convId]; i++)
+    await chatLoadMessages(convId, {older: true});
+  chatRedrawThread(true);
+  const el = document.getElementById('chatMsg-' + msgId);
+  if(el){ el.scrollIntoView({block: 'center'}); el.classList.add('flash'); setTimeout(()=>el.classList.remove('flash'), 1600); }
+}
+let _chatSearchT = 0;
+function chatSearchInput(v){
+  CHAT.search = v;
+  clearTimeout(_chatSearchT);
+  if(String(v).trim().length < 2){ CHAT.results = null; chatRedrawList(); return; }
+  chatRedrawList();
+  _chatSearchT = setTimeout(async ()=>{
+    try { const r = await chatApi('GET', '/search?q=' + encodeURIComponent(v.trim()) + (CHAT._searchConv ? '&conv=' + encodeURIComponent(CHAT._searchConv) : ''));
+      if(CHAT.search === v) { CHAT.results = r.results || []; chatRedrawList(); } }
+    catch(e){}
+  }, 250);
+}
+function chatSearchHere(){ CHAT._searchConv = CHAT.open; const el = document.getElementById('chatSearch'); if(el){ el.title = 'Searching in ' + chatConvTitle(CHAT.convs[CHAT.open]); el.focus(); } }
+
+/* --------------------------------------------- people and groups */
+async function chatDirectory(){
+  const r = await chatApi('GET', '/directory');
+  CHAT.directory = r.people || [];
+  CHAT.directory.forEach(p=>{ CHAT.people[p.id] = Object.assign({}, CHAT.people[p.id], p); });
+  return CHAT.directory;
+}
+function chatPeopleRows(list, mode){
+  if(!list.length) return `<div class="chat-sub" style="padding:10px">Nobody to show. People appear here when they have a BOSS sign-in and chat is open to them.</div>`;
+  return list.slice().sort((a, b)=>(b.online - a.online) || a.name.localeCompare(b.name)).map(p=>`<label class="chat-member" data-name="${esc((p.name + ' ' + p.designation + ' ' + p.branch).toLowerCase())}" data-person="${esc(p.id)}"
+      ${mode === 'direct' ? `onclick="chatStartDirect('${esc(p.id)}')" style="cursor:pointer"` : ''}>
+      ${mode === 'pick' ? `<input type="checkbox" value="${esc(p.id)}">` : ''}
+      ${chatAvatar(p.photo, p.name, 34, !!p.online)}
+      <div style="flex:1;min-width:0"><b>${esc(p.name)}</b><div class="chat-sub">${esc([p.designation, p.branch].filter(Boolean).join(' · ') || chatLastSeen(p))}</div></div>
+      <span class="chat-sub">${p.online ? '● Online' : ''}</span></label>`).join('');
+}
+async function chatNewDirect(){
+  let list; try { list = await chatDirectory(); } catch(e){ alert(e.message); return; }
+  openModal('New chat', `<input type="search" class="chat-search" id="chatPeopleSearch" placeholder="Search" oninput="chatPickFilter(this.value)">
+    <div class="chat-pick" id="chatPeopleList">${chatPeopleRows(list, 'direct')}</div>`, `<button class="btn" onclick="closeModal()">Close</button>`);
+}
+async function chatStartDirect(id){
+  try { const r = await chatApi('POST', '/direct', {memberId: id}); chatTakePeople(r.people); chatTakeConv(r.conversation); closeModal(); chatOpen(r.conversation.id); }
+  catch(e){ alert(e.message); }
+}
+async function chatNewGroup(){
+  let list; try { list = await chatDirectory(); } catch(e){ alert(e.message); return; }
+  CHAT._groupPhoto = '';
+  openModal('New group', `<div class="field"><label>Group name</label><input type="text" id="chatGroupNameIn" maxlength="80" placeholder="e.g. Varanasi branch"></div>
+    <div class="field"><label>Group picture (optional)</label><input type="file" id="chatGroupPhotoIn" accept="image/png,image/jpeg,image/webp,image/gif" onchange="chatPhotoPick(this)"></div>
+    <div class="field"><label>Members</label><input type="search" class="chat-search" placeholder="Search" oninput="chatPickFilter(this.value)"></div>
+    <div class="chat-pick" id="chatGroupPeople">${chatPeopleRows(list, 'pick')}</div>`,
+    `<button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" id="chatGroupCreate" onclick="chatCreateGroup()">Create group</button>`);
+}
+/* A picture is made small in the browser before it goes anywhere. */
+function chatShrinkImage(file){
+  return new Promise((res, rej)=>{
+    const rd = new FileReader();
+    rd.onload = ()=>{ const img = new Image(); img.onload = ()=>{
+      const s = 256, cv = document.createElement('canvas'); cv.width = s; cv.height = s;
+      const k = Math.max(s / img.width, s / img.height), w = img.width * k, h = img.height * k;
+      cv.getContext('2d').drawImage(img, (s - w) / 2, (s - h) / 2, w, h);
+      res(cv.toDataURL('image/jpeg', 0.85)); }; img.onerror = ()=>rej(new Error('That picture could not be read.')); img.src = rd.result; };
+    rd.onerror = ()=>rej(new Error('That picture could not be read.'));
+    rd.readAsDataURL(file);
+  });
+}
+async function chatPhotoPick(input){ const f = input.files && input.files[0]; if(!f) return; try { CHAT._groupPhoto = await chatShrinkImage(f); } catch(e){ alert(e.message); } }
+async function chatCreateGroup(){
+  const name = (document.getElementById('chatGroupNameIn') || {}).value || '';
+  const ids = [...document.querySelectorAll('#chatGroupPeople input:checked')].map(x=>x.value);
+  if(!name.trim()){ alert('Give the group a name.'); return; }
+  if(!ids.length){ alert('Choose at least one member.'); return; }
+  try { const r = await chatApi('POST', '/groups', {name, memberIds: ids, photo: CHAT._groupPhoto || ''}); chatTakePeople(r.people); chatTakeConv(r.conversation); closeModal(); CHAT.msgs[r.conversation.id] = null; chatOpen(r.conversation.id); }
+  catch(e){ alert(e.message); }
+}
+function chatToggleInfo(){ CHAT.info = !CHAT.info; render(); }
+async function chatRefreshConv(id){ const r = await chatApi('GET', '/conversations/' + encodeURIComponent(id)); chatTakePeople(r.people); chatTakeConv(r.conversation); chatRedraw(); render(); }
+async function chatRenameGroup(){
+  const c = CHAT.convs[CHAT.open]; const name = prompt('Group name', c.name || ''); if(name === null) return;
+  try { await chatApi('PATCH', '/conversations/' + encodeURIComponent(c.id), {name}); await chatRefreshConv(c.id); } catch(e){ alert(e.message); }
+}
+async function chatGroupPhoto(input){
+  const f = input.files && input.files[0]; if(!f) return;
+  try { const photo = await chatShrinkImage(f); await chatApi('PATCH', '/conversations/' + encodeURIComponent(CHAT.open), {photo}); await chatRefreshConv(CHAT.open); } catch(e){ alert(e.message); }
+}
+async function chatAddMembers(){
+  const c = CHAT.convs[CHAT.open];
+  let list; try { list = await chatDirectory(); } catch(e){ alert(e.message); return; }
+  const have = new Set((c.members || []).map(m=>m.id));
+  openModal('Add to ' + (c.name || 'group'), `<input type="search" class="chat-search" placeholder="Search" oninput="chatPickFilter(this.value)">
+    <div class="chat-pick" id="chatAddPeople">${chatPeopleRows(list.filter(p=>!have.has(p.id)), 'pick')}</div>`,
+    `<button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" id="chatAddSend" onclick="chatAddSend()">Add</button>`);
+}
+async function chatAddSend(){
+  const ids = [...document.querySelectorAll('#chatAddPeople input:checked')].map(x=>x.value);
+  if(!ids.length){ alert('Choose at least one person.'); return; }
+  try { await chatApi('POST', '/conversations/' + encodeURIComponent(CHAT.open) + '/members', {memberIds: ids}); closeModal(); await chatRefreshConv(CHAT.open); } catch(e){ alert(e.message); }
+}
+async function chatRemoveMember(id){
+  if(!confirm('Remove ' + chatPerson(id).name + ' from the group?')) return;
+  try { await chatApi('DELETE', '/conversations/' + encodeURIComponent(CHAT.open) + '/members/' + encodeURIComponent(id)); await chatRefreshConv(CHAT.open); } catch(e){ alert(e.message); }
+}
+async function chatSetRole(id, role){
+  try { await chatApi('PATCH', '/conversations/' + encodeURIComponent(CHAT.open) + '/members/' + encodeURIComponent(id), {role}); await chatRefreshConv(CHAT.open); } catch(e){ alert(e.message); }
+}
+async function chatLeave(){
+  const c = CHAT.convs[CHAT.open];
+  if(!confirm('Leave “' + (c.name || 'this group') + '”? You will no longer see its messages.')) return;
+  try {
+    await chatApi('DELETE', '/conversations/' + encodeURIComponent(c.id) + '/members/' + encodeURIComponent(CHAT.me));
+    delete CHAT.convs[c.id]; delete CHAT.msgs[c.id]; chatSort(); CHAT.open = null; CHAT.info = false; render();
+  } catch(e){ alert(e.message); }
+}
+
+/* ----------------------------------------------- administration */
+async function chatOpenAdmin(){
+  let s, u;
+  try { [s, u] = await Promise.all([chatApi('GET', '/admin/settings'), chatApi('GET', '/admin/usage')]); }
+  catch(e){ alert(e.message); return; }
+  const st = s.settings, us = u.usage;
+  const roleBoxes = (name, chosen)=>s.roles.map(r=>`<label style="display:inline-flex;gap:4px;margin:0 10px 4px 0"><input type="checkbox" name="${name}" value="${esc(r)}" ${chosen.includes(r) ? 'checked' : ''}> ${esc(r)}</label>`).join('') || '<span class="chat-sub">No roles on file.</span>';
+  const days = (us.perDay || []).map(d=>`<div class="chat-bar" title="${esc(d.day)}: ${d.n}"><i style="height:${Math.max(4, Math.round(d.n / Math.max(1, ...us.perDay.map(x=>x.n)) * 60))}px"></i><small>${esc(d.day.slice(5))}</small></div>`).join('');
+  openModal('Chat settings', `<div id="chatAdminBox">
+    <div class="small-note" style="margin:0 0 10px">Administrators manage who may chat and see usage figures. Message content is never shown here.</div>
+    <div class="section-title" style="margin-top:0">Usage</div>
+    <div class="chat-kv" id="chatUsage">
+      <div><span>Messages (all time / last 7 days)</span><b>${us.messages} / ${us.messages7d}</b></div>
+      <div><span>One-to-one chats · groups</span><b>${us.conversations} · ${us.groups}</b></div>
+      <div><span>People who sent a message in the last 7 days</span><b>${us.activeSenders7d}</b></div>
+      <div><span>Online now</span><b>${us.onlineNow}</b></div>
+      <div><span>Files shared</span><b>${us.files.n} (${chatSize(us.files.bytes)})</b></div></div>
+    ${days ? `<div class="chat-bars">${days}</div>` : ''}
+    ${(us.topSenders7d || []).length ? `<div class="chat-sub" style="margin-top:6px">Most active this week: ${us.topSenders7d.map(x=>esc(x.name) + ' (' + x.messages + ')').join(', ')}</div>` : ''}
+    <div class="section-title">Access</div>
+    <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="chatSetEnabled" ${st.enabled ? 'checked' : ''}> Chat is switched on for the firm</label>
+    <div class="field"><label>Who each person can start chats with</label><select id="chatSetDirectory">
+      <option value="all" ${st.directory === 'all' ? 'selected' : ''}>Everyone in the firm</option>
+      <option value="branch" ${st.directory === 'branch' ? 'selected' : ''}>Their own branch and their reporting line</option>
+      <option value="hierarchy" ${st.directory === 'hierarchy' ? 'selected' : ''}>Their reporting line (managers, reports, and colleagues under the same manager)</option></select>
+      <div class="small-note">Administrators can always be reached, and always reach everyone. Existing conversations carry on whatever this is set to.</div></div>
+    <div class="field"><label>Roles that may use chat (none ticked: every role)</label><div>${roleBoxes('chatSetRole', st.allowRoles)}</div></div>
+    <div class="field"><label>Who can create groups</label><select id="chatSetGroups" onchange="document.getElementById('chatSetGroupRolesBox').style.display=this.value==='roles'?'':'none'">
+      <option value="all" ${st.groupCreators === 'all' ? 'selected' : ''}>Everyone who can chat</option>
+      <option value="admins" ${st.groupCreators === 'admins' ? 'selected' : ''}>Administrators only</option>
+      <option value="roles" ${st.groupCreators === 'roles' ? 'selected' : ''}>These roles</option></select>
+      <div id="chatSetGroupRolesBox" style="margin-top:6px;${st.groupCreators === 'roles' ? '' : 'display:none'}">${roleBoxes('chatSetGroupRole', st.groupCreatorRoles)}</div></div>
+    <div class="field"><label>Switch chat off for these people</label><div class="chat-pick" style="max-height:180px">${s.members.map(m=>`<label class="chat-member"><input type="checkbox" name="chatSetBlocked" value="${esc(m.id)}" ${st.blocked.includes(m.id) ? 'checked' : ''}>
+      <b style="flex:1">${esc(m.name)}</b><span class="chat-sub">${esc(m.role)}${m.hasAccount ? '' : ' · no sign-in'}</span></label>`).join('')}</div></div>
+    <div class="section-title">Messages</div>
+    <div class="row" style="gap:12px;flex-wrap:wrap">
+      <div class="field"><label>Edit allowed for (minutes, 0 = always)</label><input type="number" id="chatSetEdit" min="0" value="${st.editWindowMins}"></div>
+      <div class="field"><label>Delete for everyone allowed for (minutes, 0 = always)</label><input type="number" id="chatSetDelete" min="0" value="${st.deleteWindowMins}"></div>
+      <div class="field"><label>Largest attachment (MB, up to 15)</label><input type="number" id="chatSetFile" min="1" max="15" value="${st.maxFileMb}"></div></div>
+    <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="chatSetPreview" ${st.pushPreview ? 'checked' : ''}> Show the message text in device notifications (off: “New message” only)</label>
+    ${(u.log || []).length ? `<div class="section-title">Recent changes</div>${u.log.slice(0, 8).map(l=>`<div class="chat-sub">${esc(fmtDate(l.at))} · ${esc(l.byName)} · ${esc(l.detail || l.action)}</div>`).join('')}` : ''}
+    </div>`,
+    `<button class="btn" onclick="closeModal()">Close</button><button class="btn primary" id="chatSetSave" onclick="chatSaveAdmin()">Save</button>`);
+}
+async function chatSaveAdmin(){
+  const val = id=>(document.getElementById(id) || {}).value;
+  const ticked = n=>[...document.querySelectorAll('input[name="' + n + '"]:checked')].map(x=>x.value);
+  try {
+    await chatApi('PUT', '/admin/settings', {enabled: document.getElementById('chatSetEnabled').checked, directory: val('chatSetDirectory'),
+      allowRoles: ticked('chatSetRole'), groupCreators: val('chatSetGroups'), groupCreatorRoles: ticked('chatSetGroupRole'),
+      blocked: ticked('chatSetBlocked'), editWindowMins: Number(val('chatSetEdit')), deleteWindowMins: Number(val('chatSetDelete')),
+      maxFileMb: Number(val('chatSetFile')), pushPreview: document.getElementById('chatSetPreview').checked});
+    closeModal();
+  } catch(e){ alert(e.message); }
+}
+
 function liveSupported(){
   return typeof EventSource !== 'undefined' && !inPublicMode();
 }
@@ -36901,6 +37848,7 @@ function render(){
              beside whatever you are already on. -->
         ${aiAvailable()? `<button class="ai-open-btn ${ai.open?'on':''}" title="RIA AI Assistant — ask, draft, reframe, report"
           aria-label="Open the RIA AI Assistant" onclick="aiTogglePanel()">${iconSparkle()}<span>RIA AI</span></button>`:''}
+        ${chatTopButton()}
         <button class="topnav-icon-btn" title="Toggle dark mode" onclick="toggleDarkMode()">${darkMode?'☀':'☾'}</button>
         <div style="position:relative">
           <button class="topnav-icon-btn notif-badge" title="Notifications" onclick="toggleNotifPanel(event)">🔔${notifCount?`<span class="count">${notifCount>99?'99+':notifCount}</span>`:''}</button>
@@ -36944,6 +37892,7 @@ function render(){
   `;
   const titles = {dashboard:['Dashboard','Overview across all modules'],lms:['Lead Management System','Lifecycle: New → Qualified → Converted'],lng:['LNG · Lead Nurture Group','Every lead marked Not Qualified, kept warm until it is ready'],cms:['Client Management System','Single source of truth for every client'],rms:['Review Management System','Portfolio, goal & risk-profile reviews'],dst:['DST · Daily Service Tracker','Service requests & their SLA'],recommendations:['Execution Tracker','Allocation forms prepared for a client, approved internally, then signed off by the client'],allocpdf:['Execution Tracker','The allocation form as the client receives it'],planoutput:['Plan Output','The plan the blueprint produced, goal by goal'],sevenevents:[SE_FULL,'The firm\'s seven events, from the input form through to the execution plan'],fsl:['FSL — Financial Success Ladder','Six levels of wealth, from the input form through to the plan and its allocation'],gab:['GAB — Golden Age Blueprint','The nine steps of the retirement workbook, from the input form through to the plan and its allocation'],meetings:['Meetings','Schedule meetings and track Minutes of Meeting (MOM)'],calls:['Call Logs','Calls made to and received from leads and clients'],mailbox:['Mail','Every email BOSS has sent, whoever sent it and whatever sent it'],portfolio:['Portfolio Review','Live AUM, SIP and annual premium, product by product and fund by fund'],arc:['ARC · Annual Review Calendar','Client reviews, scheduled automatically from each category\'s configured frequency'],dwt:['DWT · Daily Working Tracker','Design your week, track what actually happened'],djt:['DJT · Daily Job Tracker','Yesterday and today — work collected from the modules that own it'],business:['Daily Business Tracker','Log and track business generated across products'],transactions:['Transaction Tracker','Order lifecycle from initiation through completion'],partners:['Partners','Referral partners & distributors, linked via LMS referrals'],campaigns:['Marketing','Campaign &amp; broadcast — one-time sends and always-on drip journeys'],projects:['Projects Tracker','Track firm initiatives — compliance drives (KYC / nominee / risk) and campaigns — with a live checklist and progress.'],analytics:['Analytics','Charts drawn from the live records you can see'],reports:['Reports','Fourteen reports across six sections \u2014 what the records can answer today, and what the ones awaiting data are waiting for'],mis:['MIS — Management Information System','One board for the whole business: the pipeline, the money, the reviews, the service and the people'],import:['Bulk Import','Upload a spreadsheet and map columns to CRM fields'],teammembers:['Team Members','Everyone in the business — roles, reporting lines and the work they own'],settings:['Setup','Everything an administrator can configure, grouped by area'],recyclebin:['Recycle Bin','Soft-deleted records — restore or permanently remove'],fqtests:['FQ Assessments','Every Financial Quotient assessment sent to a lead, and every one that has come back'],iseqforms:['ISEQ Forms','Every Investor Suitability questionnaire sent, and the risk profile each one came back with'],cifforms:['CIF Forms','Every Client Information Form sent for onboarding, and how far each one has got'],planforms:['Plan Input Forms','Every blueprint input form — filled here or sent to the client — and what came back on it'],ctforms:['C&T Forms','Every C&T form sent at a portfolio review, and the references that came back on it'],queries:['QMS · Query Management','Tickets raised by clients, worked by the team and closed when they are actually answered'],profile:['My Profile','View and edit your personal details, certifications & documents'],
     hrdashboard:['HR','Attendance, incentives and appraisals — HR’s own records, read from the accounts the firm already has'],
+    chat:['Chat','Private and group conversations with your colleagues'],
     inslife:['Life Insurance','Life policies after delivery — premiums, renewals and the end of the paying term'],
     inshealth:['Health Insurance','Health policies after delivery — renewals and their history'],
     insgeneral:['General Insurance','Motor, home and other general policies after delivery — renewals and their history'],
@@ -37024,6 +37973,7 @@ function render(){
   else if(currentView==='recyclebin') c.innerHTML = viewRecycleBin();
   else if(currentView==='profile') c.innerHTML = viewProfile();
   else if(INS_MODULES[currentView]) c.innerHTML = viewInsModule(currentView);
+  else if(currentView==='chat'){ c.innerHTML = viewChat(); chatScrollBottom(); }
   else if(currentView==='hrdashboard') c.innerHTML = viewHrDashboard();
   else if(currentView==='hrattendance') c.innerHTML = viewHrAttendance();
   else if(currentView==='hrincentive') c.innerHTML = viewHrIncentive();
@@ -37168,7 +38118,7 @@ const NAV_ICONS = {
   automationcenter:'🤖', errorcenter:'⚠️', integrations:'🔌', webhooks:'🪝', queries:'🎫',
   fqtests:'🧮', iseqforms:'🛡️', cifforms:'🗂️', planforms:'📐', ctforms:'🤝', mailbox:'✉️', portfolio:'📈',
   systemarchitecture:'🏛️', settings:'⚙️', profile:'👤', teammembers:'🧑‍💼', dwt:'🗓️', arc:'🔁', djt:'📔',
-  inslife:'🛡️', inshealth:'🩺', insgeneral:'🏠',
+  inslife:'🛡️', inshealth:'🩺', insgeneral:'🏠', chat:'💬',
   hrdashboard:'🧭', hrattendance:'⏱️', hrincentive:'💰', hrappraisal:'📈',
 };
 const NAV_LABELS = {
@@ -37178,7 +38128,7 @@ const NAV_LABELS = {
   transactions:'Transaction Tracker', partners:'Partners', campaigns:'Marketing', projects:'Projects Tracker',
   reports:'Reports', analytics:'Analytics', mis:'MIS — Management Information System', import:'Bulk Import', recyclebin:'Recycle Bin', settings:'Setup', profile:'My Profile',
   teammembers:'Team Members', dwt:'DWT · Daily Working Tracker', arc:'ARC · Annual Review Calendar', djt:'DJT · Daily Job Tracker',
-  inslife:'Life Insurance', inshealth:'Health Insurance', insgeneral:'General Insurance',
+  inslife:'Life Insurance', inshealth:'Health Insurance', insgeneral:'General Insurance', chat:'Chat',
   hrdashboard:'HR Dashboard', hrattendance:'Attendance Management', hrincentive:'Incentive Management',
   hrappraisal:'Appraisal Management',
   queries:'QMS · Query Management', mailbox:'Mail', portfolio:'Portfolio Review',
@@ -37226,7 +38176,7 @@ const NAV_GROUPS = [
      and the end of the paying term, one module per kind of cover. */
   {id:'insurance', icon:'🛡️', label:'Insurance', items:['inslife','inshealth','insgeneral'],
    about:'Every policy after delivery — premiums, renewals and PPT, filed under the client it belongs to.'},
-  {id:'advisory', icon:'🗣️', label:'Communications', items:['meetings','calls','arc'],
+  {id:'advisory', icon:'🗣️', label:'Communications', items:['meetings','calls','arc','chat'],
    about:'Every exchange with a lead or client, and the calendar that schedules the next one.'},
   /* The planning itself, a sub-module to each blueprint. The blueprints are
      built from the registry rather than listed, so a fifth one appears here
@@ -43259,7 +44209,7 @@ if(typeof navigator !== 'undefined' && navigator.serviceWorker){
   navigator.serviceWorker.addEventListener('message', ev=>{
     const d = ev.data || {};
     if(d.type !== 'boss-open') return;
-    try { const v = new URL(d.url, location.origin).searchParams.get('view'); if(v) navigate(v); } catch(e){}
+    try { const u = new URL(d.url, location.origin).searchParams; const v = u.get('view'); if(v) navigate(v, u.get('chat') || undefined); } catch(e){}
   });
 }
 
