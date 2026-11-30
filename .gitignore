@@ -25,3 +25,7 @@ sops-src/
 ria-engine.sqlite
 *.sqlite
 __pycache__/
+
+# Internal chat: the live messages, beside data.json on the server
+chat.db
+chat.db-*
