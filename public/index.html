@@ -36838,7 +36838,7 @@ function viewChat(){
           ${CHAT.admin ? `<button class="btn sm ghost" id="chatAdminBtn" onclick="chatOpenAdmin()" title="Chat settings and usage">⚙</button>` : ''}
         </div>
       </div>
-      <input type="search" class="chat-search" id="chatSearch" placeholder="Search messages and chats" value="${esc(CHAT.search)}" oninput="chatSearchInput(this.value)">
+      <input type="search" class="chat-search" id="chatSearch" placeholder="Search" value="${esc(CHAT.search)}" oninput="chatSearchInput(this.value)">
       <div class="chat-list" id="chatList">${chatListHtml()}</div>
     </aside>
     <section class="chat-main" id="chatMain">${c ? chatThreadShellHtml(c) : `<div class="chat-empty"><div style="font-size:42px">💬</div>
@@ -36950,7 +36950,8 @@ function chatMessagesHtml(c){
     const p = chatPerson(m.from);
     const showName = c.kind === 'group' && !mine && prevFrom !== m.from;
     prevFrom = m.from;
-    const reply = m.replyTo ? `<div class="chat-quote" onclick="chatJump('${esc(c.id)}', ${m.replyTo.id})"><b>${esc(chatName(m.replyTo.from))}</b>
+    const reply = m.replyTo && m.replyTo.earlier ? `<div class="chat-quote"><div><i>Reply to an earlier message</i></div></div>`
+      : m.replyTo ? `<div class="chat-quote" onclick="chatJump('${esc(c.id)}', ${m.replyTo.id})"><b>${esc(chatName(m.replyTo.from))}</b>
       <div>${m.replyTo.deleted ? '<i>Message deleted</i>' : esc(m.replyTo.file && !m.replyTo.body ? '📎 ' + m.replyTo.file.name : m.replyTo.body || '')}</div></div>` : '';
     const file = m.file ? (/^image\//.test(m.file.mime)
       ? `<a href="/api/chat/files/${esc(m.file.id)}" target="_blank" rel="noopener" class="chat-img"><img src="/api/chat/files/${esc(m.file.id)}" alt="${esc(m.file.name)}" loading="lazy"></a>`
@@ -37172,7 +37173,7 @@ function chatForward(id){
   const m = chatFind(id); if(!m) return;
   CHAT._fwd = id;
   openModal('Forward message', `<div class="chat-prev" style="margin-bottom:8px">${esc(m.file && !m.body ? '📎 ' + m.file.name : String(m.body || '').slice(0, 160))}</div>
-    <input type="search" class="chat-search" placeholder="Search chats" oninput="chatPickFilter(this.value)">
+    <input type="search" class="chat-search" placeholder="Search" oninput="chatPickFilter(this.value)">
     <div class="chat-pick" id="chatFwdList">${CHAT.order.map(cid=>{ const c = CHAT.convs[cid];
       return `<label class="chat-member" data-name="${esc(chatConvTitle(c).toLowerCase())}"><input type="checkbox" value="${esc(cid)}"> ${chatConvAvatar(c, 30)} <b>${esc(chatConvTitle(c))}</b></label>`; }).join('')}</div>`,
     `<button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" id="chatFwdSend" onclick="chatForwardSend()">Forward</button>`);
@@ -37212,7 +37213,7 @@ function chatSearchInput(v){
     catch(e){}
   }, 250);
 }
-function chatSearchHere(){ CHAT._searchConv = CHAT.open; const el = document.getElementById('chatSearch'); if(el){ el.placeholder = 'Search in ' + chatConvTitle(CHAT.convs[CHAT.open]); el.focus(); } }
+function chatSearchHere(){ CHAT._searchConv = CHAT.open; const el = document.getElementById('chatSearch'); if(el){ el.title = 'Searching in ' + chatConvTitle(CHAT.convs[CHAT.open]); el.focus(); } }
 
 /* --------------------------------------------- people and groups */
 async function chatDirectory(){
@@ -37232,7 +37233,7 @@ function chatPeopleRows(list, mode){
 }
 async function chatNewDirect(){
   let list; try { list = await chatDirectory(); } catch(e){ alert(e.message); return; }
-  openModal('New chat', `<input type="search" class="chat-search" id="chatPeopleSearch" placeholder="Search people" oninput="chatPickFilter(this.value)">
+  openModal('New chat', `<input type="search" class="chat-search" id="chatPeopleSearch" placeholder="Search" oninput="chatPickFilter(this.value)">
     <div class="chat-pick" id="chatPeopleList">${chatPeopleRows(list, 'direct')}</div>`, `<button class="btn" onclick="closeModal()">Close</button>`);
 }
 async function chatStartDirect(id){
@@ -37244,7 +37245,7 @@ async function chatNewGroup(){
   CHAT._groupPhoto = '';
   openModal('New group', `<div class="field"><label>Group name</label><input type="text" id="chatGroupNameIn" maxlength="80" placeholder="e.g. Varanasi branch"></div>
     <div class="field"><label>Group picture (optional)</label><input type="file" id="chatGroupPhotoIn" accept="image/png,image/jpeg,image/webp,image/gif" onchange="chatPhotoPick(this)"></div>
-    <div class="field"><label>Members</label><input type="search" class="chat-search" placeholder="Search people" oninput="chatPickFilter(this.value)"></div>
+    <div class="field"><label>Members</label><input type="search" class="chat-search" placeholder="Search" oninput="chatPickFilter(this.value)"></div>
     <div class="chat-pick" id="chatGroupPeople">${chatPeopleRows(list, 'pick')}</div>`,
     `<button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" id="chatGroupCreate" onclick="chatCreateGroup()">Create group</button>`);
 }
@@ -37284,7 +37285,7 @@ async function chatAddMembers(){
   const c = CHAT.convs[CHAT.open];
   let list; try { list = await chatDirectory(); } catch(e){ alert(e.message); return; }
   const have = new Set((c.members || []).map(m=>m.id));
-  openModal('Add to ' + (c.name || 'group'), `<input type="search" class="chat-search" placeholder="Search people" oninput="chatPickFilter(this.value)">
+  openModal('Add to ' + (c.name || 'group'), `<input type="search" class="chat-search" placeholder="Search" oninput="chatPickFilter(this.value)">
     <div class="chat-pick" id="chatAddPeople">${chatPeopleRows(list.filter(p=>!have.has(p.id)), 'pick')}</div>`,
     `<button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" id="chatAddSend" onclick="chatAddSend()">Add</button>`);
 }

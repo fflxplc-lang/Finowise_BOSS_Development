@@ -154,6 +154,11 @@ suite(async t => {
     if(cImg.s !== 404) throw new Error('Meera fetched the file: ' + cImg.s);
     const onPage = await until(() => t.page.evaluate(() => !!document.querySelector('#chatMsgs .chat-img img') && /zz-report\.pdf/.test(document.querySelector('#chatMsgs').innerText)));
     if(!onPage) throw new Error('the files are not drawn on A’s page');
+    // A file deleted with its message is gone from the server.
+    const gone = (await api(B, 'POST', '/conversations/' + conv + '/messages', {clientId: 'zz-f4', file: {name: 'zz-delete-me.txt', data: Buffer.from('zz').toString('base64')}})).j.message;
+    await api(B, 'DELETE', '/messages/' + gone.id);
+    const after = await fetchAs(B, gone.file.id);
+    if(after.s !== 404) throw new Error('the deleted file is still served: ' + after.s);
     return 'image inline, PDF as a download (nosniff), .exe refused — “' + exe.j.message.slice(0, 50) + '…”; Meera gets 404';
   });
 
@@ -201,6 +206,13 @@ suite(async t => {
     const back = (await api(C, 'GET', '/conversations/' + group + '/messages')).j.messages.filter(m => m.kind !== 'system').map(m => m.body);
     if(rm.status !== 200 || !left || after.status !== 404 || add.status !== 200) throw new Error(JSON.stringify({rm: rm.status, left, after: after.status, add: add.status}));
     if(back.join('|') !== 'ZZ welcome back Meera') throw new Error('Meera sees: ' + back.join(' | '));
+    // A reply to something said before she came back does not show it to her.
+    const old = (await api(t.page, 'GET', '/conversations/' + group + '/messages')).j.messages.find(m => m.body === 'ZZ while away');
+    await api(t.page, 'POST', '/conversations/' + group + '/messages', {body: 'ZZ about that', replyTo: old.id, clientId: 'zz-g5'});
+    const seen = (await api(C, 'GET', '/conversations/' + group + '/messages')).j.messages.find(m => m.body === 'ZZ about that');
+    const bSeen = (await api(B, 'GET', '/conversations/' + group + '/messages')).j.messages.find(m => m.body === 'ZZ about that');
+    if(!seen || !seen.replyTo || !seen.replyTo.earlier || seen.replyTo.body || !bSeen.replyTo || bSeen.replyTo.body !== 'ZZ while away')
+      throw new Error('reply quote: Meera ' + JSON.stringify(seen && seen.replyTo) + ', Ravi ' + JSON.stringify(bSeen && bSeen.replyTo));
     return 'removed → gone from her list, 404; added back → sees only “ZZ welcome back Meera”';
   });
 

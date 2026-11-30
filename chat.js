@@ -129,7 +129,7 @@ function mountChat(app, deps) {
     fileData: q('SELECT * FROM files WHERE id = ?'),
     fileAccess: q(`SELECT 1 FROM messages g JOIN members m ON m.conv_id = g.conv_id AND m.member_id = ? AND m.left_at IS NULL AND g.id > m.from_id
       WHERE g.file_id = ? AND g.deleted_at IS NULL LIMIT 1`),
-    search: q(`SELECT g.* FROM messages g JOIN members m ON m.conv_id = g.conv_id AND m.member_id = ? AND m.left_at IS NULL AND g.id > m.from_id
+    search: q(`SELECT g.*, m.from_id AS viewer_from FROM messages g JOIN members m ON m.conv_id = g.conv_id AND m.member_id = ? AND m.left_at IS NULL AND g.id > m.from_id
       LEFT JOIN files f ON f.id = g.file_id
       WHERE g.deleted_at IS NULL AND g.kind <> 'system' AND (g.body LIKE ? ESCAPE '\\' OR f.name LIKE ? ESCAPE '\\')
       AND (? = '' OR g.conv_id = ?) AND g.id NOT IN (SELECT msg_id FROM hidden WHERE member_id = ?)
@@ -167,7 +167,14 @@ function mountChat(app, deps) {
   }
 
   /* ------------------------------------------------- who is who, live */
+  let peopleCache = null, peopleAt = 0;
   function people() {
+    // Read live, but not on every keystroke: a change to Team Members shows within two seconds.
+    if (peopleCache && Date.now() - peopleAt < 2000) return peopleCache;
+    peopleAt = Date.now();
+    return (peopleCache = readPeople());
+  }
+  function readPeople() {
     const team = storeList('team').filter((t) => t && t.id);
     const accounts = listUsers.all();
     const byMember = new Map(), byEmail = new Map();
@@ -289,6 +296,16 @@ function mountChat(app, deps) {
     }
     return out;
   }
+  /* A reply quotes the message it answers. Somebody who joined after that
+     message never had it, so for them the quote says only that it answers
+     an earlier message. */
+  function forViewer(json, fromId) {
+    if (json && json.replyTo && fromId && json.replyTo.id <= fromId) json.replyTo = { id: json.replyTo.id, earlier: true };
+    return json;
+  }
+  function sendMessage(convId, event, m) {
+    S.members.all(convId).forEach((x) => send([x.member_id], event, forViewer(msgJson(m), x.from_id)));
+  }
   function membersJson(convId) {
     return S.members.all(convId).map((m) => Object.assign({ role: m.role, readId: m.read_id, deliveredId: m.delivered_id, joinedAt: m.joined_at }, presenceOf(m.member_id)));
   }
@@ -298,7 +315,7 @@ function mountChat(app, deps) {
     return { id: c.id, kind: c.kind, name: c.name || '', photo: c.photo || '', createdBy: c.created_by, createdAt: c.created_at,
       updatedAt: c.updated_at, myRole: my ? my.role : '', fromId: my ? my.from_id : 0, readId: my ? my.read_id : 0,
       unread: my ? S.unread.get(c.id, Math.max(my.read_id, my.from_id), meId, meId).n : 0,
-      members: membersJson(c.id), last: msgJson(last) };
+      members: membersJson(c.id), last: forViewer(msgJson(last), my ? my.from_id : 0) };
   }
   function personJson(t, P) {
     const acc = P.accountOf(t);
@@ -322,7 +339,7 @@ function mountChat(app, deps) {
     const r = S.insMsg.run(convId, actor, null, 'system', text, null, 0, null, at);
     S.touchConv.run(at, Number(r.lastInsertRowid), convId);
     const m = S.msg.get(Number(r.lastInsertRowid));
-    send(memberIds(convId), 'message', msgJson(m));
+    sendMessage(convId, 'message', m);
     return m;
   }
   const rate = new Map();
@@ -350,7 +367,7 @@ function mountChat(app, deps) {
   }
   function deliver(ctx, c, m) {
     const ids = memberIds(c.id);
-    send(ids, 'message', msgJson(m));
+    sendMessage(c.id, 'message', m);
     // Nobody with the page open: tell their devices, if they allowed it.
     if (pushTo) ids.filter((id) => id !== ctx.me.id && !online(id)).forEach((id) => {
       const title = c.kind === 'group' ? (c.name || 'Group') + ' — ' + ctx.me.name : (ctx.me.name || 'New message');
@@ -563,7 +580,7 @@ function mountChat(app, deps) {
     const limit = Math.min(100, Math.max(1, Number(req.query.limit) || PAGE));
     const rows = S.page.all(mm.c.id, mm.m.from_id, before, ctx.me.id, limit + 1);
     const more = rows.length > limit;
-    noStore(res).json({ ok: true, messages: rows.slice(0, limit).reverse().map(msgJson), more });
+    noStore(res).json({ ok: true, messages: rows.slice(0, limit).reverse().map((r) => forViewer(msgJson(r), mm.m.from_id)), more });
   });
 
   app.post(api('/conversations/:id/messages'), checkApiKey, (req, res) => {
@@ -630,9 +647,8 @@ function mountChat(app, deps) {
     if (!body && !x.m.file_id) return res.status(400).json({ ok: false, message: 'A message cannot be edited to nothing. Delete it instead.' });
     if (body.length > MAX_BODY) return res.status(400).json({ ok: false, message: 'A message can be up to ' + MAX_BODY + ' characters.' });
     S.editMsg.run(body || null, now(), x.m.id);
-    const m = msgJson(S.msg.get(x.m.id));
-    send(memberIds(x.m.conv_id), 'message-updated', m);
-    noStore(res).json({ ok: true, message: m });
+    sendMessage(x.m.conv_id, 'message-updated', S.msg.get(x.m.id));
+    noStore(res).json({ ok: true, message: forViewer(msgJson(S.msg.get(x.m.id)), x.mm.from_id) });
   });
 
   /* ?for=me hides it from me alone; otherwise it is deleted for everyone —
@@ -652,9 +668,11 @@ function mountChat(app, deps) {
     if (!(mine && within(x.m.created_at, ctx.s.deleteWindowMins)) && !moderator)
       return res.status(403).json({ ok: false, message: mine ? 'Messages can be deleted for everyone for ' + ctx.s.deleteWindowMins + ' minutes after sending. You can still delete it for yourself.' : 'You can only delete your own messages for everyone.' });
     S.delMsg.run(now(), ctx.me.id, x.m.id);
-    const m = msgJson(S.msg.get(x.m.id));
-    send(memberIds(x.m.conv_id), 'message-updated', m);
-    noStore(res).json({ ok: true, message: m });
+    // A file nobody can reach any more leaves the server with its message.
+    if (x.m.file_id && !db.prepare('SELECT 1 FROM messages WHERE file_id = ? AND deleted_at IS NULL LIMIT 1').get(x.m.file_id))
+      db.prepare('DELETE FROM files WHERE id = ?').run(x.m.file_id);
+    sendMessage(x.m.conv_id, 'message-updated', S.msg.get(x.m.id));
+    noStore(res).json({ ok: true, message: msgJson(S.msg.get(x.m.id)) });
   });
 
   app.post(api('/messages/:id/forward'), checkApiKey, (req, res) => {
@@ -734,7 +752,7 @@ function mountChat(app, deps) {
     if (text.length < 2) return noStore(res).json({ ok: true, results: [] });
     const like = '%' + text.replace(/[\\%_]/g, (c) => '\\' + c) + '%';
     const conv = String(req.query.conv || '');
-    noStore(res).json({ ok: true, results: S.search.all(ctx.me.id, like, like, conv, conv, ctx.me.id).map(msgJson) });
+    noStore(res).json({ ok: true, results: S.search.all(ctx.me.id, like, like, conv, conv, ctx.me.id).map((r) => forViewer(msgJson(r), r.viewer_from)) });
   });
 
   /* Which members of a group have received and read a message. */
