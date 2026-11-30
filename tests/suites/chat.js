@@ -162,6 +162,34 @@ suite(async t => {
     return 'image inline, PDF as a download (nosniff), .exe refused — “' + exe.j.message.slice(0, 50) + '…”; Meera gets 404';
   });
 
+  await t.step('attaching does not send: three files wait in the tray, one is taken out, then Send sends two with the caption', async () => {
+    await t.eval((c) => navigate('chat', c), conv);
+    await t.page.waitForSelector('#chatFile', {state: 'attached'});
+    const before = (await api(B, 'GET', '/conversations/' + conv + '/messages')).j.messages.length;
+    await t.page.setInputFiles('#chatFile', [
+      {name: 'zz-sip-schemes.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from('PK zz xlsx')},
+      {name: 'zz-photo.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')},
+      {name: 'zz-notes.txt', mimeType: 'text/plain', buffer: Buffer.from('zz notes')}]);
+    const chips = await until(() => t.page.evaluate(() => document.querySelectorAll('#chatTray [data-staged]').length).then(n => n === 3 ? n : 0));
+    await t.wait(800);
+    const stillSame = (await api(B, 'GET', '/conversations/' + conv + '/messages')).j.messages.length === before;
+    const thumb = await t.eval(() => !!document.querySelector('#chatTray [data-staged] img'));
+    await t.eval(() => { const c = [...document.querySelectorAll('#chatTray [data-staged]')].find(x => /zz-notes/.test(x.title)); c.querySelector('button').click(); });
+    const left = await t.eval(() => [...document.querySelectorAll('#chatTray [data-staged]')].map(x => x.title).join(','));
+    await t.page.fill('#chatInput', 'ZZ the two files you asked for');
+    await t.page.press('#chatInput', 'Enter');
+    const sent = await until(async () => {
+      const m = (await api(B, 'GET', '/conversations/' + conv + '/messages')).j.messages.slice(before);
+      return m.length === 2 ? m : null;
+    });
+    const tray = await t.eval(() => document.querySelectorAll('#chatTray [data-staged]').length);
+    if(chips !== 3 || !stillSame || !thumb || left !== 'zz-sip-schemes.xlsx,zz-photo.png' || !sent || tray)
+      throw new Error(JSON.stringify({chips, stillSame, thumb, left, sent: sent && sent.map(m => m.file && m.file.name), tray}));
+    if(sent[0].file.name !== 'zz-sip-schemes.xlsx' || sent[0].body !== 'ZZ the two files you asked for' || sent[1].file.name !== 'zz-photo.png' || sent[1].body)
+      throw new Error('sent: ' + JSON.stringify(sent.map(m => [m.file && m.file.name, m.body])));
+    return '3 chips (image thumbnail), nothing sent; notes removed; Send → the spreadsheet with the caption, then the photo';
+  });
+
   await t.step('Meera, not in A and Ravi’s chat, can read, write and find none of it', async () => {
     const r = await Promise.all([api(C, 'GET', '/conversations/' + conv), api(C, 'GET', '/conversations/' + conv + '/messages'),
       api(C, 'POST', '/conversations/' + conv + '/messages', {body: 'let me in', clientId: 'zz-x1'}), api(C, 'GET', '/search?q=Ravi'),

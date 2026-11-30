@@ -2738,6 +2738,16 @@ tr.alloc-sub td{font-weight:700;background:var(--soft)}
 .chat-bubble:hover .chat-acts,.chat-bubble:focus-within .chat-acts{display:flex}
 .chat-acts button{border:0;background:none;cursor:pointer;padding:2px 5px;font-size:13px;color:var(--text)}
 .chat-compose{background:var(--card);border-top:1px solid var(--line);padding:8px 10px}
+.chat-tray{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
+.chat-tray:empty{display:none}
+.chat-chip{display:flex;align-items:center;gap:6px;max-width:220px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:4px 4px 4px 6px}
+.chat-chip img{width:36px;height:36px;object-fit:cover;border-radius:6px;flex-shrink:0}
+.chat-chip-ico{font-size:22px;flex-shrink:0}
+.chat-chip-name{display:flex;flex-direction:column;min-width:0;font-size:12px}
+.chat-chip-name b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-chip-name small{color:var(--muted)}
+.chat-chip button{border:0;background:none;cursor:pointer;color:var(--muted);font-size:13px;padding:2px 4px;flex-shrink:0}
+.chat-chip button:hover{color:var(--danger)}
 .chat-compose-row{display:flex;gap:6px;align-items:flex-end}
 .chat-compose textarea{flex:1;resize:none;border:1px solid var(--line);border-radius:18px;padding:8px 12px;font:inherit;max-height:160px;background:var(--bg);color:var(--text)}
 .chat-banner{display:flex;justify-content:space-between;align-items:center;gap:8px;border-left:3px solid var(--gold);background:var(--bg);border-radius:6px;padding:4px 8px;margin-bottom:6px;font-size:12.5px}
@@ -36907,19 +36917,20 @@ function chatThreadShellHtml(c){
       <button class="btn sm ghost" onclick="chatSearchHere()" title="Search in this chat">🔍</button>
       <button class="btn sm ghost" onclick="chatToggleInfo()" title="${c.kind === 'group' ? 'Group info' : 'Contact info'}">ⓘ</button>
     </div>
-    <div class="chat-msgs" id="chatMsgs" onscroll="chatOnScroll(this)">${chatMessagesHtml(c)}</div>
+    <div class="chat-msgs" id="chatMsgs" onscroll="chatOnScroll(this)" ondragover="event.preventDefault()" ondrop="chatOnDrop(event)">${chatMessagesHtml(c)}</div>
     <div class="chat-compose" id="chatCompose">
       ${replying ? `<div class="chat-banner" id="chatReplyBanner"><div><b>Replying to ${esc(chatName(replying.from))}</b><div class="chat-prev">${esc(replying.file && !replying.body ? '📎 ' + replying.file.name : String(replying.body || '').slice(0, 120))}</div></div><button class="btn sm ghost" onclick="CHAT.reply=null; render()">✕</button></div>` : ''}
       ${editing ? `<div class="chat-banner" id="chatEditBanner"><div><b>Editing message</b></div><button class="btn sm ghost" onclick="chatCancelEdit()">✕</button></div>` : ''}
+      ${editing ? '' : `<div class="chat-tray" id="chatTray">${chatTrayHtml(c.id)}</div>`}
       <div class="chat-compose-row">
         <div style="position:relative">
           <button class="btn sm ghost" id="chatEmojiBtn" onclick="chatToggleEmoji(event)" title="Emoji">😊</button>
           <div class="chat-emoji" id="chatEmoji" hidden>${CHAT_EMOJI.map(e=>`<button type="button" onclick="chatInsert('${e}')">${e}</button>`).join('')}</div>
         </div>
-        ${editing ? '' : `<label class="btn sm ghost" title="Attach a file (up to ${esc(String(CHAT.limits.maxFileMb || 10))} MB)" style="margin:0;cursor:pointer">📎
-          <input type="file" id="chatFile" style="display:none" onchange="chatSendFile(this)"></label>`}
+        ${editing ? '' : `<label class="btn sm ghost" title="Attach files — up to ${CHAT_STAGE_MAX} at once, ${esc(String(CHAT.limits.maxFileMb || 10))} MB each" style="margin:0;cursor:pointer">📎
+          <input type="file" id="chatFile" multiple style="display:none" onchange="chatStageFiles(this.files); this.value=''"></label>`}
         <textarea id="chatInput" rows="1" maxlength="${CHAT.limits.maxBody || 4000}" placeholder="${editing ? 'Edit your message' : 'Type a message'}"
-          oninput="chatOnInput(this)" onkeydown="chatOnKey(event)">${esc(editing ? editing.body : (CHAT.drafts[c.id] || ''))}</textarea>
+          oninput="chatOnInput(this)" onkeydown="chatOnKey(event)" onpaste="chatOnPaste(event)">${esc(editing ? editing.body : (CHAT.drafts[c.id] || ''))}</textarea>
         <button class="btn primary sm" id="chatSendBtn" onclick="chatSend()">${editing ? 'Save' : 'Send'}</button>
       </div>
     </div>`;
@@ -37078,11 +37089,22 @@ async function chatSend(){
     catch(e){ alert(e.message); }
     return;
   }
-  if(!text) return;
+  const staged = (CHAT.staged[convId] || []).slice();
+  if(staged.some(f=>!f.data)){ alert('Still reading ' + staged.filter(f=>!f.data).map(f=>f.name).join(', ') + ' — a moment, then press Send.'); return; }
+  if(!text && !staged.length) return;
   el.value = ''; CHAT.drafts[convId] = ''; chatOnInput(el);
   const reply = CHAT.reply; CHAT.reply = null;
   if(reply) { const b = document.getElementById('chatReplyBanner'); if(b) b.remove(); }
-  await chatPost(convId, {body: text, replyTo: reply ? reply.id : null, clientId: chatClientId()}, reply);
+  CHAT.staged[convId] = []; chatRedrawTray();
+  if(!staged.length){ await chatPost(convId, {body: text, replyTo: reply ? reply.id : null, clientId: chatClientId()}, reply); return; }
+  /* One message per file, in the order they were chosen; the text and the
+     reply go with the first, as a caption. */
+  for(let i = 0; i < staged.length; i++){
+    const f = staged[i];
+    await chatPost(convId, {body: i === 0 ? text : '', replyTo: i === 0 && reply ? reply.id : null, clientId: chatClientId(),
+      file: {name: f.name, size: f.size, data: f.data}}, i === 0 ? reply : null);
+    if(f.thumb) URL.revokeObjectURL(f.thumb);
+  }
 }
 /* Shown at once as "sending", replaced by the server's copy when it lands.
    The client id makes a retry the same message, never a second one. */
@@ -37115,21 +37137,59 @@ function chatRetry(clientId){
   const m = list.splice(i, 1)[0];
   chatPost(CHAT.open, m.payload, m.replyTo);
 }
-function chatSendFile(input){
-  const f = input.files && input.files[0]; input.value = '';
-  if(!f || !CHAT.open) return;
-  const max = (CHAT.limits.maxFileMb || 10) * 1048576;
-  if(f.size > max){ alert('“' + f.name + '” is larger than ' + (CHAT.limits.maxFileMb || 10) + ' MB, the limit for chat.'); return; }
-  const ext = (f.name.match(/\.([a-z0-9]+)$/i) || [])[1];
-  if(!ext || (CHAT.limits.types || []).indexOf(ext.toLowerCase()) < 0){ alert('That kind of file cannot be shared in chat. Allowed: ' + (CHAT.limits.types || []).join(', ') + '.'); return; }
-  const convId = CHAT.open, el = document.getElementById('chatInput');
-  const caption = el ? el.value.trim() : '';
-  if(el){ el.value = ''; CHAT.drafts[convId] = ''; }
-  const reply = CHAT.reply; CHAT.reply = null;
-  const rd = new FileReader();
-  rd.onload = ()=>chatPost(convId, {body: caption, replyTo: reply ? reply.id : null, clientId: chatClientId(),
-    file: {name: f.name, size: f.size, data: String(rd.result).split(',')[1] || ''}}, reply);
-  rd.readAsDataURL(f);
+/* Files wait in a tray above the box until Send: pick several (or paste,
+   or drop them on the thread), take any back out, add a message, send. */
+const CHAT_STAGE_MAX = 10;
+CHAT.staged = {};
+function chatStageFiles(list){
+  const convId = CHAT.open; if(!convId || !list || !list.length) return;
+  const tray = CHAT.staged[convId] = CHAT.staged[convId] || [];
+  const max = (CHAT.limits.maxFileMb || 10) * 1048576, types = CHAT.limits.types || [];
+  const refused = [];
+  Array.from(list).forEach(f=>{
+    const name = f.name || ('pasted-' + Date.now() + '.' + ((f.type || '').split('/')[1] || 'png').replace('jpeg', 'jpg'));
+    const ext = ((name.match(/\.([a-z0-9]+)$/i) || [])[1] || '').toLowerCase();
+    if(tray.length >= CHAT_STAGE_MAX) return refused.push(name + ' — up to ' + CHAT_STAGE_MAX + ' files at once');
+    if(!ext || types.indexOf(ext) < 0) return refused.push(name + ' — this kind of file cannot be shared');
+    if(f.size > max) return refused.push(name + ' — larger than ' + (CHAT.limits.maxFileMb || 10) + ' MB');
+    if(tray.some(x=>x.name === name && x.size === f.size)) return;   // the same file twice
+    const item = {key: Math.random().toString(36).slice(2), name, size: f.size, data: '',
+      thumb: /^image\//.test(f.type || '') ? URL.createObjectURL(f) : ''};
+    tray.push(item);
+    const rd = new FileReader();
+    rd.onload = ()=>{ item.data = String(rd.result).split(',')[1] || ''; };
+    rd.onerror = ()=>{ CHAT.staged[convId] = (CHAT.staged[convId] || []).filter(x=>x !== item); chatRedrawTray(); alert('“' + name + '” could not be read.'); };
+    rd.readAsDataURL(f);
+  });
+  chatRedrawTray();
+  if(refused.length) alert('Not attached:\n\n• ' + refused.join('\n• '));
+  const el = document.getElementById('chatInput'); if(el) el.focus();
+}
+function chatUnstage(key){
+  const tray = CHAT.staged[CHAT.open] || [];
+  const f = tray.find(x=>x.key === key); if(f && f.thumb) URL.revokeObjectURL(f.thumb);
+  CHAT.staged[CHAT.open] = tray.filter(x=>x.key !== key);
+  chatRedrawTray();
+}
+function chatTrayHtml(convId){
+  const tray = CHAT.staged[convId] || [];
+  if(!tray.length) return '';
+  return tray.map(f=>`<div class="chat-chip" data-staged="${esc(f.key)}" title="${esc(f.name)}">
+      ${f.thumb ? `<img src="${esc(f.thumb)}" alt="">` : `<span class="chat-chip-ico">📄</span>`}
+      <span class="chat-chip-name"><b>${esc(f.name)}</b><small>${esc(chatSize(f.size))}</small></span>
+      <button type="button" title="Remove" aria-label="Remove ${esc(f.name)}" onclick="chatUnstage('${esc(f.key)}')">✕</button></div>`).join('')
+    + `<span class="chat-sub" style="align-self:center">${tray.length} file${tray.length === 1 ? '' : 's'} — add a message if you like, then Send</span>`;
+}
+function chatRedrawTray(){ const el = document.getElementById('chatTray'); if(el) el.innerHTML = chatTrayHtml(CHAT.open); }
+function chatOnPaste(e){
+  const files = Array.from((e.clipboardData && e.clipboardData.files) || []);
+  if(files.length){ e.preventDefault(); chatStageFiles(files); }
+}
+function chatOnDrop(e){
+  e.preventDefault();
+  if(CHAT.edit) return;
+  const files = e.dataTransfer && e.dataTransfer.files;
+  if(files && files.length) chatStageFiles(files);
 }
 
 /* ------------------------------------------------- message actions */
