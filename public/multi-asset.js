@@ -93,7 +93,7 @@ function maPanOf(v){ const p = String(v || '').replace(/\s+/g, '').toUpperCase()
    ===================================================================== */
 const MaExtract = (function(){
   const AUM_FIELDS = ['client_name','client_id','pan','mobile','email','dob','branch','rm_name','associate','asset_class','category','security_name','isin','identifier','quantity',
-    'avg_cost','invested','current_price','current_value','gain_loss','return_pct','xirr','as_of','start_date','end_date','level'];
+    'avg_cost','invested','current_price','current_value','gain_loss','return_pct','xirr','as_of','start_date','end_date','level','collateral_value'];
   const CLIENT_SYNONYMS = {
     client_name: ['client name','client','investor name','investor','customer name','customer',
       'account holder','account holder name','holder name','first holder','first holder name',
@@ -125,20 +125,27 @@ const MaExtract = (function(){
     isin: ['isin','isin code','isin no'],
     identifier: ['folio account','symbol','ticker','scrip code','trading symbol','folio no','folio number','folio','code'],
     quantity: ['quantity','qty','units','balance units','no of shares','shares','holding qty',
-      'available qty','closing units','unit balance','quantity available'],
+      'available qty','closing units','unit balance','quantity available',
+      /* broker holding statements (Mangal Keshav "Client Holding As on"): the quantity column is "Total Holding" */
+      'total holding','total holdings','holding quantity','total qty','total quantity','net holding','free holding','holding units'],
     avg_cost: ['avg cost','average cost','avg price','average price','buy price','purchase price',
-      'cost price','avg nav','average nav','purchase nav','avg buy price','average buy price','avg cost price'],
+      'cost price','avg nav','average nav','purchase nav','avg buy price','average buy price','avg cost price',
+      'buy avg','buy average','avg buy','average buy','buy avg price','buy avg rate','avg buy rate'],
     invested: ['invested amount','invested value','invested','investment amount','investment value',
       'amount invested','cost value','total cost','purchase value','buy value','book value',
       'cost of acquisition','cost','inv cost','investment cost','purchase cost'],
     current_price: ['nav price','current price','ltp','market price','current nav','nav','last price','cmp',
-      'close price','closing price','price','closing nav','latest nav','latest price'],
-    current_value: ['current value','market value','present value','valuation','current amount',
+      'close price','closing price','price','closing nav','latest nav','latest price','rate','closing rate','market rate'],
+    current_value: ['holding value','holding val','holdings value','total holding value','current value','market value','present value','valuation','current amount',
       'closing value','mkt value','value','current market value','market val','total value',
       'closing balance','curr value','cur value','outstanding','outstanding amount','loan outstanding',
       'principal outstanding','loan amount','nav value'],
     gain_loss: ['gain loss','gain','p l','pnl','unrealised p l','unrealized p l','unrealised gain',
-      'unrealized gain','profit loss','returns','absolute return','notional gain','net gain','overall gain'],
+      'unrealized gain','profit loss','returns','absolute return','notional gain','net gain','overall gain',
+      'notional pnl','notional p l','notional profit loss','unrealised pnl','unrealized pnl'],
+    /* what a broker lends against the holding (after its VAR margin / haircut): collateral, never the holding's value */
+    collateral_value: ['value after var','value after haircut','value after hair cut','net value after var','collateral value',
+      'pledge value','pledged value','margin value','var value','haircut value'],
     return_pct: ['gain %','return %','returns %','p l %','pnl %','change %','% change',
       'abs return %','absolute return %','net chg %','% gain','abs ret %'],
     xirr: ['xirr','xirr %','cagr','cagr %','annualised return','annualized return','irr'],
@@ -149,8 +156,9 @@ const MaExtract = (function(){
       'lock in date','lock in end date','exit date'],
   }, DETAIL_SYNONYMS);
   const AUM_IGNORE = new Set(['realised gain','realized gain','realised p l','realized p l','realised gain loss',
-    'dividend','dividend amount','sch wgt %','weight %','weightage %','avg days','holding days','sip date']);
-  const AUM_NUMERIC = new Set(['quantity','avg_cost','invested','current_price','current_value','gain_loss','return_pct','xirr']);
+    'dividend','dividend amount','sch wgt %','weight %','weightage %','avg days','holding days','sip date',
+    'var %','var','var margin','var percentage','var margin %','haircut %','haircut','elm %','elm']);
+  const AUM_NUMERIC = new Set(['quantity','avg_cost','invested','current_price','current_value','gain_loss','return_pct','xirr','collateral_value']);
 
   const SIP_FIELDS = ['client_name','client_id','pan','mobile','email','dob','branch','rm_name','associate','asset_class','security_name','isin','identifier','sip_amount',
     'frequency','sip_day','start_date','end_date','status','as_of'];
@@ -244,6 +252,7 @@ const MaExtract = (function(){
     s = s.replace(/[^a-z0-9% ]+/g, ' ').replace(/\b(pct|percent|percentage)\b/g, '%');
     return s.split(/\s+/).filter(Boolean).join(' ');
   }
+  const EXACT_ONLY = new Set(['rate', 'var']);
   function matchField(header){
     const h = norm(header);
     if(!h || h.length > 60) return null;
@@ -258,6 +267,7 @@ const MaExtract = (function(){
       P.synonyms[field].forEach(syn=>{
         let score;
         if(h === syn) score = 100 + syn.length;
+        else if(EXACT_ONLY.has(syn)) return;          /* "rate" is a price only as a whole header, never inside "Coupon Rate" */
         else if(new RegExp('(^|\\s)' + reEsc(syn) + '(\\s|$)').test(h)) score = syn.length;
         else return;
         if(score > bestScore){ best = field; bestScore = score; }
@@ -288,7 +298,7 @@ const MaExtract = (function(){
     if(!s) return null;
     let m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
     if(m) return m[1] + '-' + m[2] + '-' + m[3];
-    m = /^(\d{1,2})[-/ ]([A-Za-z]{3,9}|\d{1,2})[-/ ](\d{2,4})$/.exec(s);
+    m = /^(\d{1,2})[-/. ]([A-Za-z]{3,9}|\d{1,2})[-/. ](\d{2,4})$/.exec(s);
     if(m){
       const mon = /\d/.test(m[2]) ? Number(m[2]) : MONTHS[m[2].slice(0, 3).toLowerCase()];
       let year = Number(m[3]);
@@ -414,6 +424,10 @@ const MaExtract = (function(){
   function complete(rec){
     const q = rec.quantity;
     if(rec.invested === null && q !== null && rec.avg_cost !== null) rec.invested = round(q * rec.avg_cost, 2);
+    /* no cost column, but the statement's own P&L ("Notional PNL"): what was put in is the holding's value less that gain */
+    if(rec.invested === null && rec.current_value === null && q !== null && rec.current_price !== null && rec.gain_loss !== null)
+      rec.current_value = round(q * rec.current_price, 2);
+    if(rec.invested === null && rec.current_value !== null && rec.gain_loss !== null) rec.invested = round(rec.current_value - rec.gain_loss, 2);
     if(rec.current_value === null && q !== null && rec.current_price !== null) rec.current_value = round(q * rec.current_price, 2);
     if(rec.avg_cost === null && q && rec.invested !== null) rec.avg_cost = round(rec.invested / q, 4);
     if(rec.current_price === null && q && rec.current_value !== null) rec.current_price = round(rec.current_value / q, 4);
@@ -438,7 +452,8 @@ const MaExtract = (function(){
     return holdings;
   }
   function reportDate(texts){
-    const re = /(?:as\s+on|as\s+of|as\s+at|statement\s+date|valuation\s+date|report\s+date|holding\s+date)[:\s]*(\d{1,2}[-/ ][A-Za-z0-9]{2,9}[-/ ]\d{2,4}|\d{4}-\d{2}-\d{2})/i;
+    /* "As on", "As of", and the run-together "Ason" of some broker statements ("Client Holding Ason 28/11/2026") */
+    const re = /(?:as\s*on|as\s+of|as\s+at|statement\s+date|valuation\s+date|report\s+date|holding\s+date)[:\s]*(\d{1,2}[-/. ][A-Za-z0-9]{2,9}[-/. ]\d{2,4}|\d{4}-\d{2}-\d{2})/i;
     for(const t of texts){ const m = re.exec(t); if(m) return parseDate(m[1]); }
     return null;
   }

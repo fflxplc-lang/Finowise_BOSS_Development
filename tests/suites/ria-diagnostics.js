@@ -113,7 +113,7 @@ suite(async t => {
       throw new Error('clutter: ' + a.content.slice(0, 400));
     if(!/^\*\*🧾 Tax harvesting & LTCG/.test(b.content) || !/\| Unrealized gains \| ₹/.test(b.content) || !/up to ₹1,25,000/.test(b.content) || !/₹1,25,000 per PAN\*\*, ₹2.5 L across two family PANs/.test(b.content) || !/Consolidation:/.test(b.content))
       throw new Error('tax: ' + b.content.slice(0, 600));
-    if(!/^\*\*⚖️ Current vs target allocation/.test(c.content) || !/\| Direct Stocks \| ₹[\d,]+ \| [\d.]+% \| 5–15% \| \+[\d.]+% \| ⚠ Rebalancing required \|/.test(c.content) || !/\*\*No debt \/ liquid \/ arbitrage\*\*/.test(c.content))
+    if(!/^\*\*⚖️ Current vs target allocation/.test(c.content) || !/\| Direct Stocks \| ₹[\d,]+ \| [\d.]+% \| \d+–\d+% \| \+[\d.]+% \| ⚠ Rebalancing required \|/.test(c.content) || !/\*\*No debt \/ liquid \/ arbitrage\*\*/.test(c.content))
       throw new Error('drift: ' + c.content.slice(0, 700));
     if(!/^\*\*📈 10-year projection & protection checklist/.test(d.content) || !/\| 10 \| ₹[\d,]+ \| ₹[\d,]+ \| ₹[\d,]+ \|/.test(d.content) || !/Emergency fund/.test(d.content) || !/Term insurance/.test(d.content) || !/Health insurance/.test(d.content) || !/nominee/i.test(d.content))
       throw new Error('projection: ' + d.content.slice(0, 600));

@@ -125,7 +125,7 @@ suite(async t => {
       throw new Error(JSON.stringify([rx.name, rc.name, ix.name, ic.name]));
     const W = await readXlsxAll(rx.buf), I = await readXlsx(ix.buf);
     const R = (W.find(x => x.name === 'Holdings & Signals') || {rows: []}).rows, iHead = I[0];
-    if(W.map(x => x.name).join('|') !== 'Executive Summary|Holdings & Signals|Action & Cleanup Plan' || R[0].join('|') !== 'S.No|Scheme / Stock Name|Asset Class / Sector|Pillar Tier|Qty / Units|Invested (₹)|Current Value (₹)|Unrealized P&L (%)|Weight (%)|Quartile / Quality Note|Action|Switch Target / Rationale' || R.length !== 37)
+    if(W.map(x => x.name).join('|') !== 'Executive Summary|Holdings & Signals|Action & Cleanup Plan' || R[0].join('|') !== 'S.No|Scheme / Stock Name|Asset Class / Sector|Pillar Tier|Qty / Units|Invested (₹)|Current Value (₹)|Unrealized P&L (%)|Weight (%)|Quartile / Quality Note|Action|Switch Target / Rationale|Gain / Loss (₹)|Asset Group|Weight in Group (%)|Collateral Value after VAR (₹)' || R.length !== 37)
       throw new Error('research: ' + JSON.stringify({sheets: W.map(x => x.name), head: R[0], n: R.length}));
     const rec = R.slice(1).map(r => r[10]);
     if(rec.some(a => !['Hold', 'Reduce', 'Switch', 'Review'].includes(a)) || BAD.test(JSON.stringify(W)) || Math.abs(R.slice(1).reduce((n, r) => n + Number(r[8]), 0) - 100) > 0.5)
@@ -171,7 +171,7 @@ suite(async t => {
     const rows = await t.eval(() => ai.upload.up.rows.map(r => ({n: r.name.split(' ').slice(0, 2).join(' '), a: r.action, w: r.weightPct, to: r.target, why: r.why})));
     const by = n => rows.filter(r => r.n === n);
     if(rows.length !== 6 || by('DSP Midcap')[0].a !== 'Switch' || !/Nippon India Gr Mid Cap/.test(by('DSP Midcap')[0].to) || by('Kotak Flexi')[0].a !== 'Reduce' || by('Kotak Flexi')[0].w !== 45
-      || by('HDFC Bank')[0].a !== 'Hold' || !/In profit \(25%\) at 15% weight/.test(by('HDFC Bank')[0].why) || by('Motilal Oswal').length !== 2 || by('ICICI Prudential')[0].a !== 'Hold'
+      || by('HDFC Bank')[0].a !== 'Hold' || !/^Up 25% \(\+₹30,000 on ₹1,20,000 invested\) at 15% of the portfolio/.test(by('HDFC Bank')[0].why) || by('Motilal Oswal').length !== 2 || by('ICICI Prudential')[0].a !== 'Hold'
       || !/Read \*\*6 rows\*\*, kept \*\*6\*\* — none merged\./.test(r.content) || !/Kotak Flexi Cap Fund Regular Growth 45% → Reduce/.test(r.content) || BAD.test(r.content))
       throw new Error(JSON.stringify({rows, c: r.content.slice(0, 900)}));
     return 'file + "isko Hold / Reduce / Switch analysis do" in one bubble; pills Switch first: ' + d.pills.map(p => p.split(':')[1]).join(', ') + ' | ' + rows.map(x => x.n + ' ' + x.a + ' (' + x.w + '%)').join(', ') + '; the Total line skipped';
