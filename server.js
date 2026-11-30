@@ -3132,7 +3132,7 @@ function aiAumForFallback(req, question) {
    ===================================================================== */
 const RIA_ENGINE_URL = process.env.RIA_ENGINE_URL || 'http://127.0.0.1:' + (process.env.RIA_ENGINE_PORT || 8765);
 const RIA_ENGINE_TOKEN = process.env.RIA_ENGINE_TOKEN || '';
-const RIA_ENGINE_DEFAULT_STORES = ['clients', 'platformHoldings', 'platformSips', 'transactions', 'schemes', 'amcs', 'config'];
+const RIA_ENGINE_DEFAULT_STORES = ['clients', 'platformHoldings', 'platformSips', 'transactions', 'schemes', 'amcs', 'config', 'clientGoals'];
 let riaEngineStoreKeys = null;
 function riaEngineCall(method, pathname, body, timeoutMs) {
   return new Promise((resolve) => {
@@ -3216,6 +3216,8 @@ app.post('/api/ria/engine/client/analyze', checkApiKey, riaEngineRoute('/client/
 app.post('/api/ria/engine/portfolio/build', checkApiKey, riaEngineRoute('/portfolio/build'));
 app.post('/api/ria/engine/portfolio/rebalance', checkApiKey, riaEngineRoute('/portfolio/rebalance'));
 app.post('/api/ria/engine/book/report', checkApiKey, riaEngineRoute('/book/report', { timeout: 120000 }));
+/* a family's 14-section financial plan: the engine checks every client_id against the person's own clients (404 otherwise) */
+app.post('/api/ria/engine/financial-plan', checkApiKey, riaEngineRoute('/financial-plan', { timeout: 120000 }));
 app.post('/api/ria/engine/portfolios', checkApiKey, riaEngineRoute('/portfolios', { needsData: false, clientIds: true }));
 app.post('/api/ria/engine/client/history', checkApiKey, async (req, res) => {
   const user = signedInUser(req);

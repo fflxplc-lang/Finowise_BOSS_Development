@@ -23,7 +23,7 @@ from .classify import js_truthy, js_or, js_str, js_s
 
 # data.json keys these functions read. Multi-asset scheme rows live under one key per
 # live upload: ASSET_ROWS_PREFIX + upload id (see store_keys()).
-STORES = ['clients', 'team', 'platformHoldings', 'platformSips', 'transactions', 'schemes', 'assetUploads']
+STORES = ['clients', 'team', 'platformHoldings', 'platformSips', 'transactions', 'schemes', 'assetUploads', 'clientGoals']
 ASSET_ROWS_PREFIX = 'assetRows.'
 
 

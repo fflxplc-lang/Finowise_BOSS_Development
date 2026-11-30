@@ -19,6 +19,7 @@ Browser (BOSS) ──► Node server.js ──► /api/ria/engine/* ──► Py
 | `model portfolio moderate 10 years 10 lakh + 15k SIP`, `Ramesh ke liye portfolio banao` | The fund basket's cell for that risk profile and horizon, in rupees (lumpsum and SIP), saved to its database |
 | `rebalance Ramesh`, `iska rebalance` | Drift from the risk profile's target (±5 pt band), how much to move, from which holdings (Switch / Reduce first) into which basket funds |
 | `book report`, `poori book ka analysis` | AUM, asset classes, branches, the largest clients and their share, the SIP book, and the clients to act on |
+| `ZZ Ravi ka financial plan, expenses 80k`, `goal plan …`, `A and B ka family plan` | The family's **14-section Investment Analysis & Financial Plan** (`ria_engine/financial_plan.py`, `POST /financial-plan`): goals with step-up and flat SIPs, retirement to the younger spouse's age 100, SIP / cash-flow checks (missing instalments, stopped SIPs, no step-up), approximate XIRR, portfolio findings, the playbook, tax across each PAN, emergency fund and insurance, funding scenarios and Plan A, the action timeline. Summary in chat, the whole plan as a PDF. One client named brings in the clients under the same Family Head; `riaPlanRun({client_ids, goals, children, monthly_expenses, members, assumptions})` takes a family given in full. Inputs not in the records are marked **Assumed — please confirm** and listed under **Information still needed**. Saved in the engine's database as kind `financial_plan`. |
 
 When the engine is not running, none of this changes anything: those questions
 go wherever they went before. RIA AI never says Buy or Sell; every answer
@@ -64,8 +65,8 @@ After that, each deploy restarts the engine with the new code (the TEST
 ## Develop and test
 
 ```bash
-python3 -m unittest discover -s ria_engine/tests -v          # the engine alone (22 tests)
-cd tests && ./run.sh ria-engine                               # through BOSS: starts the engine itself
+python3 -m unittest discover -s ria_engine/tests -v          # the engine alone (39 tests)
+cd tests && ./run.sh ria-engine ria-financial-plan            # through BOSS: each starts the engine itself on BOSS_PORT + 400
 RIA_ENGINE_DB=/tmp/ria.sqlite python3 -m ria_engine.server   # run it by hand on 127.0.0.1:8765
 ```
 
@@ -76,10 +77,11 @@ RIA_ENGINE_DB=/tmp/ria.sqlite python3 -m ria_engine.server   # run it by hand on
 | `ria_engine/analysis.py` | one client's analysis and its written answer |
 | `ria_engine/portfolio.py` | model portfolios and rebalancing |
 | `ria_engine/book.py` | the book report |
+| `ria_engine/financial_plan.py` | the family financial plan: step-up SIP and growing-annuity maths, XIRR, SIP checks, the 14 sections |
 | `ria_engine/db.py` | the engine's own SQLite database |
 | `ria_engine/server.py` | the HTTP service |
 | `server.js` (`/api/ria/engine/*`) | the Node side: session, scope, relay |
 
 Next phases: move the remaining in-page analysis (upload research, diagnostics
-workbook, SIP / goal projections) into the engine one at a time, each tested on
-TEST first.
+workbook) into the engine one at a time, each tested on TEST first. SIP / goal
+projections are in the engine now (the financial plan).

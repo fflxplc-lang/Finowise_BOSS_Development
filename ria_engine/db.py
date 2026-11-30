@@ -137,4 +137,6 @@ class Store:
 
     def counts(self):
         with self._lock:
-            return {t: self._db.execute('SELECT COUNT(*) FROM ' + t).fetchone()[0] for t in ('portfolios', 'analyses', 'recommendations')}
+            out = {t: self._db.execute('SELECT COUNT(*) FROM ' + t).fetchone()[0] for t in ('portfolios', 'analyses', 'recommendations')}
+            out['financial_plans'] = self._db.execute("SELECT COUNT(*) FROM analyses WHERE kind = 'financial_plan'").fetchone()[0]
+            return out

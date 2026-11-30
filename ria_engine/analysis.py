@@ -12,7 +12,7 @@ The four actions mirror the page (riaSchemeVerdict + riaHoldingAction):
   Reduce  — mid / small cap for a client 55+ (de-risk), or one holding above 25% of the portfolio;
   Hold    — Top / Upper Mid in 4 of the last 5 years and not Bottom in the latest;
   Review  — no scheme name, not in the sheet, too new, weak lately or a mixed record.
-RIA AI never says Buy or Sell.
+RIA AI never uses the words for placing or redeeming orders — only these four.
 """
 import datetime
 

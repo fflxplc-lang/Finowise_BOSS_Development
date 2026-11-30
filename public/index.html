@@ -64451,6 +64451,7 @@ function riaFollow(ti, k){
   if(a.act.t==='sopview') return riaSopView(a.act.id);
   if(a.act.t==='soppick') return riaSopPick(a.act.id);
   if(a.act.t==='eng') return riaEngAct(a.act);
+  if(a.act.t==='plan') return riaPlanPdf(ti);
   return riaRun(a.act, a.label).catch(aiIgnoreStale);
 }
 async function riaRun(act, label){
@@ -65827,6 +65828,8 @@ async function riaEngStatus(force){
 }
 const RIA_ENG_BUILD = /\b(model portfolio|portfolio\s+(bana\w*|create|build|suggest|design|construct)|(build|create|make|suggest|design)\s+(a\s+|an\s+|me\s+a\s+)?(new\s+|model\s+)*portfolio|naya portfolio)\b/i;
 const RIA_ENG_REBAL = /\b(re-?balanc\w*)\b/i;
+/* a family's (or one client's) 14-section financial plan, from the engine */
+const RIA_ENG_PLAN = /\b(financial\s+plan\w*|finance\s+plan|fin\s+plan|goal\s+plan\w*|family\s+plan|retirement\s+plan\w*|investment\s+plan)\b/i;
 const RIA_ENG_BOOK = /\b(book report|book analysis|book ka analysis|book ki report|poori book|puri book|pure book|whole book|entire book|full book)\b/i;
 const RIA_ENG_ANALYZE = /\b(python|engine|deep)\s+(analysis|analyse|analyze|review)\b|\bportfolio\s+(analysis|analyse|analyze|review|health ?check)\b|\bportfolio ka (analysis|review)\b/i;
 /* "10 lakh", "₹5,00,000", "2.5 cr", "50k" → rupees */
@@ -65864,10 +65867,11 @@ function riaEngClient(q){
 async function riaEngIntent(q){
   const t = String(q || '');
   if(t.length > 300) return null;
-  const kind = RIA_ENG_BUILD.test(t) ? 'build' : RIA_ENG_REBAL.test(t) ? 'rebalance' : RIA_ENG_BOOK.test(t) ? 'book' : RIA_ENG_ANALYZE.test(t) ? 'analyze' : null;
+  const kind = RIA_ENG_PLAN.test(t) ? 'plan' : RIA_ENG_BUILD.test(t) ? 'build' : RIA_ENG_REBAL.test(t) ? 'rebalance' : RIA_ENG_BOOK.test(t) ? 'book' : RIA_ENG_ANALYZE.test(t) ? 'analyze' : null;
   if(!kind || !(await riaEngStatus())) return null;
   const c = kind === 'book' ? null : riaEngClient(t);
   if((kind === 'rebalance' || kind === 'analyze') && !c) return null;   // no client to read: the usual answer path
+  if(kind === 'plan'){ const fam = riaPlanFamily(t, c); if(!fam.length) return null; return {kind, client: fam[0], family: fam, params: riaPlanParams(t)}; }
   return {kind, client: c, params: riaEngParams(t)};
 }
 async function riaEngPost(path, body){
@@ -65890,13 +65894,17 @@ async function riaEngRun(e, q){
       actions.push({label: '🧩 Model portfolio for ' + name, act: {t: 'eng', kind: 'build', id, profile: j.risk_profile, horizon: j.horizon}});
     } else if(e.kind === 'book'){
       j = await riaEngPost('book/report', {});
+    } else if(e.kind === 'plan'){
+      j = await riaEngPost('financial-plan', Object.assign({client_ids: e.family.map(c=>c.id)}, e.params));
+      actions.push({label: '📄 Download Financial Plan (PDF)', act: {t: 'plan'}});
     } else {
       j = await riaEngPost('client/analyze', {client_id: id});
       actions.push({label: '⚖️ Rebalance ' + name, act: {t: 'eng', kind: 'rebalance', id}}, {label: '🧩 Model portfolio for ' + name, act: {t: 'eng', kind: 'build', id}});
     }
     if(e.client) riaSetActiveClient(e.client);
     actions.push({label: '☰ Main Menu', act: {t: 'menu'}});
-    riaPushBot({content: riaActionWords(j.answer || 'The engine returned no answer.'), actions, engine: e.kind, clients: e.client ? [{id, name}] : undefined});
+    riaPushBot({content: riaActionWords(j.answer || 'The engine returned no answer.'), actions, engine: e.kind, plan: e.kind === 'plan' ? j : undefined,
+      clients: e.family ? e.family.map(c=>({id: c.id, name: clientDisplayName(c)})) : e.client ? [{id, name}] : undefined});
   } catch(err){
     if(err.status === 503){ riaEng.up = false; return await bossRunChat(q); }   // the engine stopped meanwhile: the usual answer
     riaPushBot({content: '⚠ ' + (err.message || 'The engine could not answer.')});
@@ -65909,6 +65917,82 @@ function riaEngAct(a){
   riaPushUser(label + (c ? ' — ' + clientDisplayName(c) : ''));
   ai.busy = true; aiDrawPanel();
   return riaEngRun({kind: a.kind, client: c, params: {profile: a.profile, horizon: a.horizon}}, label).then(()=>{ ai.busy = false; ai.phase = ''; riaDone(); });
+}
+/* =====================================================================
+   FAMILY FINANCIAL PLAN — THE FIRM'S 14-SECTION ADVISORY PLAN (30-11-2026)
+
+   "financial plan for <client>", "goal plan …", "<A> and <B> ka family
+   plan": the Python engine (ria_engine/financial_plan.py) works out the
+   whole plan — goals, retirement to the younger spouse's age 100, SIP and
+   cash-flow checks, approximate XIRR, the playbook, tax across each PAN,
+   funding scenarios — from the records this person may see, and writes
+   its 14 sections. The page only draws them: the summary in chat and the
+   whole plan as a PDF. One client named brings in their family (the
+   clients filed under the same Family Head). riaPlanRun({client_ids,
+   goals, children, monthly_expenses, members, assumptions}) takes a family
+   given in full. A DRAFT for the advisor; Hold / Reduce / Switch / Review
+   and Stop / Increase / Keep SIP only.
+   ===================================================================== */
+function riaPlanFamily(t, c){
+  const named = typeof bossClientsNamedIn === 'function' ? bossClientsNamedIn(t) : [];
+  const out = named.length > 1 ? named.slice() : c ? [c] : [];
+  if(out.length === 1){
+    const one = out[0], head = one.familyHeadLookup || one.id;
+    (DB.clients || []).filter(x=>!x.deletedAt && x.id !== one.id && (x.id === head || x.familyHeadLookup === head) && (typeof bossCanSeeClient !== 'function' || bossCanSeeClient(x)))
+      .forEach(x=>{ if(!out.some(o=>o.id === x.id)) out.push(x); });
+  }
+  return out.slice(0, 6);
+}
+function riaPlanParams(t){
+  const out = {};
+  const m = String(t || '').match(/(?:expenses?|kharch\w*|spend\w*)\D{0,12}((?:₹|rs\.?)?\s*[0-9][0-9,.]*\s*(?:k|l(?:akh)?|thousand)?)/i);
+  if(m){ const v = riaEngAmount(m[1]); if(v) out.monthly_expenses = v; }
+  return out;
+}
+/* A family given in full (the form, a test, the console): {client_ids, goals, children, monthly_expenses, members, assumptions}. */
+async function riaPlanRun(input){
+  const fam = (input && input.client_ids || []).map(id=>typeof riaPersonById === 'function' ? riaPersonById(id) : null).filter(Boolean);
+  if(!fam.length) throw new Error('Name the family members (client_ids).');
+  riaPushUser('Financial plan — ' + fam.map(c=>clientDisplayName(c)).join(' & '));
+  ai.busy = true; aiDrawPanel();
+  try {
+    const params = Object.assign({}, input); delete params.client_ids;
+    await riaEngRun({kind: 'plan', client: fam[0], family: fam, params}, 'financial plan');
+  } finally { ai.busy = false; ai.phase = ''; riaDone(); }
+  return ai.turns[ai.turns.length - 1];
+}
+/* The plan's sections as PDF blocks — nothing worked out here, only drawn. */
+function riaPlanPdfBlocks(P){
+  const C = typeof PDF_DECK !== 'undefined' ? PDF_DECK : {}, H = P.household || {};
+  const b = [{t: 'banner', kicker: 'RIA AI · INVESTMENT ANALYSIS & FINANCIAL PLAN', title: P.family_name,
+    subtitle: (P.members || []).map(m=>m.name + (m.code ? ' (' + m.code + ')' : '')).join(' · ') + ' · Prepared ' + P.as_of,
+    chips: ['DRAFT for advisor review', (P.goals || []).length + ' goals', 'Plan A ' + riaCompact2(P.plan_a_total || 0) + '/month']}];
+  b.push({t: 'cards', items: [{label: 'Household value', value: riaCompact2(H.value || 0), note: 'invested ' + riaCompact2(H.invested || 0), accent: C.teal},
+    {label: 'Gain', value: H.gain_pct == null ? '—' : (Math.round(H.gain_pct * 10) / 10) + '%', note: riaCompact2(H.gain || 0), accent: C.emerald},
+    {label: 'SIPs now', value: riaCompact2(H.sip || 0), note: 'a month', accent: C.blue},
+    {label: 'Plan A SIPs', value: riaCompact2(P.plan_a_total || 0), note: 'a month, 10% step-up', accent: C.amber}]});
+  const tone = t => t === 'warn' ? (C.amber || C.gold) : C.teal;
+  (P.sections || []).forEach(s=>{
+    if(s.n === 0){ (s.items || []).filter(it=>it.type === 'note').forEach(it=>b.push({t: 'note', tone: 'warn', text: it.text})); return; }
+    b.push({t: 'band', text: s.n + ' · ' + s.title, sub: s.sub || '', keep: 60});
+    (s.items || []).forEach(it=>{
+      if(it.type === 'table'){
+        const avg = it.cols.map((c, k)=>Math.max(String(c).length, it.rows.reduce((n, r)=>n + String(r[k] == null ? '' : r[k]).length, 0) / Math.max(1, it.rows.length)));
+        if(it.title) b.push({t: 'h3', text: it.title});
+        b.push({t: 'table', size: it.cols.length > 6 ? 7 : 8, cols: it.cols.map((c, k)=>({label: c, w: Math.max(0.95, Math.min(it.cols.length > 6 ? 2.4 : 4, avg[k] / 12)), bold: k === 0})), rows: it.rows.map(r=>r.map(v=>v == null ? '' : String(v)))});
+      } else if(it.type === 'lines') b.push({t: 'panel', title: it.title || s.title, tone: tone(it.tone), lines: it.lines});
+      else if(it.type === 'kv') b.push({t: 'panel', title: it.title || s.title, tone: C.blue, rows: it.rows});
+      else if(it.type === 'note') b.push({t: 'note', text: it.text});
+    });
+  });
+  return b;
+}
+function riaPlanPdf(ti){
+  const t = ai.turns[ti], P = t && t.plan; if(!P) return null;
+  const file = 'Financial_Plan_' + String(P.family_name || 'family').replace(/[^\w\d \-]+/g, ' ').trim().replace(/\s+/g, '_').slice(0, 50) + '_' + P.as_of + '.pdf';
+  const blocks = riaPlanPdfBlocks(P);
+  downloadPdf(blocks, file, {title: 'Finowise · Freedom LifeX — Investment Analysis & Financial Plan (DRAFT)', footer: 'DRAFT for advisor review · human advisor & client approval required before any transaction'});
+  return {filename: file, blocks: blocks.length};
 }
 /* =====================================================================
    SOP GUIDES — STEPS IN CHAT, THE DECK READ-ONLY (27-11-2026)

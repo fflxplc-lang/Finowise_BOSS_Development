@@ -19,6 +19,8 @@ Endpoints (JSON in, JSON out):
   POST /book/report                 {stores, user}
   POST /portfolios                  {client_ids?}                    → saved model portfolios
   POST /client/history              {client_id}                      → past analyses
+  POST /financial-plan              {client_ids | client_id, goals?, children?, monthly_expenses?, members?, assumptions?, stores, user}
+                                    → the family's 14-section financial plan (saved as kind 'financial_plan')
 
 Standard library only (http.server, json, sqlite3).
 """
@@ -32,6 +34,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import analysis as an
 from . import book
+from . import financial_plan
 from . import db as dbmod
 from . import normalize
 from . import portfolio
@@ -128,6 +131,18 @@ class Engine:
         self.store.save_analysis('book', {k: rep[k] for k in ('clients', 'total', 'by_class', 'sip_book', 'actions')}, None, None, self._who(req))
         return rep
 
+    def financial_plan(self, req):
+        stores = req.get('stores') or {}
+        plan = financial_plan.build(req, stores)
+        summary = {'family': plan['family_name'], 'as_of': plan['as_of'], 'value': plan['household']['value'], 'sip_now': plan['household']['sip'],
+                   'plan_a_sip': plan['plan_a_total'], 'goals': [{'name': g['name'], 'year': g['year'], 'corpus': g['future_total'], 'sip_step': g['sip_step']} for g in plan['goals']],
+                   'assumed': plan['assumed'], 'info_needed': plan['info_needed']}
+        ids = req.get('client_ids') or [req.get('client_id')]
+        plan['plan_id'] = self.store.save_analysis('financial_plan', summary, ids[0], plan['family_name'], self._who(req),
+                                                   [{'scheme': r['holding'], 'action': r['action'], 'why': r['why'], 'weight_pct': None, 'current': r['current']}
+                                                    for rows in plan['playbook'].values() for r in rows])
+        return plan
+
     def portfolios(self, req):
         ids = req.get('client_ids')
         return {'portfolios': self.store.portfolios(ids if isinstance(ids, list) else None)}
@@ -144,6 +159,7 @@ ROUTES = {
     ('POST', '/book/report'): lambda e, r: e.book_report(r),
     ('POST', '/portfolios'): lambda e, r: e.portfolios(r),
     ('POST', '/client/history'): lambda e, r: e.client_history(r),
+    ('POST', '/financial-plan'): lambda e, r: e.financial_plan(r),
 }
 
 

@@ -28,7 +28,7 @@ const {spawn} = require('child_process');
 const {suite} = require('../lib/harness');
 const PORT = Number(process.env.BOSS_PORT || 3000);
 const ROOT = path.join(__dirname, '..', '..');
-const ENGINE_PORT = 8765;
+const ENGINE_PORT = PORT + 400;   // run.sh / parallel.sh give each test server its own engine port (RIA_ENGINE_PORT)
 const DBFILE = path.join(ROOT, 'tests', '.work', 'ria-engine-suite.sqlite');
 const ai_engine_error = a => /RIA AI engine|Python engine/i.test(a.content || '');
 const getJson = (port, p) => new Promise((res) => { http.get({host: '127.0.0.1', port, path: p}, r => { let b = ''; r.on('data', d => b += d); r.on('end', () => { let j = null; try { j = JSON.parse(b); } catch(e){} res({status: r.statusCode, body: j}); }); }).on('error', () => res({status: 0})); });

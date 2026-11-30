@@ -10,7 +10,7 @@ rebalance(analysis, profile, horizon)
     that cell's target: how far off it is, how much to move which way, which
     holdings to take it from (Switch and Reduce first, then the largest on the
     heavy side) and which basket schemes to put it in. Moves are suggestions in
-    the firm's four words — never Buy / Sell — and need adviser and client
+    the firm's four words — never order words — and need adviser and client
     approval.
 """
 from . import analysis as an
