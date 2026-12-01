@@ -2189,14 +2189,27 @@ async function navList() {
     const res = await fetch(NAV_URL, { headers: { 'User-Agent': 'Finowise-CRM/1.0' }, signal: AbortSignal.timeout(20000) });
     if (!res.ok) throw new Error('AMFI answered ' + res.status);
     const rows = [];
+    /* AMFI's columns are read from its header line: the file once had 6 (… Scheme Name;Net Asset Value;Date) and now
+       has 8 (… Scheme Name;Plan;Option;Net Asset Value;Date). The plan and option, when given, say direct / growth. */
+    let col = { nav: 4, date: 5, plan: -1, option: -1 };
     String(await res.text()).split(/\r?\n/).forEach((line) => {
       const f = line.split(';');
+      if (/^\s*scheme code\s*;/i.test(line)) {
+        const h = f.map((x) => x.trim().toLowerCase());
+        const at = (re) => h.findIndex((x) => re.test(x));
+        col = { nav: at(/net asset value/), date: at(/^date$/), plan: at(/^plan$/), option: at(/^option$/) };
+        if (col.nav < 0) col.nav = 4;
+        if (col.date < 0) col.date = col.nav + 1;
+        return;
+      }
       if (f.length < 6 || !/^\d+$/.test(f[0].trim())) return;
-      const nav = parseFloat(f[4]);
+      const nav = parseFloat(f[col.nav]);
       if (!isFinite(nav)) return;
       const name = f[3].trim();
-      rows.push({ code: f[0].trim(), isin: [f[1].trim(), f[2].trim()].filter((x) => x && x !== '-'), name, nav, date: f[5].trim(),
-        toks: new Set(navTokens(name)), direct: /\bdirect\b/i.test(name), growth: /growth/i.test(name) && !/idcw|dividend|bonus/i.test(name) });
+      const plan = col.plan >= 0 ? String(f[col.plan] || '') : '', option = col.option >= 0 ? String(f[col.option] || '') : '';
+      rows.push({ code: f[0].trim(), isin: [f[1].trim(), f[2].trim()].filter((x) => x && x !== '-'), name, nav, date: String(f[col.date] || '').trim(),
+        toks: new Set(navTokens(name)), direct: /\bdirect\b/i.test(name + ' ' + plan),
+        growth: /growth/i.test(name + ' ' + option) && !/idcw|dividend|bonus/i.test(name + ' ' + option) });
     });
     if (!rows.length) throw new Error('the NAV file had no schemes in it');
     navCache = { at: Date.now(), fetchedAt: new Date().toISOString(), rows };
@@ -3274,6 +3287,68 @@ app.post('/api/ria/engine/financial-plan', checkApiKey, riaEngineRoute('/financi
    name that matches one of the person's clients is not searched. CRM records go only when a client is in focus. */
 const RIA_RES_QUOTE_KEYS = ['symbol', 'name', 'exchange', 'price', 'time', 'prevClose', 'change', 'changePct', 'dayHigh', 'dayLow', 'high52', 'low52', 'fromHigh52Pct',
   'returnsPct', 'technical', 'rsi14', 'sma20', 'sma50', 'sma200', 'trend'];
+/* Phase 2 / 3 feeds. mfapi.in: a fund's NAV history (by its AMFI code), kept 12 hours. NSE: the day's FII / DII cash
+   flows, kept 3 hours (NSE publishes them once a day after the close). Each falls back to "not available" on its own;
+   the engine keeps the last good answer and labels it. The URLs move for the tests (CRM_MFAPI_URL, CRM_NSE_FIIDII_URL). */
+const MFAPI_URL = String(process.env.CRM_MFAPI_URL || 'https://api.mfapi.in').replace(/\/+$/, '');
+const NSE_FIIDII_URL = process.env.CRM_NSE_FIIDII_URL || 'https://www.nseindia.com/api/fiidiiTradeReact';
+const NSE_HOSTS = /^(www\.)?nseindia\.(com|in)$|^127\.0\.0\.1$|^localhost$/;
+const mfHistCache = new Map();
+let fiiDiiCache = null;
+async function mfHistory(code) {
+  const hit = mfHistCache.get(code);
+  if (hit && Date.now() - hit.at < 12 * 3600 * 1000) return hit.v;
+  const r = await fetch(MFAPI_URL + '/mf/' + encodeURIComponent(code), { headers: { 'User-Agent': 'Finowise-CRM/1.0', Accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
+  if (!r.ok) throw new Error('mfapi.in answered ' + r.status);
+  const j = await r.json();
+  const cut = Date.now() - 6 * 366 * 864e5;
+  const toMs = (d) => { const m = /^(\d{2})-(\d{2})-(\d{4})$/.exec(String(d || '')); return m ? Date.UTC(+m[3], +m[2] - 1, +m[1]) : NaN; };
+  const v = (Array.isArray(j && j.data) ? j.data : []).filter(x => x && toMs(x.date) >= cut).map(x => [x.date, x.nav]);
+  if (!v.length) throw new Error('mfapi.in had no NAV history for scheme ' + code);
+  mfHistCache.set(code, { at: Date.now(), v });
+  return v;
+}
+async function riaFund(names) {
+  const list = await navList();
+  let hit = null;
+  for (const n of (Array.isArray(names) ? names : []).slice(0, 2)) { hit = navMatch(list, { name: String(n || '').slice(0, 120) }); if (hit) break; }
+  if (!hit) return { error: 'not found in AMFI’s NAV list' };
+  const out = { nav: { code: hit.code, scheme: hit.name, nav: hit.nav, date: hit.date }, source: 'AMFI · mfapi.in', fetchedAt: new Date().toISOString() };
+  try { out.history = await mfHistory(hit.code); } catch (e) { out.historyError = 'NAV history could not be fetched (' + (e && e.message || 'mfapi.in') + ')'; }
+  return out;
+}
+async function riaFiiDii() {
+  if (fiiDiiCache && Date.now() - fiiDiiCache.at < 3 * 3600 * 1000) return fiiDiiCache.v;
+  const r = await fetch(NSE_FIIDII_URL, { headers: { 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64)', Accept: 'application/json,text/plain,*/*', Referer: 'https://www.nseindia.com/' }, signal: AbortSignal.timeout(12000) });
+  let host = ''; try { host = new URL(r.url || NSE_FIIDII_URL).hostname; } catch (e) { host = ''; }
+  if (!NSE_HOSTS.test(host)) throw new Error('NSE redirected to an unexpected host');
+  if (!r.ok) throw new Error('NSE answered ' + r.status);
+  const j = await r.json();
+  const rows = (Array.isArray(j) ? j : []).filter(x => x && x.category).slice(0, 6)
+    .map(x => ({ category: String(x.category).slice(0, 20), date: String(x.date || '').slice(0, 20), buyValue: String(x.buyValue || ''), sellValue: String(x.sellValue || ''), netValue: String(x.netValue || '') }));
+  if (!rows.length) throw new Error('NSE gave no FII / DII rows');
+  const v = { rows, source: 'NSE', fetchedAt: new Date().toISOString() };
+  fiiDiiCache = { at: Date.now(), v };
+  return v;
+}
+async function riaPool(items, n, fn) {
+  const out = new Array(items.length); let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k]); } }));
+  return out;
+}
+/* GET /api/ria/research/feeds (admin): can the server reach each feed right now? */
+app.get('/api/ria/research/feeds', checkApiKey, async (req, res) => {
+  const user = signedInUser(req);
+  if (!user || user.role !== 'admin') return res.status(403).json({ error: 'Only an admin can check the market feeds.' });
+  const probe = async (feed, fn) => { const t0 = Date.now(); try { const detail = await fn(); return { feed, ok: true, ms: Date.now() - t0, detail }; } catch (e) { return { feed, ok: false, ms: Date.now() - t0, error: String(e && e.message || e) }; } };
+  const out = await Promise.all([
+    probe('Yahoo Finance (Nifty 50)', async () => { const q = await marketQuote('^NSEI'); if (!q) throw new Error('no quote'); return 'Nifty 50 ' + q.price + ' as of ' + q.time; }),
+    probe('AMFI NAVAll.txt', async () => { const l = await navList(); return l.rows.length + ' schemes'; }),
+    probe('mfapi.in (NAV history)', async () => { const l = await navList(); const any = l.rows.find(r => r.growth && !r.direct) || l.rows[0]; const h = await mfHistory(any.code); return h.length + ' NAVs for ' + any.name; }),
+    probe('NSE FII / DII', async () => { const v = await riaFiiDii(); return v.rows.map(r => r.category + ' ' + r.date).join(', '); }),
+  ]);
+  res.set('Cache-Control', 'no-store').json({ ok: out.every(x => x.ok), checkedAt: new Date().toISOString(), feeds: out });
+});
 function riaResUpload(u) {
   if (!u || typeof u !== 'object' || !Array.isArray(u.holdings)) return null;
   const n = v => (typeof v === 'number' && isFinite(v) ? v : null);
@@ -3292,28 +3367,30 @@ app.post('/api/ria/engine/research', checkApiKey, async (req, res) => {
     upload: riaResUpload(b.upload), trendlyne: tl, user: { id: user.id, name: user.name || '', email: user.email || '', role: user.role || '' }, scope: scope.label,
     stores: b.client_id ? riaEngineStores(await riaEngineKeys(), scope.clients) : {} };
   let r = await riaEngineCall('POST', '/research', body, 60000);
-  const need = r.status === 200 && r.body && r.body.handled && Array.isArray(r.body.need) ? r.body.need.slice(0, 4) : [];
+  const need = r.status === 200 && r.body && r.body.handled && Array.isArray(r.body.need) ? r.body.need.slice(0, 24) : [];
   if (need.length) {
     const nm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
     const clientNames = new Set(scope.clients.map(c => nm(c && (c.cmsName || c.name))).filter(x => x && x.split(' ').length >= 2));
     const quotes = {};
-    for (const n of need) {
-      const key = String((n && n.key) || '').slice(0, 80);
+    await riaPool(need, 6, async (n) => {
+      const key = String((n && n.key) || '').slice(0, 120);
+      if (n && n.kind === 'fund') { try { quotes[key] = await riaFund(n.names); } catch (e) { quotes[key] = { error: 'AMFI could not be read (' + (e && e.message || e) + ')' }; } return; }
+      if (n && n.kind === 'fiidii') { try { quotes[key] = await riaFiiDii(); } catch (e) { quotes[key] = { error: String(e && e.message || 'NSE did not answer') }; } return; }
       try {
         let sym = n.symbol && MARKET_SYMBOL_RE.test(String(n.symbol)) ? String(n.symbol) : null;
         const query = String(n.query || '').slice(0, 80);
         if (!sym && query) {
-          if (clientNames.has(nm(query)) || [...clientNames].some(c => nm(query).includes(c))) { quotes[key] = { error: 'not searched: that is a client’s name' }; continue; }
+          if (clientNames.has(nm(query)) || [...clientNames].some(c => nm(query).includes(c))) { quotes[key] = { error: 'not searched: that is a client’s name' }; return; }
           const found = await marketSearch(query);
           sym = found.listings.length ? found.listings[0].symbol : null;
         }
-        if (!sym) { quotes[key] = { error: 'not found on the live feed' }; continue; }
+        if (!sym) { quotes[key] = { error: 'not found on the live feed' }; return; }
         const qt = await marketQuote(sym);
-        if (!qt) { quotes[key] = { error: 'no price for ' + sym }; continue; }
+        if (!qt) { quotes[key] = { error: 'no price for ' + sym }; return; }
         const slim = {}; RIA_RES_QUOTE_KEYS.forEach(k => { if (qt[k] !== undefined) slim[k] = qt[k]; });
         quotes[key] = { quote: slim, source: MARKET_SOURCE, fetchedAt: new Date().toISOString() };
       } catch (e) { quotes[key] = { error: 'the live feed did not answer' }; }
-    }
+    });
     r = await riaEngineCall('POST', '/research', Object.assign(body, { quotes }), 60000);
   }
   res.set('Cache-Control', 'no-store').status(r.status).json(r.body);

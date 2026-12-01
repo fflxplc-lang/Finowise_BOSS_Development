@@ -10,6 +10,8 @@ from .. import normalize
 from . import answers as A
 from . import cache
 from . import data as D
+from . import mf as MF
+from . import pulse as P
 from .text import GOVERNANCE, lang_of, tidy
 
 COMPARE = re.compile(r'\b(vs\.?|versus|v/s|compare|comparison|muqabla|mukabla|behtar kaun|kaun behtar|better)\b', re.I)
@@ -77,8 +79,11 @@ def _holdings(req, stores):
     return {}
 
 
+INDEX_WORDS = re.compile(r'^(nifty( 50)?|sensex|bank ?nifty|nifty bank|market|markets|share market|stock market|indices|index)$', re.I)
+
+
 def _need(ents):
-    out = []
+    out = MF.need([e for e in ents if e['kind'] == 'fund'])
     for e in ents:
         if e['kind'] != 'stock':
             continue
@@ -91,21 +96,30 @@ def _quotes(req, ents, store):
     """Quotes as Node fetched them; a failed fetch falls back to the last good one within a day — labelled as such."""
     got = req.get('quotes') or {}
     out = {}
-    for e in ents:
-        if e['kind'] != 'stock':
-            continue
-        qd = got.get(e['key'])
-        if qd and qd.get('quote'):
-            out[e['key']] = qd
-            cache.put(store, 'quote', e['key'], qd)
+    keys = [(e['key'], 'quote' if e['kind'] == 'stock' else 'fund') for e in ents if e['kind'] in ('stock', 'fund')]
+    keys += [(k, kind) for k, kind in (req.get('_extra_keys') or [])]
+    for key, kind in keys:
+        qd = got.get(key)
+        good = qd and (qd.get('quote') if kind == 'quote' else (qd.get('rows') if kind == 'fiidii' else (qd.get('nav') or qd.get('history'))))
+        if good:
+            out[key] = qd
+            cache.put(store, kind, key, qd)
         else:
-            old = cache.get(store, 'quote', e['key'], 24 * 3600)
-            out[e['key']] = dict(old, stale=True) if old else (qd or {'error': 'not fetched'})
+            # the last good fetch: a day for a price, two for FII / DII, a week for a fund's NAV history — always labelled
+            old = cache.get(store, kind, key, {'quote': 24 * 3600, 'fiidii': 2 * 86400, 'fund': 7 * 86400}[kind])
+            out[key] = dict(old, stale=True) if old else (qd or {'error': 'not fetched'})
     return out
 
 
 def _actions(mode, ents, meta, ctx, lang):
     acts = []
+    if mode == 'deepdive' and ents and ents[0]['kind'] == 'fund':
+        if meta.get('peer_fund'):
+            acts.append({'label': '⚖️ Compare with %s' % meta['peer_fund'], 'q': '%s vs %s fund' % (ents[0]['label'], meta['peer_fund'])})
+        cat = (ents[0].get('fund') or {}).get('cat')
+        if cat:
+            acts.append({'label': '🧮 Consistent %s funds' % cat.lower(), 'q': '4/5 years top quartile %s funds' % cat.lower()})
+        return acts[:4]
     if mode == 'deepdive':
         e = ents[0]
         peer = meta.get('peer')
@@ -137,6 +151,16 @@ def answer(req, store=None):
     out, meta, mode, ents = None, {}, None, []
     if NOT_RESEARCH.search(q):
         return {'handled': False}
+    if P.ASK.search(q) or INDEX_WORDS.match(_clean_frag(q) or '-'):
+        if first:
+            return {'handled': True, 'need': P.need(), 'mode': 'pulse'}
+        extra = [(n['key'], 'quote' if n['kind'] == 'quote' else 'fiidii') for n in P.need()]
+        quotes = _quotes(dict(req, _extra_keys=extra), [], store)
+        out = P.answer(quotes, lang, A.quote_line)
+        out += ['', '_' + GOVERNANCE + '_']
+        return {'handled': True, 'mode': 'pulse', 'lang': lang, 'answer': tidy('\n'.join(out)),
+                'actions': [{'label': '🧮 Quality stocks screener', 'q': 'quality stocks screener'}, {'label': '🧮 Consistent flexi cap funds', 'q': '4/5 years top quartile flexi cap funds'}],
+                'entities': [], 'signal': None, 'held': None}
     if CLIENT_SCREEN.search(q):
         mode = 'screen'
         out = A.screen_client(q, sheet, ctx, lang)
@@ -162,6 +186,12 @@ def answer(req, store=None):
         if not ents:
             return {'handled': False}
         ents = ents[:3] if mode == 'compare' else ents[:1]
+        # a single fund: its best peer comes along, for the returns beside it
+        if mode == 'deepdive' and ents[0]['kind'] == 'fund' and ents[0].get('fund') and ents[0]['fund'].get('peer'):
+            pr = ents[0]['fund']['peer'][0]
+            pf = D.fund_find(pr['name'])
+            if pf and pr['name'] != ents[0]['label']:
+                ents.append({'kind': 'fund', 'key': 'MF:' + pr['name'], 'label': pr['name'], 'fund': pf, 'frag': pr['name'], 'peer_of': ents[0]['key']})
         if first:
             need = _need(ents)
             if need:
@@ -171,9 +201,9 @@ def answer(req, store=None):
         if mode == 'deepdive' and ents[0]['kind'] == 'stock' and not ents[0].get('row') and not (quotes.get(ents[0]['key']) or {}).get('quote'):
             return {'handled': False}
         if mode == 'deepdive' and ents[0]['kind'] == 'fund':
-            mode = 'compare'
-            out = A.compare(ents, quotes, sheet, ctx, lang)
-            out[0] = out[0].replace('⚖️', '🔎').replace(' — ', ' — ', 1)
+            peer = ents[1] if len(ents) > 1 and ents[1].get('peer_of') else None
+            out, meta = A.fund_deepdive(ents[0], quotes.get(ents[0]['key']), peer, quotes.get(peer['key']) if peer else None, ctx, sheet, lang)
+            ents = ents[:1]
         elif mode == 'deepdive':
             out, meta = A.deepdive(ents[0], quotes.get(ents[0]['key']), sheet, ctx, lang)
         else:

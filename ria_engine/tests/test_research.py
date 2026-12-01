@@ -42,6 +42,37 @@ QUOTES = {'TCS': quote('TCS.NS', 3500, 3300), 'INFY': quote('INFY.NS', 1500, 160
 BAD = re.compile(r'\b(buy|sell)\b', re.I)
 
 
+def growth_history(rate, start='2019-01-01', end='2026-11-28', base=50.0, dip=None):
+    """A daily NAV history (mfapi.in's shape: newest first, dd-mm-yyyy) growing at `rate` a year; `dip` = (peak date, trough date, fall)."""
+    import datetime as dt
+    d0, d1 = dt.date.fromisoformat(start), dt.date.fromisoformat(end)
+    out, d = [], d0
+    while d <= d1:
+        v = base * (1 + rate) ** ((d - d0).days / 365.25)
+        if dip:
+            p, tr, fall = dt.date.fromisoformat(dip[0]), dt.date.fromisoformat(dip[1]), dip[2]
+            if p < d <= tr:
+                v = base * (1 + rate) ** ((p - d0).days / 365.25) * (1 - fall * (d - p).days / (tr - p).days)
+            elif d > tr:
+                v = base * (1 + rate) ** ((p - d0).days / 365.25) * (1 - fall) * (1 + rate) ** ((d - tr).days / 365.25)
+        out.append([d.strftime('%d-%m-%Y'), '%.4f' % v])
+        d += dt.timedelta(days=1)
+    return list(reversed(out))
+
+
+FUNDS = {'MF:Parag Parikh Flexi Cap Reg Gr': {'nav': {'code': '122640', 'scheme': 'Parag Parikh Flexi Cap Fund - Regular Plan - Growth', 'nav': 78.1234, 'date': '28-Nov-2026'},
+                                             'history': growth_history(0.12), 'source': 'AMFI · mfapi.in', 'fetchedAt': '2026-12-01T10:00:00Z'},
+         'MF:Quant Flexi Cap Gr Reg Plan': {'nav': {'code': '120843', 'scheme': 'quant Flexi Cap Fund - Growth Option - Regular Plan', 'nav': 99.5, 'date': '28-Nov-2026'},
+                                           'history': growth_history(0.10, dip=('2024-01-01', '2024-07-01', 0.30)), 'source': 'AMFI · mfapi.in', 'fetchedAt': '2026-12-01T10:00:00Z'}}
+PULSE = dict({'IDX:NIFTY50': quote('^NSEI', 22811.35, 23500), 'IDX:SENSEX': quote('^BSESN', 74550.1, 76000), 'IDX:BANKNIFTY': quote('^NSEBANK', 48100.5, 47000),
+              'IDX:IT': dict(quote('^CNXIT', 35000, 34000)), 'IDX:METAL': quote('^CNXMETAL', 8000, 8500)},
+             FIIDII={'rows': [{'category': 'DII', 'date': '30-Nov-2026', 'buyValue': '21393.33', 'sellValue': '23698.88', 'netValue': '-2305.55'},
+                              {'category': 'FII/FPI', 'date': '30-Nov-2026', 'buyValue': '15000.10', 'sellValue': '12000.00', 'netValue': '3000.10'}],
+                     'source': 'NSE', 'fetchedAt': '2026-12-01T10:00:00Z'})
+PULSE['IDX:IT']['quote'] = dict(PULSE['IDX:IT']['quote'], changePct=1.8)
+PULSE['IDX:METAL']['quote'] = dict(PULSE['IDX:METAL']['quote'], changePct=-1.4)
+
+
 class ResearchTest(unittest.TestCase):
     def setUp(self):
         self.store = dbmod.Store(os.path.join(tempfile.mkdtemp(), 'ria.sqlite'))
@@ -93,8 +124,8 @@ class ResearchTest(unittest.TestCase):
         self.assertIn('last good fetch; the live feed did not answer just now', b['answer'])
 
     def test_name_not_in_sheet_and_not_found_is_not_handled(self):
-        a, need = self.ask('analyze market mood', quotes={})
-        self.assertEqual(need[0]['query'], 'market mood')
+        a, need = self.ask('analyze qwerty widgets', quotes={})
+        self.assertEqual(need[0]['query'], 'qwerty widgets')
         self.assertFalse(a['handled'])
         self.assertFalse(router.answer({'q': 'current vs target allocation', 'trendlyne': SHEET, 'stores': {}})['handled'])
 
@@ -108,13 +139,17 @@ class ResearchTest(unittest.TestCase):
         self.assertIsNone(BAD.search(t))
 
     def test_fund_comparison_from_the_quartile_sheet(self):
-        a, need = self.ask('Parag Parikh Flexi Cap vs Quant Flexi Cap fund')
-        self.assertIsNone(need)
+        a, need = self.ask('Parag Parikh Flexi Cap vs Quant Flexi Cap fund', quotes=FUNDS)
+        self.assertEqual([n['kind'] for n in need], ['fund', 'fund'])
+        self.assertEqual(need[0]['names'], ['parag parikh flexi cap'])
         t = a['answer']
-        self.assertIn('| Fund | Parag Parikh Flexi Cap Reg Gr |', t)
+        self.assertIn('| Fund | Parag Parikh Flexi Cap Reg Gr | Quant Flexi Cap Gr Reg Plan |', t)
         self.assertIn('2019 Top · 2020 Top · 2021 Top · 2022 Bottom · 2023 YTD Bottom', t)
         self.assertIn('| Firm verdict | Switch |', t)
-        self.assertIn('not fetched in this version', t)
+        self.assertIn('| 3Y CAGR | +12.0% | −3.9% |', t)                # the second fund never fully recovered its 30% fall
+        self.assertIn('| Max drawdown | 0.0% (5 years) | −30.0% (5 years) |', t)
+        self.assertIn('NAV as of 28-Nov-2026 · Source: AMFI (NAVAll.txt)', t)
+        self.assertIn('Source: mfapi.in', t)
 
     def test_stock_screener(self):
         a, _ = self.ask('Low debt high ROE IT stocks')
@@ -164,6 +199,63 @@ class ResearchTest(unittest.TestCase):
             self.assertNotIn(v, blob)
         self.assertIn('ZZ Ravi holds Parag Parikh Flexi Cap Reg Gr worth ₹1,50,000', a['answer'])
         self.assertIn('**Switch** — bottom quartile in 2 of the last 3 years', a['answer'])
+
+    def test_market_pulse(self):
+        a, need = self.ask('market update', quotes=PULSE)
+        self.assertEqual(a['mode'], 'pulse')
+        self.assertIn({'key': 'FIIDII', 'kind': 'fiidii'}, need)
+        self.assertIn({'key': 'IDX:NIFTY50', 'kind': 'quote', 'symbol': '^NSEI', 'query': None}, need)
+        t = a['answer']
+        self.assertIn('| Nifty 50 | 22,811.35 | +1.20% |', t)
+        self.assertIn('**Sectors today** — leading: IT +1.80%, Metal −1.40%; lagging: Metal −1.40%, IT +1.80% (1 of 2 sectors up).', t)
+        self.assertIn('| DII | 21,393.33 | 23,698.88 | **−2,305.55** |', t)
+        self.assertIn('| FII/FPI | 15,000.10 | 12,000.00 | **+3,000.10** |', t)
+        self.assertIn('DII: net outflow of ₹2,306 cr. FII/FPI: net inflow of ₹3,000 cr.', t)
+        self.assertIn('Not available from the feed just now: Nifty Midcap 50, Nifty Smallcap 100', t)
+        self.assertIn('GIFT Nifty and global cues: not available', t)
+        self.assertIn('_As of 30-Nov-2026 · Source: NSE (provisional FII / DII cash-market data)_', t)
+        self.assertIn('Source: Yahoo Finance', t)
+        self.assertIsNone(BAD.search(t))
+        hi, _ = self.ask('aaj market kaisa hai', quotes=PULSE)
+        self.assertIn('**📈 Market Pulse — aaj ka haal**', hi['answer'])
+        self.assertIn('Nifty 50 aaj upar 22,811.35 par (+1.20%).', hi['answer'])
+        self.assertEqual(self.ask('nifty kaisa hai', quotes=PULSE)[0]['mode'], 'pulse')     # an index is the pulse, not a stock deep-dive
+
+    def test_pulse_fii_fetch_failure_says_so_then_reuses_labelled(self):
+        noflow = {k: v for k, v in PULSE.items() if k != 'FIIDII'}
+        a, _ = self.ask('FII DII data', quotes=dict(noflow, FIIDII={'error': 'NSE did not answer'}))
+        self.assertIn('FII / DII cash flows: not available — NSE did not answer.', a['answer'])
+        self.ask('FII DII data', quotes=PULSE)
+        b, _ = self.ask('FII DII data', quotes=noflow)
+        self.assertIn('last good fetch; NSE did not answer just now', b['answer'])
+
+    def test_mf_metrics(self):
+        from ria_engine.research import mf
+        m = mf.metrics(growth_history(0.12))
+        for n in (1, 3, 5):
+            self.assertAlmostEqual(m['cagr'][n], 12.0, delta=0.05)
+        self.assertAlmostEqual(m['dd']['pct'], 0.0, delta=0.01)
+        d = mf.metrics(growth_history(0.10, dip=('2024-01-01', '2024-07-01', 0.30)))
+        self.assertAlmostEqual(d['dd']['pct'], -30.0, delta=0.05)
+        self.assertEqual((str(d['dd']['peak']), str(d['dd']['trough'])), ('2024-01-01', '2024-07-01'))
+        short = mf.metrics(growth_history(0.12, start='2024-06-01'))
+        self.assertIsNone(short['cagr'][3])
+        self.assertEqual(mf.fmt_cagr(short['cagr'][5]), 'not enough history')
+        self.assertEqual(mf.amfi_names('ICICI Pru Corp Bond Gr'), ['icici prudential corporate bond'])
+
+    def test_fund_deepdive_with_returns_and_peer(self):
+        a, need = self.ask('Parag Parikh Flexi Cap fund kaisa hai', quotes=FUNDS)
+        self.assertEqual([n['key'] for n in need], ['MF:Parag Parikh Flexi Cap Reg Gr', 'MF:Quant Flexi Cap Gr Reg Plan'])   # the best peer comes along
+        t = a['answer']
+        self.assertIn('**🔎 Parag Parikh Flexi Cap Reg Gr** — Flexi cap', t)
+        self.assertIn('| Returns | Parag Parikh Flexi Cap Reg Gr | Quant Flexi Cap Gr Reg Plan (best peer) |', t)
+        self.assertIn('| Latest NAV | ₹78.1234 (28-Nov-2026) | ₹99.5 (28-Nov-2026) |', t)
+        self.assertIn('| 5Y CAGR | +12.0% | +1.5% |', t)
+        self.assertIn('**Firm verdict: Switch**', t)
+        self.assertIn('**Signal: Avoid fresh exposure**', t)
+        self.assertTrue(any(x['label'].startswith('⚖️ Compare with Quant Flexi Cap') for x in a['actions']))
+        nofetch, _ = self.ask('Parag Parikh Flexi Cap fund kaisa hai', quotes={})
+        self.assertIn('last good fetch', nofetch['answer'])          # the earlier good fetch, labelled
 
     def test_endpoint(self):
         e = server.Engine(self.store)

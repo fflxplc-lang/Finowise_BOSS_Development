@@ -67027,7 +67027,7 @@ function riaEngAct(a){
    finds no stock or fund in, or any question while the engine is down, is
    answered the way it always was.
    ===================================================================== */
-const RIA_RES_ASK = /\b(analy[sz]e|analysis|deep[- ]?dive|kaisa\s+(?:hai|h|he|rahega|lagta)|kaisi\s+(?:hai|h|he)|outlook|fundamentals?|valuation|vs\.?|versus|v\/s|compare|comparison|screen(?:er)?|low debt|debt[- ]?free|high (?:roe|roce)|top quartile|quartile record|overvalued|undervalued|weak|kamzor|mehenge|stocks?\s+(?:with|having|jinke|jinka))\b/i;
+const RIA_RES_ASK = /\b(analy[sz]e|analysis|deep[- ]?dive|kaisa\s+(?:hai|h|he|rahega|lagta)|kaisi\s+(?:hai|h|he)|outlook|fundamentals?|valuation|vs\.?|versus|v\/s|compare|comparison|screen(?:er)?|low debt|debt[- ]?free|high (?:roe|roce)|top quartile|quartile record|overvalued|undervalued|weak|kamzor|mehenge|stocks?\s+(?:with|having|jinke|jinka)|market\s+(?:update|pulse|summary|brief|mood|cues|today|aaj|kaisa|kaise|ka haal)|pre[- ]?market|aaj\s+(?:ka\s+)?market|markets?\s+today|fii|dii|fpi|institutional flows?|sectors?\s+(?:performance|today|aaj|wise|update)|sectoral|(?:nifty|sensex|bank nifty)\s+(?:aaj|today|kaisa|kaise|update|level)|nav|cagr|drawdown|returns?\s+of)\b/i;
 const RIA_RES_NOT = /\b(portfolio analysis|portfolio ka|branch|allocation|drift|current vs target|target allocation|sips?|mandate|nominee|kyc|report|pms|aif|rebalanc\w*|financial plan|goal plan|risk analysis|sharpe|beta|harvest\w*|ltcg|hold\s*\/\s*reduce|iska|iski|inka|clutter|micro)\b/i;
 async function riaResIntent(q){
   const t = String(q || '');

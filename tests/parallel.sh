@@ -72,6 +72,7 @@ worker(){
         CRM_PIN_LOOKUP_URL="http://127.0.0.1:$(($PORT + 252))/pincode/" \
         CRM_IFSC_LOOKUP_URL="http://127.0.0.1:$(($PORT + 252))/ifsc/" \
         CRM_NAV_URL="http://127.0.0.1:$(($PORT + 311))/NAVAll.txt" \
+        CRM_MFAPI_URL="http://127.0.0.1:$(($PORT + 311))" CRM_NSE_FIIDII_URL="http://127.0.0.1:$(($PORT + 311))/api/fiidiiTradeReact" \
         CRM_MARKET_URL="http://127.0.0.1:$(($PORT + 317))" \
         CRM_MARKET_CACHE_SECONDS=0 \
         RIA_ENGINE_PORT=$(($PORT + 400)) RIA_ENGINE_TOKEN= \

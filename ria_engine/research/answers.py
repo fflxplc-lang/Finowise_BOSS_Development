@@ -7,6 +7,7 @@ import datetime
 
 from .. import analysis as an
 from . import data as D
+from . import mf as MF
 from .text import GOVERNANCE, L, crore, money, num, pct, tidy
 
 
@@ -349,8 +350,21 @@ def compare(ents, quotes, sheet, ctx, lang):
         for lab, k in (('Category', 'cat'), ('Quartile record (last 5)', 'rec'), ('Top / Upper Mid', 'good'), ('Bottom quartile (last 3)', 'bottom'),
                        ('AUM', 'aum'), ('Firm verdict', 'verdict'), ('Best peer in category', 'peer'), ('In the firm’s basket for', 'suits')):
             out.append('| %s | %s |' % (lab, ' | '.join(fx(e, k) for e in funds)))
+        mets = {e['key']: MF.metrics((quotes.get(e['key']) or {}).get('history')) for e in funds}
+        navs = {e['key']: ((quotes.get(e['key']) or {}).get('nav') or {}) for e in funds}
+        if any(navs.values()) or any(mets.values()):
+            out.append('| Latest NAV | %s |' % ' | '.join(('₹%s (%s)' % (num(navs[e['key']].get('nav'), 4), navs[e['key']].get('date', ''))) if navs[e['key']].get('nav') is not None else '—' for e in funds))
+            for n in (1, 3, 5):
+                out.append('| %dY CAGR | %s |' % (n, ' | '.join(MF.fmt_cagr(mets[e['key']]['cagr'].get(n)) if mets[e['key']] else '—' for e in funds)))
+            out.append('| Max drawdown | %s |' % ' | '.join(('%s (%s)' % (pct(mets[e['key']]['dd']['pct'], 1), mets[e['key']]['dd']['window'])) if mets[e['key']] else '—' for e in funds))
+            for e in funds:
+                fd = quotes.get(e['key']) or {}
+                if fd.get('error') and not fd.get('nav'):
+                    notes.append('%s: %s' % (e['label'], fd['error']))
+            notes += sorted({MF.source_line(quotes.get(e['key'])) for e in funds if MF.source_line(quotes.get(e['key']))})
+        else:
+            notes.append('NAV and returns could not be fetched just now — compare on the firm’s quartile record.')
         notes += sorted({e['fund']['source'] for e in funds if e.get('fund')})
-        notes.append('1Y / 3Y / 5Y returns and drawdown are not fetched in this version — compare on the firm’s quartile record.')
         nots = [e['label'] for e in funds if not e.get('fund')]
         if nots:
             notes.append('%s — not in the firm’s quartile sheet.' % ', '.join(nots))
@@ -360,6 +374,50 @@ def compare(ents, quotes, sheet, ctx, lang):
             out += ['', '**%s — %s**' % (T['client'], e['label'])] + ['- ' + x for x in imp]
     out += [''] + ['_%s_' % n for n in notes if n]
     return out
+
+
+def fund_deepdive(ent, fd, peer, peer_fd, ctx, sheet, lang):
+    """One fund: its NAV and returns, the quartile record and verdict, the best peer beside it, the basket, the client."""
+    T = L[lang]
+    f = ent.get('fund')
+    if not f:
+        return ['**🔎 %s** — not in the firm’s quartile sheet, so there is no record or verdict for it.' % ent['label']], {'signal': 'Watch'}
+    r, rec = f['row'], f['rec']
+    out = ['**🔎 %s** — %s' % (r['name'], f['cat'] or 'category not known')]
+    m = MF.metrics((fd or {}).get('history'))
+    nav = (fd or {}).get('nav') or {}
+    if nav.get('nav') is not None or m:
+        cols = [r['name']] + ([peer['label'] + ' (best peer)'] if peer else [])
+        pm = MF.metrics((peer_fd or {}).get('history')) if peer else None
+        pnav = ((peer_fd or {}).get('nav') or {}) if peer else {}
+        out += ['', '| %s | %s |' % ('Returns' if lang == 'en' else 'Returns', ' | '.join(cols)), '|---' * (len(cols) + 1) + '|']
+        row = lambda lab, a, b: out.append('| %s | %s |' % (lab, ' | '.join([a] + ([b] if peer else []))))
+        row('Latest NAV', ('₹%s (%s)' % (num(nav.get('nav'), 4), nav.get('date', ''))) if nav.get('nav') is not None else '—',
+            ('₹%s (%s)' % (num(pnav.get('nav'), 4), pnav.get('date', ''))) if pnav.get('nav') is not None else '—')
+        for n in (1, 3, 5):
+            row('%dY CAGR' % n, MF.fmt_cagr(m['cagr'].get(n)) if m else '—', MF.fmt_cagr(pm['cagr'].get(n)) if pm else '—')
+        row('Max drawdown', ('%s (%s)' % (pct(m['dd']['pct'], 1), m['dd']['window'])) if m else '—', ('%s (%s)' % (pct(pm['dd']['pct'], 1), pm['dd']['window'])) if pm else '—')
+        if m and m['dd'].get('peak'):
+            out.append('Deepest fall: %s from its peak on %s to %s.' % (pct(-m['dd']['pct'], 1), m['dd']['peak'].strftime('%d-%b-%Y'), m['dd']['trough'].strftime('%d-%b-%Y')))
+        out.append('_%s_' % MF.source_line(fd))
+        if peer and MF.source_line(peer_fd):
+            out.append('_%s (peer)_' % MF.source_line(peer_fd))
+    else:
+        out += ['', 'NAV and returns could not be fetched just now%s.' % ((' (' + fd['error'] + ')') if fd and fd.get('error') else '')]
+    act, why = verdict_of(ent)
+    basket = D.in_basket(r['name'])
+    out += ['', '**Quartile record (last 5 years):** %s — Top / Upper Mid in %d of 5, Bottom in %d of the last 3.' % (rec['text'], rec['good5'], rec['bottom3']),
+            '**Firm verdict: %s** — %s' % (act, why),
+            '**In the firm’s basket for:** %s' % ('; '.join(basket[:4]) if basket else 'none — not one of the firm’s basket funds'),
+            '_%s_' % f['source']]
+    imp, held = impact_lines(ent, ctx, sheet, lang)
+    if imp:
+        out += ['', '**%s**' % T['client']] + ['- ' + x for x in imp]
+    sig = 'Avoid fresh exposure' if act == 'Switch' else 'Accumulate' if act == 'Hold' and basket else 'Watch'
+    why_s = {'Avoid fresh exposure': 'the firm’s quartile record says switch out of it', 'Accumulate': 'consistent on the quartile record and in the firm’s basket',
+             'Watch': 'not a basket fund, or a mixed record — check the peer first'}[sig]
+    out += ['', '**%s: %s** — %s.' % (T['signal'], sig, why_s)]
+    return out, {'signal': sig, 'held': held, 'peer_fund': f['peer'][0]['name'] if f['peer'] else None}
 
 
 def verdict_of(e):
