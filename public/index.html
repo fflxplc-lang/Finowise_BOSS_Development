@@ -33415,7 +33415,7 @@ function pdfRender(blocks, opts){
     put(['Q']);
   };
 
-  (blocks||[]).forEach(b=>{
+  const draw = b=>{
     if(!b) return;
     if(b.keep) room(b.keep);                 // a heading that must not be stranded from what follows it
 
@@ -33677,7 +33677,8 @@ function pdfRender(blocks, opts){
           box(x, y, w, h, PDF_C.white, PDF_C.line, 8);
           box(x, y + h - 3.5, w, 3.5, it.accent || PDF_C.gold, null, 0);
           at(fit(String(it.label||'').toUpperCase(), 7.6, true, w-20), x+11, y+h-20, 7.6, true, PDF_C.muted);
-          at(fit(String(it.value==null?'—':it.value), 16, true, w-20), x+11, y+h-42, 16, true, it.tone || PDF_C.navy);
+          const vs = b.valueSize || 16;
+          at(fit(String(it.value==null?'—':it.value), vs, true, w-20), x+11, y+h-42, vs, true, it.tone || PDF_C.navy);
           let ny = y + h - 56;
           if(it.note) pdfWrap(it.note, 8, false, w-20).forEach(l=>{ at(l, x+11, ny, 8, false, PDF_C.muted); ny -= 10; });
         });
@@ -34020,6 +34021,50 @@ function pdfRender(blocks, opts){
     room(lines.length*(size+4) + 4);
     lines.forEach(l=>{ y -= size + 4; write(l, PDF_MARGIN, size, !!b.bold, b.gray); });
     y -= 4;
+  };
+  /* Page breaks, the way a printed report keeps them (01-12-2026): a heading
+     never stands alone at the foot of a page — it goes over with the first
+     piece of what it introduces (a whole card, panel or chart; a table's
+     header and first rows) — and a short table is never cut in two. The
+     height is found by drawing the block on a scratch page and throwing the
+     drawing away. */
+  const TOP = PDF_H - PDF_MARGIN, ROOM = PDF_H - PDF_MARGIN*2 - 30;
+  const HEADS = {band: 1, h3: 1, h2: 1, title: 1};
+  const measure = b=>{
+    const sv = {ops, y, plain, np: pages.length, nb: bare.length};
+    ops = []; y = TOP;
+    let h = 0;
+    try { draw(b); h = pages.length > sv.np ? Infinity : TOP - y; } catch(e){ h = 0; }
+    pages.length = sv.np; bare.length = sv.nb; ops = sv.ops; y = sv.y; plain = sv.plain;
+    return h;
+  };
+  /* a short table (up to 12 rows, or under half a page) goes whole; a long one may break after its header and first rows */
+  const shortTable = (b, h) => (b.rows||[]).length <= 12 ? h <= ROOM : h <= ROOM * 0.45;
+  const firstPiece = nb => {
+    if(!nb) return 0;
+    if(nb.t !== 'table') return Math.min(measure(nb), ROOM);
+    const h = measure(nb);
+    return shortTable(nb, h) ? h : measure(Object.assign({}, nb, {rows: (nb.rows||[]).slice(0, 3)}));
+  };
+  const list = (blocks||[]).filter(Boolean);
+  list.forEach((b, i)=>{
+    if(y < TOP - 1 && !b.free && opts.keep !== false){        // keep:false draws without these rules, for comparison
+      if(HEADS[b.t]){
+        let need = measure(b), j = i + 1;
+        while(list[j] && HEADS[list[j].t]){ need += measure(list[j]); j++; }
+        need += firstPiece(list[j]);
+        if(need <= ROOM && y - need < PDF_MARGIN + 30) newPage();
+      } else if(b.t==='table'){
+        const h = measure(b), foot = list[i + 1] && list[i + 1].t === 'note' ? measure(list[i + 1]) : 0;   // its footnote goes with it
+        if(shortTable(b, h) && y - h - foot < PDF_MARGIN + 30 && h + foot <= ROOM) newPage();
+      }
+    }
+    const m = {p: pages.length, o: ops.length};
+    draw(b);
+    if(opts.trace){
+      const start = pages.length > m.p ? (pages[m.p].length > m.o ? m.p : m.p + 1) : m.p;
+      opts.trace.push({i, t: b.t, text: String(b.text || b.title || ''), page: start + 1, end: pages.length + 1});
+    }
   });
   flush();
 
@@ -61169,7 +61214,16 @@ function aiScrollTurns(keepTop){
 function aiTurnHtml(t){
   const ti = ai.turns.indexOf(t);
   if(t.role==='user') return `<div class="ai-turn ai-me" data-ti="${ti}"><div class="ai-bubble">${t.attach ? `<div class="ria-attach-badge">${riaUpIcon(t.attach.kind)} ${esc(t.attach.name)} <i>${esc(riaUpSize(t.attach.size))}</i></div>${t.content ? '<br>' : ''}` : ''}${esc(t.content)}</div></div>`;
-  if(t.upView && !t.live) return `<div class="ai-turn ai-bot" data-ti="${ti}">${riaUpViewHtml(t.upView)}${riaActionsHtml(t, ti)}${t.content ? `<div class="ai-bubble ria-up-notes">${aiFormat(t.content)}</div>` : ''}${bossTurnFoot(t)}</div>`;
+  /* A file's answer reads top to bottom like its report (01-12-2026): the insight first, each chart inside its own stage,
+     the holdings table where the report puts it (never ahead of the summary), then the downloads. */
+  if(t.upView && !t.live){
+    const notes = md => md ? `<div class="ai-bubble ria-up-notes">${aiFormat(md)}</div>` : '';
+    if(t.flow && t.flow.length){
+      const body = t.flow.map(f=>f.md != null ? notes(f.md) : f.table ? riaUpViewHtml(t.upView) : (t.charts || [])[f.chart] ? riaDashHtml([t.charts[f.chart]]) : '').join('');
+      return `<div class="ai-turn ai-bot" data-ti="${ti}">${body}${bossTurnFoot(t, {noCharts: true})}${riaActionsHtml(t, ti)}</div>`;
+    }
+    return `<div class="ai-turn ai-bot" data-ti="${ti}">${notes(t.content)}${bossTurnFoot(t)}${riaUpViewHtml(t.upView)}${riaActionsHtml(t, ti)}</div>`;
+  }
   return `<div class="ai-turn ai-bot" data-ti="${ti}">${t.content || t.live || !t.ui ? `<div class="ai-bubble${t.live?' ai-caret':''}"${t.live?' id="aiLiveBubble"':''}>${aiFormat(t.content)}</div>` : ''}
     ${t.ui ? riaUiHtml(t, ti) : ''}${t.table && !t.live ? riaTableHtml(t.table) : ''}${t.upView && !t.live ? riaUpViewHtml(t.upView) : ''}
     ${t.live? '' : bossTurnFoot(t)}${t.live? '' : riaActionsHtml(t, ti)}
@@ -62290,7 +62344,8 @@ function bossTypeOut(turn, text){
 }
 /* Under an answer: which client accounts it read, one click away, and
    which SOPs it leaned on. */
-function bossTurnFoot(t){
+function bossTurnFoot(t, o){
+  o = o || {};
   /* The client it already opened has its button above; a second one would say the same thing. */
   const cl = (t.clients||[]).filter(c=>!(t.opened && t.opened.kind==='cms' && t.opened.id===c.id)).map(c=>`<button class="btn sm ghost" onclick="aiCloseP();navigate('cms','${esc(c.id)}')">Open account: ${esc(c.name)}</button>`).join('');
   const sp = (t.sops||[]).length ? `<div class="small-note">SOP: ${t.sops.map(s=>esc(s.t)).join(' · ')}</div>` : '';
@@ -62301,7 +62356,7 @@ function bossTurnFoot(t){
       ${analyticsBarSvg(t.chart.rows, ANALYTICS_COLORS[0], t.chart.title)}
       <button class="btn sm ghost" onclick="aiCloseP();${t.chart.src==='tasks' ? `navigate('analytics');setTimeout(()=>{const e=document.getElementById('anTasks');if(e)e.scrollIntoView({behavior:'smooth'})},50)` : `window._anSrc='${t.chart.src||'clients'}';navigate('analytics')`}">Open Analytics</button></div>` : '';
   const mk = (t.market||[]).map((q, qi) => lexiQuoteCard(q, ai.turns.indexOf(t), qi)).join('');
-  const chs = t.charts && t.charts.length ? riaDashHtml(t.charts) : '';
+  const chs = !o.noCharts && t.charts && t.charts.length ? riaDashHtml(t.charts) : '';   // noCharts: the turn drew them in place
   const pdf = ((t.charts && t.charts.length) || t.intel || t.chart) && !(t.actions && t.actions.length)
     ? `<button class="btn sm ghost ria-pdf" onclick="bossDownloadTurnPdf(${ai.turns.indexOf(t)})">⬇ Download PDF Report</button>` : '';
   const gov = t.intel ? `<div class="small-note" style="margin:4px 0">${esc(RIA_GOVERNANCE)}</div>` : '';
@@ -65107,6 +65162,7 @@ function riaFollow(ti, k){
   if(a.act.t==='soppick') return riaSopPick(a.act.id);
   if(a.act.t==='eng') return riaEngAct(a.act);
   if(a.act.t==='plan') return riaPlanPdf(ti);
+  if(a.act.t==='engpdf') return riaEngAnalysisPdf(ti);
   return riaRun(a.act, a.label).catch(aiIgnoreStale);
 }
 async function riaRun(act, label){
@@ -66115,11 +66171,11 @@ function riaDiagPlan(up, x){
   d.dupFolios.forEach(g=>out.push({priority: 'Priority 3 — quartile switches & consolidation', action: 'Review', item: g.scheme + ' (folios ' + g.folios.join(', ') + ')', value: g.value, pct: riaPct(g.value, x.total),
     why: 'One scheme across several folios — consolidate the folios.'}));
   up.rows.filter(r=>r.action === 'Review' && r.tier !== 'Micro-tail').forEach(r=>out.push({priority: 'Priority 3 — quartile switches & consolidation', action: 'Review', item: nm(r), value: r.cur, pct: r.weightPct, why: r.why}));
-  const t = d.tax;
-  [['Tax: LTCG ₹1.25 L harvest check', t.known ? 'Unrealized gains ' + riaUpMoney(t.gains) + ', losses ' + riaUpMoney(t.losses) + '. Book up to ' + riaUpMoney(t.harvest) + ' of long-term equity gains tax-free this year (₹1,25,000 per PAN, ₹2.5 L across two family PANs); use losses to offset gains. Check holding periods (over 12 months) first.' : 'Cost not in the file — confirm gains before harvesting.'],
+  /* tax has its own stage (5) in the review — it is not repeated here */
+  [
    ['Emergency fund (6 months of expenses)', d.noDebt ? 'No debt / liquid / arbitrage holding — build a 6-month buffer in liquid / arbitrage first.' : 'Confirm 6 months of expenses sit in liquid / arbitrage.'],
    ['Term insurance', 'Confirm cover of 10–15× annual income.'], ['Health insurance', 'Confirm family floater + top-up.'], ['KYC & nominee status', 'Confirm KYC is validated and a nominee is on every folio / demat.']]
-    .forEach(([item, why])=>out.push({priority: 'Priority 4 — tax & protection checklist', action: 'Review', item, value: null, pct: null, why}));
+    .forEach(([item, why])=>out.push({priority: 'Priority 4 — protection & hygiene checklist', action: 'Review', item, value: null, pct: null, why}));
   return out;
 }
 /* The Executive Diagnostic PDF — the firm's Portfolio Review: summary and profile, then five sections. */
@@ -66130,38 +66186,77 @@ function riaDiagPdfBlocks(up, x, plan){
   const title = p.name || (up.client ? up.name : 'Statement: ' + up.name);
   const sub = [meta.account ? 'Account ' + meta.account : '', meta.asOn ? 'As on ' + meta.asOn : '', 'Prepared ' + new Date().toLocaleDateString('en-IN'), n + ' holdings'].filter(Boolean).join(' · ');
   const b = [{t: 'banner', kicker: 'RIA AI · EXECUTIVE PORTFOLIO DIAGNOSTIC', title, subtitle: sub, chips: RIA_ACTIONS.map(a=>a + ' ' + x.count[a])}];
+  /* The firm's Portfolio Review as one story (01-12-2026): who and the headline, where the portfolio stands, why it needs
+     rebalancing (structure, drift, the stress test), what to do (the playbook and the phased plan), the tax room, and the
+     long view — each stage once, in that order; the chat answer follows the same six stages. */
+  /* Stage 1 */
+  b.push({t: 'band', text: 'Stage 1 · Executive summary & client profile', sub: 'The headline first: value, gain, the main risk and the primary move.'});
+  b.push({t: 'panel', title: 'Summary', tone: C.navy, lines: [v.summary]});
+  b.push({t: 'panel', title: 'Client profile', tone: C.blue, badge: p.matched ? 'from the CRM' : 'not matched to a CRM client',
+    rows: [['Age', p.age != null ? p.age + ' years' : 'Not on record'], ['Risk profile', p.risk + (p.assumed.includes('risk profile') ? ' (assumed — confirm)' : '')],
+      ['Objective / horizon', (p.objective ? p.objective + ' · ' : '') + p.horizon + ' (' + p.horizonHow + ')'], ['Cash need', p.cashNeed || 'Not on record — confirm before acting'],
+      ['Statement as on', meta.asOn || 'Not in the statement'], ['Status', (p.matched ? 'CRM client' : 'Not matched to a CRM client — profile assumed') + ' · DRAFT for advisor review']]});
+  /* Stage 2 */
+  b.push({t: 'band', text: 'Stage 2 · Where the portfolio stands', sub: 'Asset groups, winners and losers, the audit findings — from the holding value (rate × quantity), never the value after VAR.'});
   b.push({t: 'cards', items: [{label: 'Holding value', value: K(x.total), note: 'rate × quantity, today', accent: C.teal},
     {label: 'Invested', value: v.totalRow.invested == null ? '—' : K(v.totalRow.invested), note: v.totalRow.partial ? 'holdings with a known cost' : 'cost of the holdings', accent: C.blue},
     {label: 'Net gain', value: v.totalRow.gain == null ? '—' : sp(v.totalRow.gainPct), note: v.totalRow.gain == null ? 'cost not given' : sm(v.totalRow.gain), accent: (v.totalRow.gain || 0) >= 0 ? C.emerald : C.coral},
     {label: 'Max single position', value: d.top1 ? d.top1.pct + '%' : '—', note: d.top1 ? d.top1.name : '', accent: d.top1 && d.top1.pct > RIA_CONC_LIMIT ? C.amber : C.blue}]});
-  b.push({t: 'panel', title: 'Summary', tone: C.navy, lines: [v.summary]});
-  b.push({t: 'panel', title: 'Client profile', tone: C.blue, badge: p.matched ? 'from the CRM' : 'not matched to a CRM client',
-    rows: [['Age', p.age != null ? p.age + ' years' : 'Not on record'], ['Risk profile', p.risk + (p.assumed.includes('risk profile') ? ' (assumed — confirm)' : '')],
-      ['Objective / horizon', (p.objective ? p.objective + ' · ' : '') + p.horizon + ' (' + p.horizonHow + ')'], ['Cash need', p.cashNeed || 'Not on record — confirm before acting']]});
-  /* 1. where it stands */
-  b.push({t: 'band', text: '1 · Where the portfolio stands', sub: 'Asset groups, winners and losers, concentration, buffer — from the holding value (rate × quantity), never the value after VAR.'});
   b.push({t: 'table', cols: [{label: 'Asset group', w: 1.6, bold: true}, {label: 'Lines', w: 0.6}, {label: 'Invested'}, {label: 'Current'}, {label: 'Gain / loss', w: 1.2}, {label: 'Gain %', w: 0.8}, {label: 'Weight', w: 0.8}],
     rows: v.groups.concat([v.totalRow]).map(g=>[g.group, String(g.n), g.invested == null ? 'cost not given' : M(g.invested) + (g.partial ? '*' : ''), M(g.current), g.gain == null ? '—' : sm(g.gain), sp(g.gainPct), g.pct + '%'])});
   if(v.groups.some(g=>g.partial)) b.push({t: 'note', text: '* Invested and gain count only the holdings whose cost the statement gives.'});
-  b.push({t: 'panel', title: 'Critical audit findings — observations', tone: C.amber || C.gold, badge: v.obs.length + ' points', lines: v.obs.concat(v.caveats.map(c=>'Data gap: ' + c))});
   const mov = up.rows.filter(r=>r.pnl != null).sort((a, c)=>c.pnl - a.pnl);
   if(mov.length){
     let items = mov;
     if(mov.length > 14){ const keep = new Set(mov.slice(0, 6).concat(mov.slice(-6))); const rest = mov.filter(r=>!keep.has(r)), net = rest.reduce((s, r)=>s + r.pnl, 0);
       items = mov.slice(0, 6).concat([{name: rest.length + ' other holdings (net)', pnl: net, pnlPct: null, other: true}], mov.slice(-6)); }
     const hi = new Set(mov.filter(r=>r.pnl > 0).slice(0, 3).concat(mov.filter(r=>r.pnl < 0).slice(-3)));
-    b.push({t: 'band', text: 'Gain / loss by holding', sub: 'Unrealized P&L in rupees — green gains, red losses; the three largest each way in bold.', keep: 60});
+    b.push({t: 'h3', text: 'Gain / loss by holding'}); b.push({t: 'p', text: 'Unrealized P&L in rupees — green gains, red losses; the three largest each way in bold.', size: 8.2, gray: 0.4});
     b.push({t: 'divbars', labelW: 170, items: items.map(r=>({label: r.other ? r.name : nm(r), value: r.pnl, hi: hi.has(r), note: sm(r.pnl) + (r.pnlPct != null ? ' (' + sp(r.pnlPct) + ')' : '')}))});
   }
   const mfs = up.rows.filter(r=>r.group === 'Mutual Funds' || (r.isMf && r.group === 'Debt')).sort((a, c)=>c.cur - a.cur);
   if(mfs.length){
-    b.push({t: 'band', text: 'Mutual fund holdings by current value', sub: 'Label: current value and gain %.', keep: 50});
+    b.push({t: 'h3', text: 'Mutual fund holdings by current value'});
     b.push({t: 'bars', labelW: 190, items: mfs.slice(0, 15).map((r, i)=>({label: nm(r), value: r.cur, color: PDF_PAL[i % PDF_PAL.length], note: K(r.cur) + (r.pnlPct != null ? ' · ' + sp(r.pnlPct) : '')}))});
   }
-  b.push({t: 'band', text: 'Pillar allocation vs clutter', sub: 'Anchor over 25% · Core 5–25% · Mid 1–5% · Micro-tail under 1% or ₹50,000.'});
+  b.push({t: 'panel', title: 'Critical audit findings — observations', tone: C.amber || C.gold, badge: v.obs.length + ' points', lines: v.obs.concat(v.caveats.map(c=>'Data gap: ' + c))});
+  /* Stage 3 */
+  b.push({t: 'band', text: 'Stage 3 · Portfolio structure & target drift', sub: 'Why rebalancing is needed, before the trades: the pillars, the drift from the target, and what a fall would cost.'});
+  b.push({t: 'h3', text: 'Pillar allocation vs clutter'});
+  b.push({t: 'p', text: 'Anchor over 25% · Core 5–25% · Mid 1–5% · Micro-tail under 1% or ₹50,000.', size: 8.2, gray: 0.4});
   b.push({t: 'table', cols: [{label: 'Pillar tier', w: 2, bold: true}, {label: 'Holdings'}, {label: 'Value'}, {label: 'Weight'}], rows: d.tiers.map(k=>[k.tier, String(k.n), M(k.value), k.pct + '%'])});
-  /* 2. tax */
-  b.push({t: 'band', text: '2 · Tax harvesting', sub: 'Long-term (over 12 months) equity gains are taxed at ' + RIA_LTCG_RATE + '% above ₹1,25,000 a year; short-term (up to 12 months) at ' + RIA_STCG_RATE + '%.'});
+  b.push({t: 'h3', text: 'Current vs target allocation'});
+  b.push({t: 'p', text: 'Target from ' + v.target.source + (p.assumed.length ? ' (' + p.assumed.join(' and ') + ' assumed)' : '') + '. Hybrid funds count half equity, half debt.', size: 8.2, gray: 0.4});
+  b.push({t: 'table', cols: [{label: 'Asset class', w: 1.6, bold: true}, {label: 'Now'}, {label: 'Target'}, {label: 'Drift'}, {label: 'Status', w: 1.6}],
+    rows: v.alloc.map(a=>[a.cls, a.now + '%', a.target + '%', (a.drift > 0 ? '+' : '') + a.drift + ' pt', a.flag ? (a.drift > 0 ? 'Overweight — Reduce' : 'Underweight — Add') : 'Within ±5 pt'])});
+  b.push({t: 'gbars', series: ['Now %', 'Target %'], labelW: 130, fmt: val => val + '%', rows: v.alloc.map(a=>({label: a.cls, values: [a.now, a.target]}))});
+  b.push({t: 'table', size: 8, cols: [{label: 'Bucket', w: 2.2, bold: true}, {label: 'Current'}, {label: 'Weight'}, {label: 'Target band'}, {label: 'Drift'}, {label: 'Status', w: 1.6}],
+    rows: d.buckets.map(k=>[k.bucket, M(k.value), k.pct + '%', k.band, (k.drift > 0 ? '+' : '') + k.drift + '%', k.flag ? 'Rebalancing required' : 'Within ±5%'])});
+  const s = v.stress;
+  b.push({t: 'panel', title: 'Downside stress test — equity falls ' + s.fall + '%', tone: C.coral || C.amber,
+    rows: [['Current mix (' + s.nowEq + '% equity)', 'drawdown ≈ ' + M(s.nowLoss) + ' (' + riaPct(s.nowLoss, x.total) + '% of the portfolio)'], ['Target mix (' + s.tgtEq + '% equity)', 'drawdown ≈ ' + M(s.tgtLoss) + ' (' + riaPct(s.tgtLoss, x.total) + '%)'],
+      ['Difference', M(Math.abs(s.nowLoss - s.tgtLoss)) + (s.nowLoss > s.tgtLoss ? ' more at risk today' : ' less at risk today')]],
+    lines: ['Rebalancing rule: review once a year and bring any asset class back when it drifts more than ±5 pt from target.']});
+  /* Stage 4 */
+  b.push({t: 'band', text: 'Stage 4 · Execution playbook & phased plan', sub: 'Hold / Reduce / Switch / Review for every holding. Every reason worked from the holding’s own numbers and the firm’s quartile sheet; Add / Consolidate / Cap only for a whole bucket.'});
+  const ab = RIA_ACTIONS.map(a=>{ const g = up.rows.filter(r=>r.action === a), val = g.reduce((s, r)=>s + r.cur, 0); return [a, String(g.length), M(val), riaPct(val, x.total) + '%', RIA_MANDATE[a]]; });
+  b.push({t: 'table', size: 8, cols: [{label: 'Action bucket', bold: true}, {label: 'Holdings', w: 0.7}, {label: 'Value'}, {label: 'Weight', w: 0.7}, {label: 'Mandate', w: 3.4}], rows: ab});
+  if(v.moves.length) b.push({t: 'panel', title: 'Bucket-level moves', tone: C.teal, badge: v.moves.length + '', lines: v.moves.map(m=>m.verb + ' — ' + m.what + ': ' + m.why + '.')});
+  b.push({t: 'h3', text: 'Execution playbook — holding by holding'});
+  const ord = {Switch: 0, Reduce: 1, Review: 2, Hold: 3}, q = r => r.units != null ? riaN(Math.round(Number(r.units) * 1000) / 1000) : '—';
+  const smK = val => (val < 0 ? '−' : '+') + K(Math.abs(val));
+  b.push({t: 'table', size: 7, cols: [{label: 'Action', w: 1, bold: true}, {label: 'Holding', w: 1.9}, {label: 'Qty', w: 0.6}, {label: 'Invested', w: 1.05}, {label: 'Current', w: 1.05}, {label: 'Gain / loss', w: 1.25}, {label: 'Weight', w: 0.95}, {label: 'Rationale / target', w: 3.3}],
+    rows: up.rows.slice().sort((a, c)=>(ord[a.action] - ord[c.action]) || (c.weightPct - a.weightPct)).slice(0, 45)
+      .map(r=>[r.action, nm(r), q(r), r.invested == null ? '—' : K(r.invested), K(r.cur), r.pnl == null ? 'cost not given' : smK(r.pnl) + ' (' + sp(r.pnlPct) + ')', r.weightPct + '%',
+        (r.action === 'Switch' && r.target ? 'Switch to ' + riaShortFund(r.target) + '. ' : r.target && r.action === 'Reduce' ? r.target + '. ' : '') + String(r.why || '').slice(0, 260)])});
+  b.push({t: 'h3', text: 'Phased implementation plan'});
+  ['Priority 1 — concentration & de-risk', 'Priority 2 — micro-tail & tail cleanup', 'Priority 3 — quartile switches & consolidation', 'Priority 4 — protection & hygiene checklist'].forEach(ph=>{
+    const items = plan.filter(it=>it.priority === ph);
+    if(items.length) b.push({t: 'panel', title: ph, tone: /1/.test(ph) ? C.amber : /2/.test(ph) ? C.blue : /3/.test(ph) ? C.teal : C.emerald, badge: items.length + ' item' + (items.length === 1 ? '' : 's'),
+      lines: items.slice(0, 14).map(it=>it.action + ' — ' + it.item + (it.value != null ? ' (' + M(it.value) + (it.pct != null ? ', ' + it.pct + '%' : '') + ')' : '') + ': ' + String(it.why || '').slice(0, 260))});
+  });
+  /* Stage 5 */
+  b.push({t: 'band', text: 'Stage 5 · Tax harvesting plan', sub: 'Long-term (over 12 months) equity gains are taxed at ' + RIA_LTCG_RATE + '% above ₹1,25,000 a year; short-term (up to 12 months) at ' + RIA_STCG_RATE + '%.'});
   b.push({t: 'table', cols: [{label: 'Unrealized position', w: 2.4, bold: true}, {label: 'Amount'}], rows: t.known ? [['Unrealized gains (all holdings)', M(t.gains)], ['Unrealized losses (all holdings)', M(t.losses)], ['Net', sm(t.net)],
     ['Equity-taxed gains (inside the exemption)', M(t.eqGains)], ['Equity-taxed losses (bookable)', M(t.eqLosses)]].concat(t.goldGain ? [['Gold / silver ETF P&L (not equity)', sm(t.goldGain)]] : [], t.debtGain ? [['Debt fund P&L (taxed at slab)', sm(t.debtGain)]] : [])
     : [['Cost not in the statement', 'gains cannot be worked out — add average price or invested']]});
@@ -66180,43 +66275,15 @@ function riaDiagPdfBlocks(up, x, plan){
     'Confirm each lot has been held over 12 months before treating its gain as long-term.',
     'Capital losses cannot be set off against F&O (business) or salary income; unused losses carry forward 8 years only if the ITR is filed on time.',
     'The exemption is per PAN (₹2.5 L across two family PANs). Confirm with the client’s tax adviser before acting.']});
-  /* 3. playbook */
-  b.push({t: 'band', text: '3 · Execution playbook — Hold / Reduce / Switch / Review', sub: 'Every reason worked from the holding’s own numbers and the firm’s quartile sheet; Add / Consolidate / Cap only for a whole bucket.'});
-  const ord = {Switch: 0, Reduce: 1, Review: 2, Hold: 3}, q = r => r.units != null ? riaN(Math.round(Number(r.units) * 1000) / 1000) : '—';
-  const smK = val => (val < 0 ? '−' : '+') + K(Math.abs(val));
-  b.push({t: 'table', size: 7, cols: [{label: 'Action', w: 1, bold: true}, {label: 'Holding', w: 1.9}, {label: 'Qty', w: 0.6}, {label: 'Invested', w: 1.05}, {label: 'Current', w: 1.05}, {label: 'Gain / loss', w: 1.25}, {label: 'Weight', w: 0.95}, {label: 'Rationale / target', w: 3.3}],
-    rows: up.rows.slice().sort((a, c)=>(ord[a.action] - ord[c.action]) || (c.weightPct - a.weightPct)).slice(0, 45)
-      .map(r=>[r.action, nm(r), q(r), r.invested == null ? '—' : K(r.invested), K(r.cur), r.pnl == null ? 'cost not given' : smK(r.pnl) + ' (' + sp(r.pnlPct) + ')', r.weightPct + '%',
-        (r.action === 'Switch' && r.target ? 'Switch to ' + riaShortFund(r.target) + '. ' : r.target && r.action === 'Reduce' ? r.target + '. ' : '') + String(r.why || '').slice(0, 260)])});
-  const ab = RIA_ACTIONS.map(a=>{ const g = up.rows.filter(r=>r.action === a), val = g.reduce((s, r)=>s + r.cur, 0); return [a, String(g.length), M(val), riaPct(val, x.total) + '%', RIA_MANDATE[a]]; });
-  b.push({t: 'table', size: 8, cols: [{label: 'Action bucket', bold: true}, {label: 'Holdings', w: 0.7}, {label: 'Value'}, {label: 'Weight', w: 0.7}, {label: 'Mandate', w: 3.4}], rows: ab});
-  if(v.moves.length) b.push({t: 'panel', title: 'Bucket-level moves', tone: C.teal, badge: v.moves.length + '', lines: v.moves.map(m=>m.verb + ' — ' + m.what + ': ' + m.why + '.')});
-  b.push({t: 'band', text: 'Phased implementation plan'});
-  ['Priority 1 — concentration & de-risk', 'Priority 2 — micro-tail & tail cleanup', 'Priority 3 — quartile switches & consolidation', 'Priority 4 — tax & protection checklist'].forEach(ph=>{
-    const items = plan.filter(it=>it.priority === ph);
-    if(items.length) b.push({t: 'panel', title: ph, tone: /1/.test(ph) ? C.amber : /2/.test(ph) ? C.blue : /3/.test(ph) ? C.teal : C.emerald, badge: items.length + ' item' + (items.length === 1 ? '' : 's'),
-      lines: items.slice(0, 14).map(it=>it.action + ' — ' + it.item + (it.value != null ? ' (' + M(it.value) + (it.pct != null ? ', ' + it.pct + '%' : '') + ')' : '') + ': ' + String(it.why || '').slice(0, 260))});
-  });
-  /* 4. allocation */
-  b.push({t: 'band', text: '4 · Current vs target allocation', sub: 'Target from ' + v.target.source + (p.assumed.length ? ' (' + p.assumed.join(' and ') + ' assumed)' : '') + '. Hybrid funds count half equity, half debt.'});
-  b.push({t: 'table', cols: [{label: 'Asset class', w: 1.6, bold: true}, {label: 'Now'}, {label: 'Target'}, {label: 'Drift'}, {label: 'Status', w: 1.6}],
-    rows: v.alloc.map(a=>[a.cls, a.now + '%', a.target + '%', (a.drift > 0 ? '+' : '') + a.drift + ' pt', a.flag ? (a.drift > 0 ? 'Overweight — Reduce' : 'Underweight — Add') : 'Within ±5 pt'])});
-  b.push({t: 'gbars', series: ['Now %', 'Target %'], labelW: 130, fmt: val => val + '%', rows: v.alloc.map(a=>({label: a.cls, values: [a.now, a.target]}))});
-  b.push({t: 'table', size: 8, cols: [{label: 'Bucket', w: 2.2, bold: true}, {label: 'Current'}, {label: 'Weight'}, {label: 'Target band'}, {label: 'Drift'}, {label: 'Status', w: 1.6}],
-    rows: d.buckets.map(k=>[k.bucket, M(k.value), k.pct + '%', k.band, (k.drift > 0 ? '+' : '') + k.drift + '%', k.flag ? 'Rebalancing required' : 'Within ±5%'])});
-  const s = v.stress;
-  b.push({t: 'panel', title: 'Downside stress test — equity falls ' + s.fall + '%', tone: C.coral || C.amber,
-    rows: [['Current mix (' + s.nowEq + '% equity)', 'drawdown ≈ ' + M(s.nowLoss) + ' (' + riaPct(s.nowLoss, x.total) + '% of the portfolio)'], ['Target mix (' + s.tgtEq + '% equity)', 'drawdown ≈ ' + M(s.tgtLoss) + ' (' + riaPct(s.tgtLoss, x.total) + '%)'],
-      ['Difference', M(Math.abs(s.nowLoss - s.tgtLoss)) + (s.nowLoss > s.tgtLoss ? ' more at risk today' : ' less at risk today')]],
-    lines: ['Rebalancing rule: review once a year and bring any asset class back when it drifts more than ±5 pt from target.']});
-  /* 5. growth */
+  /* Stage 6 */
   const g = v.growth;
-  b.push({t: 'band', text: '5 · Growth outlook — 10-year indicative growth projection', sub: 'Today’s holding value ' + M(g.pv) + ' compounded at 8% / 10% / 12% a year, no fresh money. Illustrative only — not a promise of returns.'});
+  b.push({t: 'band', text: 'Stage 6 · Growth outlook (10 years) & governance', sub: '10-year indicative growth projection: today’s holding value ' + M(g.pv) + ' compounded at 8% / 10% / 12% a year, no fresh money. Illustrative only — not a promise of returns.'});
   b.push({t: 'table', cols: [{label: 'Years', bold: true}, {label: 'At 8%'}, {label: 'At 10%'}, {label: 'At 12%'}], rows: g.table.map(r=>[String(r.y), M(r.v[0]), M(r.v[1]), M(r.v[2])])});
   b.push({t: 'lines', h: 170, xs: [0].concat(g.years), xLabels: ['Now'].concat(g.years.map(y=>y + 'Y')), fmtY: K, callouts: true,
     series: g.rates.map((k, i)=>({name: k + '% a year', points: [g.pv].concat(g.table.map(r=>r.v[i]))}))});
   b.push({t: 'note', text: 'Over 10 years the gap between 8% and 12% is ' + M(g.gap10) + '. The target mix (' + v.target.equity + '% equity, ' + v.target.debt + '% debt, ' + v.target.gold + '% gold) blends to about ' + g.blended + '% a year (equity 12%, debt 7%, gold 8% assumed) — ' + M(g.blendedFv10) + ' in 10 years.'});
-  b.push({t: 'band', text: 'Note', sub: 'RIA AI provides analytical suggestions for the advisor to review; human advisor & client approval is mandatory before executing any transaction. ' + (up.client ? '' : 'The statement was read in the browser and not stored.')});
+  b.push({t: 'panel', title: 'Governance note', tone: C.slate || C.navy, lines: ['RIA AI provides analytical suggestions for the advisor to review; human advisor & client approval is mandatory before executing any transaction.'
+    + (up.client ? '' : ' The statement was read in the browser and not stored.')]});
   return b;
 }
 function riaUpMoney(n){ return n == null ? '—' : money(Math.round(n)); }
@@ -66234,7 +66301,7 @@ function riaUpTurn(up, x, focus){
   const mix = Object.keys(x.mix).sort((a, b)=>x.mix[b] - x.mix[a]).map(k=>k + ' ' + riaPct(x.mix[k], x.total) + '% (' + M(x.mix[k]) + ')').join(', ');
   const nm = r => r.noName ? 'Unidentified holding ' + String(r.n).padStart(2, '0') : r.name;
   const head = up.client ? '**📊 Diagnostics: ' + up.name + '**' : '**📎 Research: ' + up.name + '**';
-  let L;
+  let L, stages = null;
   if(focus === 'clutter'){
     const tail = up.rows.filter(r=>r.tier === 'Micro-tail').sort((a, b)=>a.cur - b.cur);
     L = ['**🧹 Micro-tail clutter — ' + up.name + '**',
@@ -66270,14 +66337,13 @@ function riaUpTurn(up, x, focus){
       '- **Health insurance** — family floater plus a top-up', '- **KYC & nominees** — KYC validated, a nominee on every folio / demat'];
   } else {
     L = [head, up.client ? 'Read **' + riaN(n) + ' holding' + (n === 1 ? '' : 's') + '** from the client’s records.' : 'Read **' + riaN(n) + ' row' + (n === 1 ? '' : 's') + '**, kept **' + riaN(n) + '** — none merged' + (q.alikeRows ? ': ' + riaN(q.alikeRows) + ' rows look alike (same name, folio and ISIN) but differ in units / price / value, so each stays a holding of its own.' : '.'),
-      '', '**Summary:** ' + x.review.summary,
-      '**Client profile:** ' + riaUpProfileLine(x.review.profile, x.review.meta), '',
+      '', '**Stage 1 · Executive summary & client profile**', '**Summary:** ' + x.review.summary,
+      '**Client profile:** ' + riaUpProfileLine(x.review.profile, x.review.meta), '', '**Stage 2 · Where the portfolio stands**', '',
       '| Asset group | Lines | Invested | Current | Gain / loss | Gain % |', '|---|---|---|---|---|---|',
       ...x.review.groups.concat([x.review.totalRow]).map(g=>'| ' + (g.group === 'Total' ? '**Total**' : g.group) + ' | ' + g.n + ' | ' + (g.invested == null ? 'cost not given' : M(g.invested) + (g.partial ? '*' : '')) + ' | ' + M(g.current) + ' | ' + (g.gain == null ? '—' : riaSignedMoney(g.gain)) + ' | ' + riaSignedPct(g.gainPct) + ' |'),
       '', '**Asset mix:** ' + (mix || '—'),
       '**Concentration (over 25% in one holding):** ' + (x.conc.length ? x.conc.slice(0, 5).map(r=>nm(r) + ' ' + r.weightPct + '% → ' + r.action + (r.noName ? ' (identify it first)' : '')).join(', ') : 'none'),
-      '**Top-5 weight:** ' + d.top5 + '% · **Micro-tail:** ' + d.tail.n + ' holdings, ' + d.tail.pct + '% of capital' + (d.rebalance ? ' · **Rebalancing required** (drift over ±5%)' : ''),
-      '**Hold / Reduce / Switch:** ' + RIA_ACTIONS.map(k=>k + ' ' + x.count[k]).join(' · ')];
+      '**Top-5 weight:** ' + d.top5 + '% · **Micro-tail:** ' + d.tail.n + ' holdings, ' + d.tail.pct + '% of capital' + (d.rebalance ? ' · **Rebalancing required** (drift over ±5%)' : '')];
     const dq = [];
     if(q.noName) dq.push(riaN(q.noName) + ' row' + (q.noName === 1 ? ' has' : 's have') + ' no scheme / scrip name' + (up.rows.some(r=>r.noName && r.name) ? ' (the name column holds "' + up.rows.find(r=>r.noName && r.name).name + '")' : '') + ' — identify them from the statement before importing');
     if(q.noIsin && !up.client) dq.push(riaN(q.noIsin) + ' without an ISIN, ' + riaN(q.noFolio) + ' without a folio / account');
@@ -66286,8 +66352,23 @@ function riaUpTurn(up, x, focus){
     if(q.noValue) dq.push(riaN(q.noValue) + ' row' + (q.noValue === 1 ? '' : 's') + ' with no current value (invested used for weights)');
     (up.notes || []).forEach(t=>dq.push(t));
     if(dq.length) L.push('', '**Data quality:**', ...dq.map(t=>'- ' + t));
+    /* the later stages, in the PDF's order: structure & drift (after the stage-2 charts), the playbook (the table), then plan, tax, growth */
+    const v = x.review, st = v.stress, g = v.growth, tx = v.tax, plan = riaDiagPlan(up, x);
+    stages = {
+      s3: ['**Stage 3 · Portfolio structure & target drift**',
+        '**Pillars:** ' + d.tiers.map(k=>k.tier + ' ' + k.n + ' (' + k.pct + '%)').join(' · '),
+        '**Now vs target** (' + v.target.equity + '% equity / ' + v.target.debt + '% debt / ' + v.target.gold + '% gold — ' + v.target.source + '): '
+          + v.alloc.map(a=>a.cls + ' ' + a.now + '% vs ' + a.target + '%' + (a.flag ? ' (' + (a.drift > 0 ? '+' : '') + a.drift + ' pt ⚠)' : '')).join(' · ')
+          + (d.rebalance ? ' — **rebalancing required**.' : ' — within the ±5 pt band.'),
+        '**Stress test — equity falls ' + st.fall + '%:** the current mix (' + st.nowEq + '% equity) would lose ≈ ' + M(st.nowLoss) + '; the target mix (' + st.tgtEq + '% equity) ≈ ' + M(st.tgtLoss) + '.'],
+      s4: ['**Stage 4 · Execution playbook & phased plan**', '**Hold / Reduce / Switch:** ' + RIA_ACTIONS.map(k=>k + ' ' + x.count[k]).join(' · ') + ' — holding by holding in the table below.'],
+      tail: ['**Phased implementation plan:**'].concat(['Priority 1 — concentration & de-risk', 'Priority 2 — micro-tail & tail cleanup', 'Priority 3 — quartile switches & consolidation', 'Priority 4 — protection & hygiene checklist']
+          .map(ph=>{ const it = plan.filter(z=>z.priority === ph); return it.length ? '- **' + ph + '** — ' + it.slice(0, 4).map(z=>z.action + ' ' + z.item).join('; ') + (it.length > 4 ? '; +' + (it.length - 4) + ' more' : '') : null; }).filter(Boolean),
+        ['', '**Stage 5 · Tax harvesting plan**', tx.known ? 'Unrealized gains ' + M(tx.gains) + ', losses ' + M(tx.losses) + '. Tax-free harvest capacity **' + M(tx.capacity) + '**; harvestable now ' + M(tx.harvest) + ' (saves ≈ ' + M(tx.taxSaved) + ' of future LTCG). Ask “tax harvesting” for the candidates.'
+          : 'Cost is not in the statement, so gains cannot be worked out — add the average price or invested amount.',
+         '', '**Stage 6 · Growth outlook (10 years)**', 'Today’s ' + M(g.pv) + ' grows to ' + g.table[g.table.length - 1].v.map((val, k)=>M(val) + ' at ' + g.rates[k] + '%').join(' / ') + ' in 10 years with no fresh money (illustrative); the target mix blends to about ' + g.blended + '% a year.'])};
   }
-  L.push('', 'The table shows each holding with its tier and action; downloads below it: the **research workbook** (Executive Summary, Holdings & Signals, Action & Cleanup Plan), the **Executive PDF**' + (up.client ? '' : ' and a **clean CRM import file** (' + RIA_UP_IMPORT_COLS.join(', ') + ')') + '.',
+  L.push('', 'The table above shows each holding with its tier and action; downloads below: the **research workbook** (Executive Summary, Holdings & Signals, Action & Cleanup Plan), the **Executive PDF**' + (up.client ? '' : ' and a **clean CRM import file** (' + RIA_UP_IMPORT_COLS.join(', ') + ')') + '.',
     (up.client ? 'Read from the client’s records. ' : 'Read in your browser: the file was not uploaded or stored, and Clear forgets it. ') + 'Recommendations are for the advisor to review — human advisor & client approval is mandatory before any transaction.');
   const ord = {Switch: 0, Reduce: 1, Review: 2, Hold: 3};
   const pickRows = focus === 'concentration' ? up.rows.slice().sort((a, b)=>b.weightPct - a.weightPct)
@@ -66295,17 +66376,26 @@ function riaUpTurn(up, x, focus){
     : focus === 'quality' ? up.rows.filter(r=>r.noName || !r.isin || r.cls === 'Unclassified')
     : focus === 'tax' ? up.rows.filter(r=>r.pnl != null).sort((a, b)=>b.pnl - a.pnl)
     : focus === 'drift' ? up.rows.slice().sort((a, b)=>RIA_BUCKETS.indexOf(a.bucket) - RIA_BUCKETS.indexOf(b.bucket) || b.cur - a.cur)
-    : focus === 'actions' ? up.rows.slice().sort((a, b)=>(ord[a.action] - ord[b.action]) || (b.weightPct - a.weightPct)) : up.rows;
+    : focus === 'actions' || !focus || focus === 'summary' ? up.rows.slice().sort((a, b)=>(ord[a.action] - ord[b.action]) || (b.weightPct - a.weightPct)) : up.rows;
   const show = pickRows.slice(0, 40);
   const files = riaUpFiles(up, x);
   const issues = up.rows.filter(r=>r.noName || (!up.client && !r.isin) || r.cls === 'Unclassified').length;
   const titles = {concentration: 'Largest holdings', clutter: 'Micro-tail holdings (under ₹50,000 or 1%)', quality: 'Rows that need enrichment', tax: 'Holdings by unrealized P&L', drift: 'Holdings by allocation bucket',
-    actions: 'Hold / Reduce / Switch — by action', projection: 'Holdings', import: 'Holdings', summary: 'Holdings'};
+    actions: 'Stage 4 · Execution playbook — by action', projection: 'Holdings', import: 'Holdings', summary: 'Stage 4 · Execution playbook — by action'};
   const actions = [{label: '📊 Research workbook (.xlsx)', act: {t: 'updl', file: 'research', fmt: 'xlsx'}}, {label: '📑 Research report (.csv)', act: {t: 'updl', file: 'research', fmt: 'csv'}}];
   if(files.import) actions.push({label: '📥 Clean import file (.xlsx)', act: {t: 'updl', file: 'import', fmt: 'xlsx'}}, {label: '📥 Clean import file (.csv)', act: {t: 'updl', file: 'import', fmt: 'csv'}});
   actions.push({label: '📄 Download Executive PDF', act: {t: 'updl', file: 'pdf', fmt: 'pdf'}}, {label: '☰ Main Menu', act: {t: 'menu'}});
-  return {content: L.filter(l=>l !== null && l !== undefined).join('\n'), upFiles: files, charts: riaUpCharts(up, x, focus),
-    upView: {file: up.name, client: !!up.client, title: (titles[focus] || 'Holdings') + ' — ' + up.name, total: pickRows.length, all: n,
+  const charts = riaUpCharts(up, x, focus), clean = A => A.filter(l=>l !== null && l !== undefined).join('\n');
+  /* the staged answer is drawn in the review's order: stages 1–2, their charts, stage 3, its chart, stage 4 with the playbook table, then the rest */
+  let flow = null, content = clean(L);
+  if(stages){
+    const closing = L.splice(L.length - 2, 2), at = t2 => charts.findIndex(c=>c.title === t2), alloc = at('Current vs target allocation');
+    const s2charts = charts.map((c, k)=>k).filter(k=>k !== alloc);
+    flow = [{md: clean(L)}].concat(s2charts.map(k=>({chart: k})), [{md: clean(stages.s3)}], alloc >= 0 ? [{chart: alloc}] : [], [{md: clean(stages.s4)}, {table: true}, {md: clean(stages.tail.concat([''], closing))}]);
+    content = flow.filter(f=>f.md).map(f=>f.md).join('\n\n');
+  }
+  return {content, flow, upFiles: files, charts,
+    upView: {file: up.name, client: !!up.client, title: (titles[focus || 'summary'] || 'Holdings') + ' — ' + up.name, total: pickRows.length, all: n,
       strip: {holdings: n, invested: x.invested || null, current: x.curKnown || null, gainPct: x.gain != null && x.invested ? Math.round(x.gain / x.invested * 1000) / 10 : null, conc: x.conc.length, issues},
       rows: show.map(r=>({n: r.n, name: nm(r), noName: r.noName, cls: r.bucket || r.cls, tier: r.tier, isin: r.isin, current: r.current != null ? r.current : r.cur, weight: r.weightPct,
         action: r.action, why: r.why, target: r.target, record: r.record}))},
@@ -66325,6 +66415,9 @@ function riaUpCharts(up, x, focus){
       out.push({kind: 'diverge', module: 'portfolio', title: 'Gain / loss by holding', sub: 'Unrealized P&L — green gains, red losses',
         rows: items.map(r=>({label: r.name && !r.n ? r.name : nm(r), value: r.pnl, hi: hi.has(r), text: riaSignedMoney(r.pnl) + (r.pnlPct != null ? ' (' + riaSignedPct(r.pnlPct) + ')' : '')}))});
     }
+    const mfs = up.rows.filter(r=>r.group === 'Mutual Funds' || (r.isMf && r.group === 'Debt')).sort((a, b)=>b.cur - a.cur);
+    if(mfs.length) out.push({kind: 'hbar', module: 'portfolio', title: 'Mutual fund holdings by current value', fmt: 'money', series: ['Current value'],
+      rows: mfs.slice(0, 12).map(r=>({label: nm(r), values: [Math.round(r.cur)]}))});
     out.push(allocCh);
   } else if(focus === 'drift') out.push(allocCh);
   else if(focus === 'projection'){ const g = v.growth;
@@ -66658,59 +66751,72 @@ function riaDematPdfBlocks(up, d){
   const b = [{t: 'banner', kicker: 'RIA AI · DEMAT PORTFOLIO ANALYSIS, STOCK RATING MATRIX & CLEANUP ROADMAP', title: d.meta.holders[0] || up.name,
     subtitle: [d.meta.holders.slice(1).join(' · '), d.meta.account ? 'Account ' + d.meta.account : '', d.meta.statementDate ? 'Statement ' + d.meta.statementDate : '', d.meta.period].filter(Boolean).join(' · '),
     chips: d.bySig.map(s=>s.signal.split(' /')[0] + ' ' + s.n)}];
-  b.push({t: 'cards', items: [{label: 'Portfolio value', value: K(d.total), note: d.recon ? (d.recon.ok ? 'matches the statement' : 'statement says ' + K(d.recon.header)) : '', accent: C.teal},
+  /* The insight before the detail (01-12-2026): the dashboard and its alerts, where the money sits by signal and sector, what
+     to do in decision order, and only then — as the appendix — the full rating matrix. The chat answer keeps the same order. */
+  b.push({t: 'band', text: '1 · Executive Dashboard & Hygiene Alerts', sub: 'Durability 30% · Quality 30% · Valuation 20% · Technical 20%, each 1–10, from the firm’s Trendlyne export.'});
+  b.push({t: 'cards', per: 5, valueSize: 13, items: [{label: 'Total value', value: K(d.total), note: d.recon ? (d.recon.ok ? 'matches the statement' : 'statement says ' + K(d.recon.header)) : '', accent: C.teal},
     {label: 'Holdings', value: String(d.rows.length), note: d.skipped.length ? d.skipped.length + ' zero-balance ISIN(s) left out' : 'active ISINs', accent: C.blue},
-    {label: 'Weighted composite', value: d.weighted.c == null ? '—' : String(d.weighted.c), note: d.ratedPct + '% of value rated', accent: C.emerald},
-    {label: 'Top 5 weight', value: d.top5 + '%', note: d.tails + ' distressed / tail (<₹5,000)', accent: d.top5 > 60 ? C.amber : C.blue}]});
+    {label: 'Composite', value: d.weighted.c == null ? '—' : String(d.weighted.c), note: 'weighted · ' + d.ratedPct + '% of value rated', accent: C.emerald},
+    {label: 'Top 5 weight', value: d.top5 + '%', note: 'of the portfolio', accent: d.top5 > 60 ? C.amber : C.blue},
+    {label: 'Distressed', value: String(d.tails), note: 'distressed / tail (<₹5,000)', accent: d.tails ? (C.coral || C.amber) : C.emerald}]});
   b.push({t: 'panel', title: 'Governance & hygiene alerts', tone: d.meta.nomination === 'NO' ? (C.coral || C.amber) : C.amber, badge: d.meta.nomination === 'NO' ? 'Nomination: NO' : '', lines: riaDematAlerts(d)});
-  b.push({t: 'band', text: '1 · Portfolio Executive Dashboard', sub: 'Durability 30% · Quality 30% · Valuation 20% · Technical 20%, each 1–10, from the firm’s Trendlyne export.'});
-  b.push({t: 'h3', text: 'Action Recommendation Breakdown'});
+  if(d.benefits.length){ b.push({t: 'h3', text: 'Corporate benefits (dividends) — ' + M(d.divs) + ' in the period'});
+    b.push({t: 'table', size: 7.5, cols: [{label: 'Corporate benefit', w: 2, bold: true}, {label: 'Nature', w: 1.3}, {label: 'Record date', w: 1}, {label: 'Units', w: 0.6}, {label: 'Payment date', w: 1}, {label: 'Value', w: 1}],
+    rows: d.benefits.map(x=>[x.name, x.nature, x.recordDate, x.units == null ? '—' : riaN(x.units), x.paymentDate, M(x.value)]).concat([['Total', '', '', '', '', M(d.divs)]])});
+  } else b.push({t: 'note', text: 'Corporate benefits (dividends): none in the statement period.'});
+  b.push({t: 'band', text: '2 · Action Breakdown & Sector Exposure', sub: 'Where the money sits by advisory signal and by sector, with the weighted quality score and the overweight flags.'});
+  b.push({t: 'h3', text: 'Table 1 — Action Recommendation Breakdown'});
   b.push({t: 'table', size: 8, cols: [{label: 'Action Signal', w: 1.8, bold: true}, {label: 'Stocks', w: 0.6}, {label: 'Market value', w: 1.1}, {label: 'Weight', w: 0.7}, {label: 'Strategic guidance', w: 3.6}],
     rows: d.bySig.map(s=>[s.signal, String(s.n), M(s.value), s.pct + '%', s.guide]).concat([['Total', String(d.rows.length), M(d.total), '100%', '']])});
   b.push({t: 'bars', labelW: 170, items: d.bySig.filter(s=>s.n).map((s, i)=>({label: s.signal, value: s.value, color: [C.emerald, C.blue, C.amber, C.coral][RIA_DEMAT_SIGNALS.indexOf(s.signal)], note: K(s.value) + ' · ' + s.pct + '%'}))});
-  b.push({t: 'h3', text: 'Sector-Wise Exposure & Weighted Quality'});
+  b.push({t: 'h3', text: 'Table 2 — Sector-Wise Exposure & Weighted Quality'});
   b.push({t: 'table', size: 8, cols: [{label: 'Sector', w: 2.2, bold: true}, {label: 'Scrips', w: 0.6}, {label: 'Market value', w: 1.1}, {label: 'Weight', w: 0.7}, {label: 'Weighted composite', w: 1}, {label: 'Flag', w: 1.3}],
     rows: d.bySector.map(s=>[s.sector, String(s.n), M(s.value), s.pct + '%', s.score == null ? 'unrated' : String(s.score), s.flag]).concat([['Total', String(d.rows.length), M(d.total), '100%', d.weighted.c == null ? '—' : String(d.weighted.c), '']])});
   b.push({t: 'bars', labelW: 190, items: d.bySector.slice(0, 14).map((s, i)=>({label: s.sector, value: s.value, color: s.flag ? C.amber : PDF_PAL[i % PDF_PAL.length], note: s.pct + '%'}))});
-  b.push({t: 'h3', text: 'Top 10 holdings & composite score', keep: 230});
+  b.push({t: 'h3', text: 'Top 10 holdings & composite score'});
   b.push({t: 'bars', labelW: 210, items: d.rows.slice(0, 10).map((r, i)=>({label: r.name, value: r.value, color: r.composite == null ? C.slate : r.composite >= 7.5 ? C.emerald : r.composite >= 6 ? C.blue : r.composite >= 4.5 ? C.amber : C.coral,
     note: K(r.value) + ' · ' + (r.composite == null ? 'unrated' : 'score ' + r.composite)}))});
-  b.push({t: 'band', text: '2 · Full Stock Rating Matrix', sub: 'All holdings by market value. The workbook has every column in one sheet.'});
+  b.push({t: 'band', text: '3 · Actionable Rebalancing & Cleanup Roadmap', sub: 'In decision order: high-conviction core first, then the overweight trims, then the distressed / delisted / penny-tail cleanup.'});
+  const R = d.roadmap;
+  b.push({t: 'panel', title: 'High-conviction core — Accumulate / Core Add', tone: C.emerald, badge: R.core.length + '', lines: R.core.length ? R.core.map(x=>x.name + ' (' + M(x.value) + ', ' + x.weight + '%, score ' + x.composite + ')') : ['None scores 7.5 or more yet.']});
+  b.push({t: 'panel', title: 'Overweight trims — Trim / Reduce', tone: C.amber, badge: R.trims.length + '', lines: R.trims.length ? R.trims.map(x=>x.name + ' — ' + x.weight + '%' + (x.amount ? '; trim ≈ ' + M(x.amount) : '') + '. ' + String(x.why).slice(0, 320)) : ['No holding above its cap.']});
+  b.push({t: 'panel', title: 'Distressed / delisted / micro-tail cleanup — Switch / Cleanup-Exit Review', tone: C.coral || C.amber, badge: R.cleanup.length + '', lines: R.cleanup.length ? R.cleanup.map(x=>x.name + ' (' + M(x.value) + '). ' + String(x.why).slice(0, 320)) : ['No distressed or micro-tail holding.']});
+  b.push({t: 'band', text: '4 · Full Stock Rating Matrix (Appendix)', sub: 'All holdings by market value, largest first. The workbook has every column in one sheet.'});
   b.push({t: 'table', size: 7, cols: [{label: 'S.No', w: 0.45}, {label: 'ISIN', w: 1.25}, {label: 'Stock / ETF', w: 2.2, bold: true}, {label: 'Sector', w: 1.5}, {label: 'Qty', w: 0.7}, {label: 'Price', w: 0.8}, {label: 'Market value', w: 1.1}, {label: 'Weight', w: 0.7}],
     rows: d.rows.map((r, i)=>[String(i + 1), r.isin, r.name, r.sector, riaN(r.qty), r.price == null ? '—' : String(Math.round(r.price * 100) / 100), M(r.value), r.weight + '%']).concat([['', '', 'TOTAL PORTFOLIO', '', '', '', M(d.total), '100%']])});
   b.push({t: 'table', size: 7, cols: [{label: 'S.No', w: 0.45}, {label: 'Stock / ETF', w: 1.8, bold: true}, {label: 'D 30%', w: 0.55}, {label: 'Q 30%', w: 0.55}, {label: 'V 20%', w: 0.55}, {label: 'T 20%', w: 0.55}, {label: 'Score', w: 0.8}, {label: 'Action signal', w: 1.3}, {label: 'Investment rationale & key triggers', w: 3.8}],
     rows: d.rows.map((r, i)=>[String(i + 1), r.name, riaDematCell(r.scores.d), riaDematCell(r.scores.q), riaDematCell(r.scores.v), riaDematCell(r.scores.t), r.composite == null ? 'unrated' : String(r.composite), r.signal, r.why + (r.rated && !/^Trendlyne/.test(r.source) ? ' [' + r.source + ']' : '')])
       .concat([['', 'TOTAL PORTFOLIO', riaDematCell(d.weighted.d), riaDematCell(d.weighted.q), riaDematCell(d.weighted.v), riaDematCell(d.weighted.t), riaDematCell(d.weighted.c), '', 'Value-weighted over the rated holdings (' + d.ratedPct + '% of value).']])});
-  b.push({t: 'band', text: '3 · Actionable Rebalancing & Portfolio Cleanup Roadmap'});
-  const R = d.roadmap;
-  b.push({t: 'panel', title: 'High-conviction core — Accumulate / Core Add', tone: C.emerald, badge: R.core.length + '', lines: R.core.length ? R.core.map(x=>x.name + ' (' + M(x.value) + ', ' + x.weight + '%, score ' + x.composite + ')') : ['None scores 7.5 or more yet.']});
-  b.push({t: 'panel', title: 'Overweight trims — Trim / Reduce', tone: C.amber, badge: R.trims.length + '', lines: R.trims.length ? R.trims.map(x=>x.name + ' — ' + x.weight + '%' + (x.amount ? '; trim ≈ ' + M(x.amount) : '') + '. ' + String(x.why).slice(0, 320)) : ['No holding above its cap.']});
-  b.push({t: 'panel', title: 'Distressed / delisted / micro-tail cleanup — Switch / Cleanup-Exit Review', tone: C.coral || C.amber, badge: R.cleanup.length + '', lines: R.cleanup.length ? R.cleanup.map(x=>x.name + ' (' + M(x.value) + '). ' + String(x.why).slice(0, 320)) : ['No distressed or micro-tail holding.']});
-  if(d.benefits.length) b.push({t: 'table', size: 7.5, cols: [{label: 'Corporate benefit', w: 2, bold: true}, {label: 'Nature', w: 1.3}, {label: 'Record date', w: 1}, {label: 'Units', w: 0.6}, {label: 'Payment date', w: 1}, {label: 'Value', w: 1}],
-    rows: d.benefits.map(x=>[x.name, x.nature, x.recordDate, x.units == null ? '—' : riaN(x.units), x.paymentDate, M(x.value)]).concat([['Total', '', '', '', '', M(d.divs)]])});
-  b.push({t: 'band', text: 'Note', sub: 'Advisory signals, not orders. Scores come from the firm’s Trendlyne export as uploaded; fallbacks and unrated holdings are marked. RIA AI provides analytical suggestions for the advisor to review. The statement was read in the browser and not stored.'});
+  b.push({t: 'panel', title: 'Governance note', tone: C.slate || C.navy, lines: ['Advisory signals, not orders. Scores come from the firm’s Trendlyne export as uploaded; fallbacks and unrated holdings are marked. RIA AI provides analytical suggestions for the advisor to review. The statement was read in the browser and not stored.']});
   b.push({t: 'note', tone: 'warn', text: 'Human advisor & client approval is mandatory before any transaction.'});
   return b;
 }
 function riaDematTurn(up){
-  const d = up.demat.review, M = v => money(Math.round(v || 0));
-  const L = ['**🏦 Demat Portfolio Analysis — ' + (d.meta.holders[0] || up.name) + '**' + (d.meta.statementDate || d.meta.period ? ' (statement ' + (d.meta.statementDate || d.meta.period) + ')' : ''),
+  const d = up.demat.review, M = v => money(Math.round(v || 0)), R = d.roadmap, al = riaDematAlerts(d);
+  /* the PDF's order: 1 dashboard & alerts, 2 action / sector breakdown (with its charts), 3 the roadmap, 4 the matrix (the table), then the note */
+  const s1 = ['**🏦 Demat Portfolio Analysis — ' + (d.meta.holders[0] || up.name) + '**' + (d.meta.statementDate || d.meta.period ? ' (statement ' + (d.meta.statementDate || d.meta.period) + ')' : ''), '',
+    '**1 · Executive dashboard & hygiene alerts**',
     '**' + d.rows.length + ' holdings worth ' + M(d.total) + '**' + (d.recon ? (d.recon.ok ? ' — matches the statement’s portfolio value.' : ' — the statement says ' + M(d.recon.header) + ' (difference ' + M(d.recon.diff) + ').') : '.')
-      + ' Weighted composite score **' + (d.weighted.c == null ? 'unrated' : d.weighted.c) + '** (' + d.ratedPct + '% of value rated) · top 5 weight ' + d.top5 + '% · ' + d.tails + ' distressed / tail.', '',
+      + ' Weighted composite score **' + (d.weighted.c == null ? 'unrated' : d.weighted.c) + '** (' + d.ratedPct + '% of value rated) · top 5 weight ' + d.top5 + '% · ' + d.tails + ' distressed / tail.']
+    .concat(al.length ? ['', '**Alerts:**'].concat(al.map(a=>'- ' + a)) : []);
+  const s2 = ['**2 · Action breakdown & sector exposure**', '',
     '| Action Signal | Stocks | Market value | Weight |', '|---|---|---|---|', ...d.bySig.map(s=>'| ' + s.signal + ' | ' + s.n + ' | ' + M(s.value) + ' | ' + s.pct + '% |'), '| **Total** | ' + d.rows.length + ' | ' + M(d.total) + ' | 100% |', '',
     '**Sectors:** ' + d.bySector.slice(0, 6).map(s=>s.sector + ' ' + s.pct + '%' + (s.flag ? ' ⚠' : '')).join(', ')];
-  const al = riaDematAlerts(d);
-  if(al.length) L.push('', '**Alerts:**', ...al.map(a=>'- ' + a));
-  const R = d.roadmap;
-  L.push('', '**Roadmap:** ' + R.core.length + ' to accumulate (' + R.core.slice(0, 3).map(x=>x.name).join(', ') + (R.core.length > 3 ? '…' : '') + ') · ' + R.trims.length + ' to trim' + (R.trims.length ? ' (' + R.trims.slice(0, 3).map(x=>x.name + ' ' + x.weight + '%').join(', ') + ')' : '') + ' · ' + R.cleanup.length + ' to clean up.');
-  if(d.skipped.length) L.push('Left out: ' + d.skipped.length + ' ISIN(s) with a zero closing balance (' + d.skipped.map(s=>s.name || s.isin).join(', ') + ').');
-  L.push('', 'Downloads below: the **Executive PDF** (dashboard, full rating matrix, roadmap) and the **workbook** (.xlsx: Executive Dashboard, Stock Rating Matrix, Rebalancing Roadmap' + (d.benefits.length ? ', Corporate Benefits' : '') + '; .csv: the matrix).',
-    'Read in your browser: the statement was not uploaded or stored. Advisory signals only — human advisor & client approval is mandatory before any transaction.');
+  const names = (list, f) => list.slice(0, 4).map(f).join(', ') + (list.length > 4 ? ', +' + (list.length - 4) + ' more' : '');
+  const s3 = ['**3 · Rebalancing & cleanup roadmap**', '**Roadmap:** ' + R.core.length + ' to accumulate · ' + R.trims.length + ' to trim · ' + R.cleanup.length + ' to clean up.',
+    '- **High-conviction core — Accumulate / Core Add** (' + R.core.length + '): ' + (R.core.length ? names(R.core, x=>x.name) : 'none scores 7.5 or more yet'),
+    '- **Overweight trims — Trim / Reduce** (' + R.trims.length + '): ' + (R.trims.length ? names(R.trims, x=>x.name + ' ' + x.weight + '%') : 'no holding above its cap'),
+    '- **Distressed / delisted / micro-tail cleanup — Switch / Cleanup-Exit Review** (' + R.cleanup.length + '): ' + (R.cleanup.length ? names(R.cleanup, x=>x.name) : 'none')];
+  const tail = (d.skipped.length ? ['Left out: ' + d.skipped.length + ' ISIN(s) with a zero closing balance (' + d.skipped.map(s=>s.name || s.isin).join(', ') + ').', ''] : []).concat([
+    'Downloads below: the **Executive PDF** (dashboard, breakdown, roadmap, full rating matrix) and the **workbook** (.xlsx: Executive Dashboard, Stock Rating Matrix, Rebalancing Roadmap' + (d.benefits.length ? ', Corporate Benefits' : '') + '; .csv: the matrix).',
+    'Read in your browser: the statement was not uploaded or stored. Advisory signals only — human advisor & client approval is mandatory before any transaction.']);
+  const L = s1.concat([''], s2, [''], s3, [''], tail);
   const files = riaDematFiles(up, d);
-  const charts = [{kind: 'hbar', module: 'portfolio', title: 'Sector exposure', fmt: 'pct', series: ['% of portfolio'], rows: d.bySector.slice(0, 12).map(s=>({label: s.sector, values: [s.pct]}))},
-    {kind: 'hbar', module: 'actions', title: 'Action breakdown', fmt: 'pct', series: ['% of portfolio'], rows: d.bySig.map(s=>({label: s.signal + ' (' + s.n + ')', values: [s.pct]}))}];
-  return {content: L.join('\n'), upFiles: files, charts,
-    upView: {file: up.name, client: false, title: 'Stock Rating Matrix — ' + up.name, total: d.rows.length, all: d.rows.length,
+  const charts = [{kind: 'hbar', module: 'actions', title: 'Action breakdown', fmt: 'pct', series: ['% of portfolio'], rows: d.bySig.map(s=>({label: s.signal + ' (' + s.n + ')', values: [s.pct]}))},
+    {kind: 'hbar', module: 'portfolio', title: 'Sector exposure', fmt: 'pct', series: ['% of portfolio'], rows: d.bySector.slice(0, 12).map(s=>({label: s.sector, values: [s.pct]}))}];
+  const flow = [{md: s1.join('\n')}, {md: s2.join('\n')}, {chart: 0}, {chart: 1}, {md: s3.join('\n')}, {table: true}, {md: tail.join('\n')}];
+  return {content: L.join('\n'), flow, upFiles: files, charts,
+    upView: {file: up.name, client: false, title: '4 · Full Stock Rating Matrix (appendix) — ' + up.name, total: d.rows.length, all: d.rows.length,
       strip: {holdings: d.rows.length, invested: null, current: d.total, gainPct: null, conc: d.rows.filter(r=>r.weight > 10).length, issues: d.rows.filter(r=>!r.rated).length},
       rows: d.rows.slice(0, 40).map((r, i)=>({n: i + 1, name: r.name, noName: false, cls: r.sector, tier: r.composite == null ? 'unrated' : 'score ' + r.composite, isin: r.isin, current: r.value, weight: r.weight,
         action: r.signal, why: r.why, target: '', record: ''}))},
@@ -66855,6 +66961,7 @@ function riaUpAnswer(q){
       + (q2.wouldReject ? ' Without this, the import would reject ' + riaN(q2.wouldReject) + ' row(s) as "Twice in file".' : '')
       + ' No folio or ISIN has been made up.\n\n' + turn.content.split('\n').slice(2).join('\n');
     turn.actions = [turn.actions[2], turn.actions[3], turn.actions[0], turn.actions[1], turn.actions[4], turn.actions[5]].filter(Boolean);
+    turn.flow = null;                                   // this answer is its own text, drawn as one
   }
   riaPushBot(turn);
   return {};
@@ -66993,16 +67100,53 @@ async function riaEngRun(e, q){
     } else {
       j = await riaEngPost('client/analyze', {client_id: id});
       actions.push({label: '⚖️ Rebalance ' + name, act: {t: 'eng', kind: 'rebalance', id}}, {label: '🧩 Model portfolio for ' + name, act: {t: 'eng', kind: 'build', id}});
+      if(j && j.holdings && j.holdings.length) actions.push({label: '📄 Download Analysis (PDF)', act: {t: 'engpdf'}});
     }
     if(e.client) riaSetActiveClient(e.client);
     actions.push({label: '☰ Main Menu', act: {t: 'menu'}});
     riaPushBot({content: riaActionWords(j.answer || 'The engine returned no answer.'), actions, engine: e.kind, plan: e.kind === 'plan' ? j : undefined,
+      analysis: j && j.holdings && j.sections ? j : undefined,
       clients: e.family ? e.family.map(c=>({id: c.id, name: clientDisplayName(c)})) : e.client ? [{id, name}] : undefined});
   } catch(err){
     if(err.status === 503){ riaEng.up = false; return await bossRunChat(q); }   // the engine stopped meanwhile: the usual answer
     riaPushBot({content: '⚠ ' + (err.message || 'The engine could not answer.')});
   }
   return {};
+}
+/* The engine's portfolio analysis as a PDF, in the chat answer's own five sections: snapshot, what stands out,
+   what changed since the last analysis, the holdings by value, the next steps — nothing worked out here, only drawn. */
+const RIA_ENG_SECTIONS = ['1 · Snapshot', '2 · What stands out', '3 · Changed since the last analysis', '4 · Holdings — Hold / Reduce / Switch / Review', '5 · Recommended next steps'];
+function riaEngAnalysisPdfBlocks(a){
+  const C = typeof PDF_DECK !== 'undefined' ? PDF_DECK : {}, c = a.client || {}, S = a.sections || RIA_ENG_SECTIONS, cn = a.counts || {}, m = a.mix || {};
+  const K = v => riaCompact2(Math.round(v || 0)), rows = (a.holdings || []).slice().sort((x, y)=>(y.current || 0) - (x.current || 0));
+  const b = [{t: 'banner', kicker: 'RIA AI · CRM PORTFOLIO ANALYSIS', title: c.name || 'Client',
+    subtitle: [c.age != null ? 'Age ' + c.age : '', 'Risk profile ' + (c.risk_profile || 'not on record'), 'Prepared ' + new Date().toLocaleDateString('en-IN'), rows.length + ' holdings'].filter(Boolean).join(' · '),
+    chips: RIA_ACTIONS.map(k=>k + ' ' + (cn[k] || 0))}];
+  b.push({t: 'band', text: S[0], sub: 'Value, invested and gain from the BOSS records; the mix looks through each fund to equity, debt and gold.'});
+  b.push({t: 'cards', items: [{label: 'Value', value: K(a.total), note: 'invested ' + K(a.invested), accent: C.teal},
+    {label: 'Gain', value: a.gain_pct == null ? '—' : a.gain_pct + '%', note: a.gain == null ? 'cost not given' : money(a.gain), accent: (a.gain || 0) >= 0 ? C.emerald : C.coral},
+    {label: 'Equity : Debt : Gold', value: Math.round(m.equity || 0) + ' : ' + Math.round(m.debt || 0) + ' : ' + Math.round(m.gold || 0), note: 'look-through mix', accent: C.blue},
+    {label: 'Hold · Reduce · Switch · Review', value: RIA_ACTIONS.map(k=>cn[k] || 0).join(' · '), note: 'actions by holding', accent: C.amber}]});
+  b.push({t: 'band', text: S[1]});
+  b.push({t: 'panel', title: 'Key findings', tone: C.amber || C.gold, badge: (a.findings || []).length + '', lines: (a.findings || []).length ? a.findings : ['No concentration, overlap, micro-tail clutter, unclassified money or LTCG issue found.']});
+  if((a.changed_since_last || []).length){
+    b.push({t: 'band', text: S[2]});
+    b.push({t: 'table', cols: [{label: 'Scheme', w: 2.6, bold: true}, {label: 'Was'}, {label: 'Now'}], rows: a.changed_since_last.map(x=>[x.scheme, x.was, x.now])});
+  }
+  b.push({t: 'band', text: S[3], sub: 'Every holding, largest first.'});
+  b.push({t: 'table', size: 7.5, cols: [{label: 'Scheme', w: 2.2, bold: true}, {label: 'Value', w: 0.9}, {label: 'Weight', w: 0.7}, {label: 'Pillar', w: 0.8}, {label: 'Action', w: 0.75}, {label: 'Reason / target', w: 3.6}],
+    rows: rows.map(r=>[r.scheme, money(r.current), r.weight_pct + '%', r.pillar || '—', r.action, String(r.why || '') + (r.action === 'Switch' && r.target && String(r.why || '').indexOf(r.target) < 0 ? ' Target: ' + r.target + '.' : '')])});
+  b.push({t: 'band', text: S[4]});
+  b.push({t: 'panel', title: 'Next steps', tone: C.teal, lines: a.next_steps || []});
+  b.push({t: 'note', title: 'Source & governance', text: 'Source: ' + (a.source || '') + '. ' + (a.governance || RIA_GOVERNANCE)});
+  return b;
+}
+function riaEngAnalysisPdf(ti){
+  const t = ai.turns[ti], a = t && t.analysis; if(!a) return null;
+  const file = ('RIA_Portfolio_Analysis_' + ((a.client || {}).name || 'client') + '_' + new Date().toISOString().slice(0, 10)).replace(/[^\w\d-]+/g, '_').replace(/_+/g, '_') + '.pdf';
+  const blocks = riaEngAnalysisPdfBlocks(a);
+  downloadPdf(blocks, file, {title: 'Finowise · Freedom LifeX — CRM Portfolio Analysis', footer: typeof RIA_PDF_FOOT !== 'undefined' ? RIA_PDF_FOOT : ''});
+  return {filename: file, blocks: blocks.length};
 }
 function riaEngAct(a){
   const c = a.id && typeof riaPersonById === 'function' ? riaPersonById(a.id) : null;
@@ -67125,7 +67269,7 @@ function riaPlanPdfBlocks(P){
         if(it.title) b.push({t: 'h3', text: it.title});
         b.push({t: 'table', size: it.cols.length > 6 ? 7 : 8, cols: it.cols.map((c, k)=>({label: c, w: Math.max(0.95, Math.min(it.cols.length > 6 ? 2.4 : 4, avg[k] / 12)), bold: k === 0})), rows: it.rows.map(r=>r.map(v=>v == null ? '' : String(v)))});
       } else if(it.type === 'lines') b.push({t: 'panel', title: it.title || s.title, tone: tone(it.tone), lines: it.lines});
-      else if(it.type === 'kv') b.push({t: 'panel', title: it.title || s.title, tone: C.blue, rows: it.rows});
+      else if(it.type === 'kv') b.push({t: 'panel', title: it.title || s.title, tone: C.blue, rows: it.rows, keyW: 215});
       else if(it.type === 'note') b.push({t: 'note', text: it.text});
     });
   });

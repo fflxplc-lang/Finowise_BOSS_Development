@@ -95,8 +95,8 @@ suite(async t => {
       await t.eval(() => { const b = [...document.querySelectorAll('#aiTurns .ria-act')].reverse().find(x => x.textContent.trim().indexOf('📄 Download Financial Plan') === 0); b.click(); });
       const d = await dl, buf = fs.readFileSync(await d.path()), raw = buf.toString('latin1').replace(/\\([0-7]{3})/g, (m, o) => String.fromCharCode(parseInt(o, 8))).replace(/\\([()\\])/g, '$1');
       const words = ['INVESTMENT ANALYSIS & FINANCIAL PLAN', 'DRAFT for advisor review', '1 · Executive Summary', '2 · Family Profile & Planning Assumptions', '3 · Household Snapshot', '4 · SIP & Cash-Flow Review',
-        '5 · Performance Review', '6 · Portfolio Analysis', '7 · Fund Action Playbook', '8 · Tax Planning', '9 · Financial Foundation', '10 · Child / Milestone Goals Plan', '11 · Retirement Plan',
-        '12 · Funding Scenarios', '13 · Time-Bucketed Action Plan', '14 · Risks & Disclosures', 'Information still needed', 'Assumed'];
+        '5 · Performance Review', '6 · Portfolio Analysis', '7 · Advisory Action Playbook', '8 · Tax Planning', '9 · Financial Foundation', '10 · Child / Milestone Goals Plan', '11 · Retirement Plan',
+        '12 · Funding Scenarios', '13 · Action Plan', '14 · Risks & Disclosures', 'Information still needed', 'Assumed'];
       const miss = words.filter(w => raw.indexOf(w) < 0);
       if(raw.slice(0, 4) !== '%PDF' || miss.length || !/^Financial_Plan_ZZ_Ravi_Plan_ZZ_Meera_Plan_.*\.pdf$/.test(d.suggestedFilename())) throw new Error('PDF: ' + d.suggestedFilename() + ' missing ' + miss.join(', '));
       const text = raw.replace(/\/[A-Za-z]+/g, ' ');

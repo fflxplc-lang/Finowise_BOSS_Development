@@ -87,7 +87,7 @@ suite(async t => {
       throw new Error('holdings: ' + JSON.stringify(H.slice(0, 3)));
     if(!/Priority 1 — concentration & de-risk \| Reduce \| Reliance Industries Ltd/.test(p) || !/Priority 2 — micro-tail & tail cleanup \| (Reduce|Review) \| ZZ Tail Co/.test(p)
       || !/Priority 3 — quartile switches & consolidation \| Switch \| Parag Parikh Flexi Cap Fund Direct Growth → /.test(p) || !/Priority 3 .* \| Switch \| Flexi/i.test(p)
-      || !/Priority 4 — tax & protection checklist \| Review \| Tax: LTCG ₹1.25 L harvest check/.test(p) || !/Emergency fund \(6 months of expenses\)/.test(p) || !/KYC & nominee status/.test(p)
+      || !/Priority 4 — protection & hygiene checklist \| Review \| Emergency fund/.test(p) || /Priority 4[^\n]*Tax: LTCG/.test(p) || !/Emergency fund \(6 months of expenses\)/.test(p) || !/KYC & nominee status/.test(p)
       || P.slice(1).some(r => !['Hold', 'Reduce', 'Switch', 'Review'].includes(r[1]))) throw new Error('plan: ' + p.slice(0, 1500));
     if(BAD.test(JSON.stringify(W))) throw new Error('Buy / Sell in the workbook: ' + (JSON.stringify(W).match(new RegExp('.{60}' + BAD.source + '.{60}')) || [])[0]);
     return wb.name + ' (' + wb.buf.length + ' B): 3 tabs; ' + S.length + ' summary rows, ' + (H.length - 1) + ' holdings, ' + (P.length - 1) + ' plan items; only the four words';

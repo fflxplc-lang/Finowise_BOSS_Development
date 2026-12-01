@@ -151,7 +151,7 @@ suite(async t => {
     const a = await last();
     if(!/^\*\*🏦 Demat Portfolio Analysis — ZZ RAKESH KUMAR\*\*/.test(a.content) || !/\*\*11 holdings worth ₹10,59,200\*\* — matches the statement’s portfolio value/.test(a.content)
       || !/⚠ Nomination Availed: NO/.test(a.content) || !/\| Switch \/ Cleanup-Exit Review \| 2 \|/.test(a.content) || !/Corporate benefits in the period: 2 — ₹3,035/.test(a.content)
-      || a.charts.join() !== 'Sector exposure,Action breakdown') throw new Error(a.content.slice(0, 1500) + ' ' + a.charts);
+      || a.charts.join() !== 'Action breakdown,Sector exposure') throw new Error(a.content.slice(0, 1500) + ' ' + a.charts);
     const leak = [PAN, CLIENT_ID, DP_ID, '12 ZZ Street'].filter(v => a.content.includes(v) || a.files.includes(v));
     if(leak.length || BAD.test(a.content) || BAD.test(a.files)) throw new Error('leak / order word: ' + leak + ' ' + ((a.content + a.files).match(new RegExp('.{40}' + BAD.source + '.{40}')) || [])[0]);
     const wb = await download('📊 Demat workbook (.xlsx)');
@@ -165,8 +165,8 @@ suite(async t => {
     if(!/^RIA_Demat_Analysis_.*\.csv$/.test(csv.name) || csv.buf.toString('utf8').split('\n').length < 13) throw new Error('csv ' + csv.name);
     const pdf = await download('📄 Download Executive PDF');
     const raw = pdf.buf.toString('latin1').replace(/\\([0-7]{3})/g, (m, o) => String.fromCharCode(parseInt(o, 8))).replace(/\\([()\\])/g, '$1');
-    const words = ['DEMAT PORTFOLIO ANALYSIS, STOCK RATING MATRIX & CLEANUP ROADMAP', 'Governance & hygiene alerts', 'Nomination: NO', '1 · Portfolio Executive Dashboard', 'Action Recommendation Breakdown',
-      'Sector-Wise Exposure & Weighted Quality', 'Top 10 holdings & composite score', '2 · Full Stock Rating Matrix', 'TOTAL PORTFOLIO', '3 · Actionable Rebalancing & Portfolio Cleanup Roadmap',
+    const words = ['DEMAT PORTFOLIO ANALYSIS, STOCK RATING MATRIX & CLEANUP ROADMAP', 'Governance & hygiene alerts', 'Nomination: NO', '1 · Executive Dashboard & Hygiene Alerts', 'Action Recommendation Breakdown',
+      '2 · Action Breakdown & Sector Exposure', 'Sector-Wise Exposure & Weighted Quality', 'Top 10 holdings & composite score', '3 · Actionable Rebalancing & Cleanup Roadmap', '4 · Full Stock Rating Matrix (Appendix)', 'TOTAL PORTFOLIO', 'Corporate benefits (dividends)',
       'High-conviction core', 'Overweight trims', 'Distressed / delisted / micro-tail cleanup', 'Human advisor & client approval is mandatory before any transaction'];
     const miss = words.filter(w => raw.indexOf(w) < 0);
     if(raw.slice(0, 4) !== '%PDF' || miss.length) throw new Error('PDF missing: ' + miss.join(', '));

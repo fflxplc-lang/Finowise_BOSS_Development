@@ -217,35 +217,70 @@ def analyze(person, positions, q=None):
            'mix': mix_pct, 'holdings': rows, 'counts': counts, 'duplicates': duplicates,
            'lt_equity_gain': round(lt_equity_gain), 'findings': findings,
            'source': q.source if q else 'Firm Mutual Fund Quartile Ranking Sheet (not loaded)', 'governance': GOVERNANCE}
+    out['next_steps'] = next_steps(out)
+    out['sections'] = SECTIONS
     out['answer'] = write_answer(out)
     return out
 
 
+SECTIONS = ['1 · Snapshot', '2 · What stands out', '3 · Changed since the last analysis', '4 · Holdings — Hold / Reduce / Switch / Review', '5 · Recommended next steps']
+
+
+def next_steps(a):
+    """What to do next, from the numbers above: rebalance, the model portfolio, the tax room, the reviews."""
+    cn, c, out = a['counts'], a['client'], []
+    if cn['Reduce'] or cn['Switch']:
+        out.append('Rebalance: %d Reduce and %d Switch call%s above — run "Rebalance" for the trades that bring the portfolio back to its target mix.'
+                   % (cn['Reduce'], cn['Switch'], '' if cn['Reduce'] + cn['Switch'] == 1 else 's'))
+    rp = str(c.get('risk_profile') or '').strip()
+    out.append(('Model portfolio: compare with the firm\'s %s model portfolio from the fund basket.' % rp) if rp
+               else 'Model portfolio: record the client\'s risk profile first, then compare with the firm\'s model portfolio for it.')
+    if a.get('lt_equity_gain'):
+        room = min(a['lt_equity_gain'], LTCG_EXEMPT)
+        out.append('Tax: book up to %s of long-term equity gain tax-free this financial year (₹1.25 lakh per PAN).' % inr(room))
+    if cn['Review']:
+        out.append('Review: go through the %d Review holding%s with the client before the next SIP date.' % (cn['Review'], '' if cn['Review'] == 1 else 's'))
+    return out
+
+
 def write_answer(a):
-    """The engine's own words: a short Markdown read-out of the numbers above."""
+    """The engine's own words: a short Markdown read-out of the numbers above, in the advisor's order —
+    snapshot, what stands out, what changed since the last analysis, the holdings, the next steps."""
     c = a['client']
+    who = [('age %s' % c['age']) if c.get('age') is not None else '', ('risk profile %s' % c['risk_profile']) if c.get('risk_profile') else 'risk profile not on record']
     lines = ['**🧮 Portfolio analysis — %s**' % (c.get('name') or 'client'),
-             'Computed by RIA AI\'s Python engine from the BOSS records%s.' % ((' · age %s' % c['age']) if c.get('age') is not None else '')]
+             'Computed by RIA AI\'s Python engine from the BOSS records · %s.' % ' · '.join(w for w in who if w)]
     if not a['holdings']:
         lines.append('\nNo holdings with a current value are on the record for this client yet.')
         return '\n'.join(lines)
     g = ''
     if a.get('gain') is not None:
         g = ' · gain %s (%s%%)' % (inr(a['gain']), a['gain_pct'])
-    lines.append('\n**Value %s** · invested %s%s · %d holding%s' % (inr(a['total']), inr(a['invested']), g, len(a['holdings']), '' if len(a['holdings']) == 1 else 's'))
+    lines.append('\n**%s**' % SECTIONS[0])
+    lines.append('**Value %s** · invested %s%s · %d holding%s' % (inr(a['total']), inr(a['invested']), g, len(a['holdings']), '' if len(a['holdings']) == 1 else 's'))
     m = a['mix']
     lines.append('Mix (look-through): equity %s%% · debt %s%% · gold %s%%' % (m['equity'], m['debt'], m['gold']))
     cn = a['counts']
     lines.append('Actions: %d Hold · %d Reduce · %d Switch · %d Review' % (cn['Hold'], cn['Reduce'], cn['Switch'], cn['Review']))
-    if a['findings']:
-        lines.append('\n**What stands out**')
-        lines += ['- ' + f for f in a['findings']]
-    lines.append('\n| Scheme | Value | Weight | Action | Why |')
-    lines.append('|---|---|---|---|---|')
+    lines.append('\n**%s**' % SECTIONS[1])
+    lines += ['- ' + f for f in a['findings']] or ['- No concentration, overlap, micro-tail clutter, unclassified money or LTCG issue found.']
+    changed = a.get('changed_since_last') or []
+    if changed:
+        lines.append('\n**%s**' % SECTIONS[2])
+        lines += ['- %s: %s → %s' % (x['scheme'], x['was'], x['now']) for x in changed[:8]]
+        if len(changed) > 8:
+            lines.append('- …and %d more.' % (len(changed) - 8))
+    lines.append('\n**%s**' % SECTIONS[3])
+    lines.append('| Scheme | Value | Weight | Pillar | Action | Reason / target |')
+    lines.append('|---|---|---|---|---|---|')
     for r in a['holdings'][:25]:
         why = str(r['why']).replace('|', '/')
-        lines.append('| %s | %s | %s%% | %s | %s |' % (str(r['scheme']).replace('|', '/'), inr(r['current']), r['weight_pct'], r['action'], why))
+        if r.get('target') and r['action'] == 'Switch' and str(r['target']) not in why:
+            why += ' Target: %s.' % str(r['target']).replace('|', '/')
+        lines.append('| %s | %s | %s%% | %s | %s | %s |' % (str(r['scheme']).replace('|', '/'), inr(r['current']), r['weight_pct'], r.get('pillar') or '—', r['action'], why))
     if len(a['holdings']) > 25:
-        lines.append('\n…and %d more holdings.' % (len(a['holdings']) - 25))
+        lines.append('\n…and %d more holdings (the PDF lists every one).' % (len(a['holdings']) - 25))
+    lines.append('\n**%s**' % SECTIONS[4])
+    lines += ['- ' + s for s in a.get('next_steps') or next_steps(a)]
     lines.append('\nSource: %s. %s' % (a['source'], a['governance']))
     return '\n'.join(lines)

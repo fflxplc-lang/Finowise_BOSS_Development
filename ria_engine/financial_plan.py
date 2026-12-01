@@ -739,6 +739,11 @@ def _goal_rows(goals):
              rupees(g['future_total']), rupees(g['seed_fv']), rupees(g['shortfall']), rupees(g['sip_step']), rupees(g['sip_flat'])] for g in goals]
 
 
+def priority_title(P):
+    nd = sorted(r['next_due'] for r in P['sips'] if r.get('next_due'))
+    return 'Priority actions before the next SIP date' + (' (%s)' % nd[0] if nd else '')
+
+
 def _sections(P, members):
     A, H = P['assumptions'], P['household']
     S = []
@@ -771,12 +776,12 @@ def _sections(P, members):
     if not P['household_allocation'].get('Debt'):
         stand.append('No debt holding — nothing cushions an equity fall.')
     stand.append('Insurance cover is not on record — confirm term and health cover.')
-    pri = [t for _, t in P['timeline'][:3]]
+    pri = ['%s — %s' % t for t in P['timeline'][:3]]
     sec(1, 'Executive Summary', lines('Where the family stands', stand),
         table(['Goal', 'Year', 'Future cost / corpus', 'Starting SIP (10% step-up)', 'Flat SIP'],
               [[g['name'], str(g['year']), rupees(g['future_total']), rupees(g['sip_step']), rupees(g['sip_flat'])] for g in goals], 'What the goals need'),
         note('The existing portfolio is counted as seed money for the goals (after the emergency fund). A flat SIP needs roughly twice the starting amount of a 10%-step-up SIP.'),
-        lines('Main findings', (P['findings'] + P['sip_findings'])[:8]), lines('Priority actions', pri))
+        lines('Main findings', (P['findings'] + P['sip_findings'])[:8]), lines(priority_title(P), pri))
     sec(2, 'Family Profile & Planning Assumptions',
         table(['Member', 'Date of birth', 'Age', 'Retires (age / year)', 'Monthly SIP', 'Risk profile'],
               [[m['name'], m['dob'], str(m['age']), '%d / %d' % (m['retirement_age'], m['retirement_year']), rupees(m['sip']), m['risk']] for m in P['members']]),
@@ -793,15 +798,16 @@ def _sections(P, members):
             ['Monthly SIP'] + [rupees(m['sip']) for m in P['members']] + [rupees(H['sip'])],
             ['Number of funds'] + [str(m['funds']) for m in P['members']] + [str(H['funds'])]]
     sec(3, 'Household Snapshot', table(cols, snap))
-    sec(4, 'SIP & Cash-Flow Review',
-        table(['Member', 'Fund', 'Monthly SIP', 'Start', 'Instalments due', 'Expected', 'Invested', 'Next due'],
-              [[r['member'], r['fund'], rupees(r['monthly']), r['start'] or '—', str(r['instalments_due']), rupees(r['expected']), rupees(r['invested']), r['next_due'] or '—'] for r in P['sips']]),
-        lines('Observations', P['sip_findings'] or ['No missing instalments, stopped SIPs or fragmentation found.']))
+    sip_tables = [table(['Fund', 'Monthly SIP', 'Start', 'Instalments due', 'Expected', 'Invested', 'Next due'],
+                        [[r['fund'], rupees(r['monthly']), r['start'] or '—', str(r['instalments_due']), rupees(r['expected']), rupees(r['invested']), r['next_due'] or '—'] for r in P['sips'] if r['member'] == nm],
+                        'SIPs — %s' % nm) for nm in names]
+    sec(4, 'SIP & Cash-Flow Review', *(sip_tables if any(sip_tables) else [note('No SIPs on record.')]),
+        lines('Observations', P['sip_findings'] or ['No missing instalments, stopped SIPs, missing step-ups or fragmentation found.']))
     sec(5, 'Performance Review (approximate XIRR)',
         table(['Member', 'Fund', 'Invested', 'Current', 'Return (XIRR)'],
               [[r['member'], r['fund'], rupees(r['invested']), rupees(r['current']), r['xirr']['label']] for r in P['performance']]),
-        note('Household return: %s. A typical bank FD earns about %s. Returns under 12 months are too short to judge — check any fund against its benchmark and peers before acting; never a knee-jerk exit.'
-             % (('about %.1f%%' % P['household_xirr']) if P['household_xirr'] is not None else 'not computable', pct(A['fd_rate']))),
+        lines('Reading the numbers', ['Household return: %s. A typical bank FD earns about %s.' % (('about %.1f%%' % P['household_xirr']) if P['household_xirr'] is not None else 'not computable', pct(A['fd_rate'])),
+                                      'Returns under 12 months are too short to judge — check any fund against its benchmark and peers before acting; never a knee-jerk exit.']),
         lines('Report inconsistencies', P['inconsistencies'], 'warn'))
     acols = ['Asset class'] + names + ['Household now', 'Proposed target']
     hv = H['value'] or 1
@@ -815,15 +821,20 @@ def _sections(P, members):
         lines('Findings', P['findings'] or ['No overlap, fragmentation, concentration or risk mismatch found.']))
     pb = [table(['Holding', 'Action', 'SIP', 'Rationale'], [[r['holding'], r['action'], r['sip'], r['why'] + ((' Target: ' + r['target'] + '.') if r['target'] else '')] for r in rows], 'Playbook — ' + nm)
           for nm, rows in P['playbook'].items()]
-    sec(7, 'Fund Action Playbook', *pb, table(['Sleeve', 'From the firm’s basket', 'Instruction'], [list(a) for a in P['additions']], 'Additions'),
+    sec(7, 'Advisory Action Playbook', *pb, table(['Sleeve', 'From the firm’s basket', 'Instruction'], [list(a) for a in P['additions']], 'Basket additions'),
         note('Actions are Hold / Reduce / Switch / Review for holdings, and Stop SIP / Increase SIP / Keep SIP / Add from basket / Consolidate for SIPs. ' + GOVERNANCE))
     T = P['tax']
     tx = [table(['Fund', 'Tax type', 'Holding period', 'Unrealized gain'], [[r['fund'], r['type'], r['status'], rupees(r['gain']) if r['gain'] is not None else '—'] for r in t['rows']],
                 '%s — long-term equity gain %s; book up to %s tax-free this year' % (t['member'], rupees(t['lt_equity_gain']), rupees(t['harvest']))) for t in T['members']]
-    sec(8, 'Tax Planning (each member’s own PAN)', *tx,
-        lines('Rules and cautions (not tax advice)', [
-            'Equity held over 12 months: long-term gains taxed at %.1f%% above ₹1.25 lakh a year per PAN — %s across %d members if each has their own PAN. Up to 12 months: %.0f%%.' % (LTCG_RATE, rupees(T['combined_exempt']), len(P['members']), STCG_RATE),
-            'Non-equity funds (debt, gold, hybrids with 35–65%% equity, Fund of Funds): slab rate if held under 24 months, %.1f%% from 24 months, with no ₹1.25 lakh exemption — avoid early redemptions.' % LTCG_RATE,
+    sec(8, 'Tax Planning (each member’s own PAN)',
+        lines('This financial year’s rules (not tax advice)', [
+            'Equity held over 12 months: long-term gains taxed at %.1f%% above ₹1.25 lakh a year per PAN. Up to 12 months: %.0f%%.' % (LTCG_RATE, STCG_RATE),
+            'Non-equity funds (debt, gold, hybrids with 35–65%% equity, Fund of Funds): slab rate if held under 24 months, %.1f%% from 24 months, with no ₹1.25 lakh exemption — avoid early redemptions.' % LTCG_RATE]),
+        kv('Combined family capacity', [['Exemption per PAN', rupees(LTCG_EXEMPT)], ['Members with their own PAN', str(len(P['members']))],
+                                        ['Combined tax-free LTCG this year', '%s across %d members' % (rupees(T['combined_exempt']), len(P['members']))],
+                                        ['Bookable now (capped per PAN)', rupees(sum(t['harvest'] for t in T['members']))]]),
+        *tx,
+        lines('Clubbing, dividends and the CAS', [
             'Clubbing: a spouse’s SIPs should be paid from that spouse’s own income and bank account, or the income is taxed in the hands of the one who funded it.',
             'Dividends are taxed at slab rate. The ₹1.25 lakh exemption does not carry forward — unused, it is lost for the year.',
             'Holding periods here come from the records; confirm them against the CAS before booking any gain.']))
@@ -838,16 +849,17 @@ def _sections(P, members):
     eg = [g for g in goals if g['kind'] != 'retirement']
     sec(10, 'Child / Milestone Goals Plan',
         table(['Goal', 'Target year', 'Years left', 'Cost today', 'Future cost', 'Seed grows to', 'Shortfall', 'SIP (10% step-up)', 'Flat SIP'], _goal_rows(eg)),
-        lines('Rollover and glide path', [g['rollover'] for g in eg] + ['Glide path: from about 3 years before each goal, move its money gradually into debt / liquid funds, reaching at least 70% debt in the final 12 months.']))
+        lines('Rollover', [g['rollover'] for g in eg]),
+        lines('Glide path', ['From about 3 years before each goal, move its money gradually into debt / liquid funds, reaching at least 70% debt in the final 12 months.']))
     R = next(g for g in goals if g['kind'] == 'retirement')
     sec(11, 'Retirement Plan',
         kv('Retirement (%d)' % R['year'], [['Monthly expense at retirement', rupees(R['monthly_at_start'])], ['Annual expense at retirement', rupees(R['annual_at_start'])],
                                           ['Years of income needed', '%d (to %s’s age %d)' % (A['horizon_end_year'] - R['year'], A['younger_member'], A['life_expectancy'])],
                                           ['Corpus needed (base %s after retirement)' % pct(A['post_return']), rupees(R['future'])], ['Medical / longevity buffer (10%)', rupees(R['buffer'])],
-                                          ['Total corpus', rupees(R['future_total'])], ['Today’s portfolio (seed) grows to', rupees(R['seed_fv'])],
-                                          ['Monthly SIP with 10% step-up', rupees(R['sip_step'])], ['Flat monthly SIP', rupees(R['sip_flat'])]]),
+                                          ['Total corpus', rupees(R['future_total'])]]),
         table(['Return after retirement', 'Corpus needed'], [[pct(s['post']) + (' (base)' if abs(s['post'] - A['post_return']) < 1e-9 else ''), rupees(s['corpus'])] for s in R['sensitivity']], 'Sensitivity'),
-        lines('Glide path and income', ['Before retirement: reduce equity gradually over the last 5–7 years toward the target mix.',
+        kv('Step-up vs flat SIP', [['Today’s portfolio (seed) grows to', rupees(R['seed_fv'])], ['Monthly SIP with 10% step-up', rupees(R['sip_step'])], ['Flat monthly SIP', rupees(R['sip_flat'])]]),
+        lines('Glide path and 3-bucket SWP', ['Before retirement: reduce equity gradually over the last 5–7 years toward the target mix.',
                                         'Three buckets at retirement: years 1–3 in liquid / short-duration funds; years 4–10 in hybrid / debt; year 10 onward in equity, refilling the first bucket by SWP.',
                                         'EPF, PPF and NPS balances are not in this plan yet — confirm them; they lower the SIP needed.']))
     gnames = [g['name'] for g in goals]
@@ -856,7 +868,7 @@ def _sections(P, members):
         table(['Owner', 'Goal', 'Fund / category', 'Now', 'Plan A'], [[r['owner'], r['goal'], r['fund'], rupees(r['now']), rupees(r['plan_a'])] for r in P['plan_a']]
               + [['Household total', '', '', rupees(H['sip']), rupees(P['plan_a_total'])]], 'Plan A — recommended SIPs'))
     sens = R.get('lower_rise_pct')
-    sec(13, 'Time-Bucketed Action Plan', table(['When', 'What'], [list(t) for t in P['timeline']]))
+    sec(13, 'Action Plan', table(['When', 'Action'], [list(t) for t in P['timeline']]))
     sec(14, 'Risks & Disclosures', lines('', [
         'Returns are assumptions, not promises. A 1%% lower return before retirement raises the retirement SIP needed by about %s.' % (pct(sens, 0) if sens is not None else '—'),
         'Inflation above the assumption raises every goal’s cost; review every April.',
@@ -867,20 +879,46 @@ def _sections(P, members):
 
 
 def _answer(P):
-    H, goals = P['household'], P['goals']
-    L = ['**📘 Financial Plan — %s** (DRAFT for advisor review)' % P['family_name'], '',
+    """The chat answer: the PDF's sections 1 to 14, in the PDF's order — the summary in full, then one line for each later section."""
+    H, goals, A, T, F = P['household'], P['goals'], P['assumptions'], P['tax'], P['foundation']
+    title = {s['n']: s['title'] for s in P['sections']}
+    head = lambda n: '**%d · %s**' % (n, title[n])
+    L = ['**📘 Financial Plan — %s** (DRAFT for advisor review)' % P['family_name'], '', head(1),
          '**Where the family stands:** value %s against %s invested — gain %s%s; active SIPs %s a month%s.' % (
              rupees(H['value']), rupees(H['invested']), rupees(H['gain'] or 0), (' (%s)' % pct(H['gain_pct'])) if H['gain_pct'] is not None else '',
              rupees(H['sip']), '' if P['step_up_any'] else ', none with a yearly step-up'), '',
          '| Goal | Year | Future cost / corpus | Starting SIP (10% step-up) | Flat SIP |', '|---|---|---|---|---|']
     L += ['| %s | %s | %s | %s | %s |' % (g['name'], g['year'], rupees(g['future_total']), rupees(g['sip_step']), rupees(g['sip_flat'])) for g in goals]
-    L += ['', '**Plan A:** %s a month in all with a 10%% yearly step-up funds every goal (now %s).' % (rupees(P['plan_a_total']), rupees(H['sip']))]
-    fs = (P['sip_findings'] + P['findings'])[:5]
+    fs = (P['findings'] + P['sip_findings'])[:5]
     if fs:
         L += ['', '**Main findings:**'] + ['- ' + f for f in fs]
-    L += ['', '**Priority actions:**'] + ['- **%s** — %s' % t for t in P['timeline'][:3]]
+    L += ['', '**%s:**' % priority_title(P)] + ['- **%s** — %s' % t for t in P['timeline'][:3]]
+    L += ['', head(2), 'Members: %s; dependents: %s. Inflation %s (education %s), returns %s before and %s after retirement, planned to %s’s age %d.' % (
+        ', '.join('%s (%d, %s)' % (m['name'], m['age'], m['risk']) for m in P['members']),
+        ', '.join(c['name'] for c in P['children']) or 'none on record', pct(A['inflation']), pct(A['edu_inflation']), pct(A['pre_return']), pct(A['post_return']),
+        A['younger_member'], A['life_expectancy'])]
     if P['assumed']:
-        L += ['', '**%s:** %s' % (ASSUMED, '; '.join(P['assumed'][:6]))]
-    L += ['', '**Information still needed:** ' + '; '.join(P['info_needed'][:8]), '',
-          'The full 14-section plan is in the PDF below.', '', '_' + P['status'] + '_', '_' + GOVERNANCE + '_']
+        L += ['**%s:** %s' % (ASSUMED, '; '.join(P['assumed'][:6]))]
+    L += ['**Information still needed:** ' + '; '.join(P['info_needed'][:8]), '']
+    hv = H['value'] or 1
+    acts = {}
+    for rows in P['playbook'].values():
+        for r in rows:
+            acts[r['action']] = acts.get(r['action'], 0) + 1
+    eg = [g for g in goals if g['kind'] != 'retirement']
+    R = next(g for g in goals if g['kind'] == 'retirement')
+    L += ['%s — value %s, %d funds, SIPs %s a month.' % (head(3), rupees(H['value']), H['funds'], rupees(H['sip'])),
+          '%s — %d SIP%s; %s' % (head(4), len(P['sips']), '' if len(P['sips']) == 1 else 's', (P['sip_findings'][0] if P['sip_findings'] else 'no missing instalments or stopped SIPs.')),
+          '%s — household return %s (bank FD about %s).' % (head(5), ('about %.1f%%' % P['household_xirr']) if P['household_xirr'] is not None else 'not computable', pct(A['fd_rate'])),
+          '%s — equity %s now against a %s target%s' % (head(6), pct(P['household_allocation'].get('Pure Equity', 0) / hv * 100, 0), pct(P['target_allocation'].get('Pure Equity', 0), 0),
+                                                       ('; ' + P['findings'][0]) if P['findings'] else '.'),
+          '%s — %s; %d basket addition%s.' % (head(7), ' · '.join('%s %d' % (k, acts.get(k, 0)) for k in ('Hold', 'Reduce', 'Switch', 'Review')), len(P['additions']), '' if len(P['additions']) == 1 else 's'),
+          '%s — up to %s of long-term gain tax-free this year across %d PANs; bookable now %s.' % (head(8), rupees(T['combined_exempt']), len(P['members']), rupees(sum(t['harvest'] for t in T['members']))),
+          '%s — emergency fund %s (%d × expenses), gap %s.' % (head(9), rupees(F['emergency']), A['emergency_months'], rupees(F['gap'])),
+          '%s — %s' % (head(10), '; '.join('%s %d: %s a month with a 10%% step-up' % (g['name'], g['year'], rupees(g['sip_step'])) for g in eg) if eg else 'no child or milestone goal on record.'),
+          '%s — corpus %s by %d; %s a month with a 10%% step-up, or %s flat.' % (head(11), rupees(R['future_total']), R['year'], rupees(R['sip_step']), rupees(R['sip_flat'])),
+          '%s — **Plan A:** %s a month in all with a 10%% yearly step-up funds every goal (now %s).' % (head(12), rupees(P['plan_a_total']), rupees(H['sip'])),
+          '%s — first: %s.' % (head(13), ('%s — %s' % P['timeline'][0]).rstrip('.') if P['timeline'] else 'nothing scheduled'),
+          '%s — returns are assumptions, not promises; review every April.' % head(14),
+          '', 'The full 14-section plan is in the PDF below, in this same order.', '', '_' + P['status'] + '_', '_' + GOVERNANCE + '_']
     return '\n'.join(L)

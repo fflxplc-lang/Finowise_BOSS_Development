@@ -92,7 +92,7 @@ class Engine:
                    for h in a['holdings'] if h['scheme'] in before and before[h['scheme']] != h['action']]
         a['changed_since_last'] = changed
         if changed:
-            a['answer'] += '\n\n**Changed since the last analysis:** ' + '; '.join('%s %s → %s' % (c['scheme'], c['was'], c['now']) for c in changed[:8])
+            a['answer'] = an.write_answer(a)            # what changed sits right under the findings, not after the table
         summary = {k: a[k] for k in ('total', 'invested', 'gain', 'mix', 'counts', 'findings')}
         a['analysis_id'] = self.store.save_analysis('client', summary, person['id'], person.get('name'), self._who(req),
                                                     [{'scheme': h['scheme'], 'action': h['action'], 'why': h['why'],
