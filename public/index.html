@@ -61135,7 +61135,7 @@ function aiDrawPanel(){
           <span class="ria-attach-ico">${riaUpIcon(ai.staged.kind)}</span><span class="ria-attach-name">${esc(ai.staged.name)}</span>
           <span class="ria-attach-type ria-ft-${esc(String(ai.staged.kind || '').toLowerCase())}">${esc(String(ai.staged.kind || '').toUpperCase())}</span><span class="ria-attach-meta">${esc(riaUpSize(ai.staged.size))}</span>
           <button type="button" class="ria-attach-x" onclick="riaUpUnstage()" title="Remove the file" aria-label="Remove the attached file">✕</button></div>` : ''}${ai.stageErr ? `<div class="ria-attach-err" id="riaAttachErr">⚠ ${esc(ai.stageErr)}</div>` : ''}</div>` : ''}
-        <textarea id="aiInput" rows="2" placeholder="${ai.staged ? 'Ask about this file — or press Enter for the full research…' : blocked && !riaUpTyping() ? 'The assistant is not available' : 'Ask in English or Hinglish…'}"
+        <textarea id="aiInput" rows="2" placeholder="${ai.staged ? 'Ask about this file — or press Enter for the full review…' : blocked && !riaUpTyping() ? 'The assistant is not available' : 'Ask in English or Hinglish…'}"
           ${blocked && !riaUpTyping()?'disabled':''} onkeydown="aiComposeKey(event)">${esc(ai.draft||'')}</textarea>
         <div class="ria-composer-bar">
           <div class="ria-composer-tools">
