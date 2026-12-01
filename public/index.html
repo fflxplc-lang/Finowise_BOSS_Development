@@ -60672,12 +60672,15 @@ async function aiSend(){
     if(sopDoc && !sopDoc.available){ const alts = sopDoc.__alts; await riaSopLoad(true); sopDoc = riaSopById(sopDoc.id) || sopDoc; if(alts) sopDoc.__alts = alts; }
     const nav = eng || upQ || diagC || sopDoc || awaiting || onboarding ? null : bossPageOpenIntent(q);
     const desk = eng || nav || upQ || diagC || sopDoc ? null : await riaDeskHandle(q);
+    /* stock / fund research by the engine (deep-dive, comparison, screener) — only once every existing route has passed */
+    const resQ = eng || nav || upQ || diagC || sopDoc || desk || awaiting || onboarding ? null : await riaResIntent(q);
     out = eng ? await riaEngRun(eng, q)
         : upQ ? riaUpAnswer(q)
         : diagC ? riaDiagClientAnswer(diagC, q)
         : sopDoc ? riaSopAnswer(sopDoc)
         : desk ? desk
         : nav ? bossOpenNow(q, nav)
+        : resQ ? await riaResRun(resQ, q)
         : riaTotalAumIntent(q) && !ai.forceClient ? await riaTotalAumTurn()
         : aiLooksLikeReport(q) ? await aiRunReport(q) : await bossRunChat(q);
   }catch(e){ aiIgnoreStale(e); return; }
@@ -65728,7 +65731,18 @@ const RIA_TL_COLS = {
   opm: ['operating profit margin qtr %', 'operating profit margin', 'opm %', 'opm', 'operating margin %'],
   price: ['current price', 'price', 'ltp', 'cmp', 'last price'],
   mcap: ['market capitalization', 'market cap', 'mcap', 'market capitalisation'],
-  status: ['status', 'remarks', 'insolvency status', 'flag', 'notes']
+  status: ['status', 'remarks', 'insolvency status', 'flag', 'notes'],
+  roce: ['roce annual %', 'roce annual', 'roce %', 'roce', 'return on capital employed'],
+  divYield: ['dividend yield %', 'dividend yield', 'div yield %', 'div yield'],
+  promoter: ['promoter holding latest %', 'promoter holding %', 'promoter holding', 'promoter %'],
+  promoterChg: ['promoter holding change qoq %', 'promoter holding change qoq', 'promoter change qoq %', 'change in promoter holding %'],
+  fii: ['fii holding current qtr %', 'fii holding %', 'fii holding', 'fpi holding %', 'fii %'],
+  fiiChg: ['fii holding change qoq %', 'fii holding change qoq', 'fii change qoq %', 'change in fii holding %'],
+  dii: ['dii holding current qtr %', 'dii holding %', 'dii holding', 'dii %'],
+  diiChg: ['dii holding change qoq %', 'dii holding change qoq', 'dii change qoq %', 'change in dii holding %'],
+  pledge: ['promoter pledge %', 'promoter holding pledge percentage % qtr', 'pledged percentage', 'pledge %', 'pledge'],
+  revGrowth: ['revenue growth qtr yoy %', 'operating revenue growth qtr yoy %', 'revenue growth yoy %', 'sales growth yoy %'],
+  patGrowth: ['net profit qtr growth yoy %', 'net profit growth yoy %', 'pat growth yoy %', 'profit growth yoy %']
 };
 const riaTlNorm = s => String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9%/]+/g, ' ').trim();
 /* A Trendlyne export (its first sheet) → the rows the server keeps. */
@@ -65749,7 +65763,7 @@ function riaTlRowsOf(grid){
   rows.slice(head + 1).forEach(r=>{
     const o = {};
     Object.keys(map).forEach(k=>{ const f = map[k], v = r[k];
-      if(['isin', 'nse', 'bse', 'name', 'sector', 'industry', 'status'].includes(f)){ const s = String(v || '').trim(); if(s) o[f] = f === 'isin' ? s.toUpperCase() : s; }
+      if(['isin', 'nse', 'bse', 'name', 'sector', 'industry', 'status'].includes(f)){ /* text columns */ const s = String(v || '').trim(); if(s) o[f] = f === 'isin' ? s.toUpperCase() : s; }
       else { const n = num(v); if(n != null) o[f] = n; } });
     if(o.isin || o.nse || o.name) out.push(o);
   });
@@ -65763,6 +65777,8 @@ async function riaTlLoad(force){
     const j = r.ok ? await r.json() : {rows: [], meta: null};
     riaTl.rows = j.rows || []; riaTl.meta = j.meta || null; riaTl.byIsin = new Map(); riaTl.byName = new Map();
     riaTl.rows.forEach(x=>{ if(x.isin) riaTl.byIsin.set(x.isin, x); if(x.name) riaTl.byName.set(riaDematKey(x.name), x); if(x.nse) riaTl.byName.set(riaDematKey(x.nse), x); });
+    /* Trendlyne's scores are 0–100: a column with any value above 10 is on that scale, so its 10 means 1 / 10, never 10 / 10 */
+    riaTl.big = {}; ['durability', 'valuation', 'momentum'].forEach(k=>{ riaTl.big[k] = riaTl.rows.some(x=>(x[k] || 0) > 10); });
     riaTl.at = Date.now();
   } catch(e){ /* offline: every stock shows as unrated */ }
   return riaTl;
@@ -65890,8 +65906,9 @@ function riaDematReview(st, tl){
     const distressed = RIA_DISTRESS_RE.test((t && t.status) || '') || RIA_DISTRESS_RE.test(r.name) || (r.price != null && r.price < 10 && (r.value || 0) < 5000);
     const tail = (r.value || 0) < 5000;
     let s = {d: null, q: null, v: null, t: null}, source = 'unrated — not in the Trendlyne sheet', sector = (t && (t.sector || t.industry)) || '';
-    if(t && !gold){ s = {d: riaTl10(t.durability), q: riaTlQuality(t), v: riaTl10(t.valuation), t: riaTl10(t.momentum)}; source = 'Trendlyne sheet' + (sheetDate ? ' (' + sheetDate + ')' : ''); }
-    if(gold){ s = {d: 8, q: 7, v: 6, t: t && t.momentum != null ? riaTl10(t.momentum) : 6}; source = 'fallback — gold / silver ETF as a portfolio hedge'; sector = 'Commodities / Gold ETF'; }
+    const sc10 = k => t[k] == null ? null : riaTl10(tl.big && tl.big[k] ? t[k] / 10 : t[k]);
+    if(t && !gold){ s = {d: sc10('durability'), q: riaTlQuality(t), v: sc10('valuation'), t: sc10('momentum')}; source = 'Trendlyne sheet' + (sheetDate ? ' (' + sheetDate + ')' : ''); }
+    if(gold){ s = {d: 8, q: 7, v: 6, t: t && t.momentum != null ? sc10('momentum') : 6}; source = 'fallback — gold / silver ETF as a portfolio hedge'; sector = 'Commodities / Gold ETF'; }
     else if(distressed && !t){ s = {d: 1, q: 1, v: 2, t: 1}; source = 'fallback — distressed / micro-tail'; }
     else if(unlisted){ source = 'fallback — unlisted / illiquid (unrated)'; sector = sector || 'Unlisted / Illiquid'; }
     else if(fund && !t){ sector = 'ETF / Mutual Fund'; source = 'unrated — fund not in the Trendlyne sheet'; }
@@ -66341,6 +66358,57 @@ function riaEngAct(a){
   riaPushUser(label + (c ? ' — ' + clientDisplayName(c) : ''));
   ai.busy = true; aiDrawPanel();
   return riaEngRun({kind: a.kind, client: c, params: {profile: a.profile, horizon: a.horizon}}, label).then(()=>{ ai.busy = false; ai.phase = ''; riaDone(); });
+}
+/* =====================================================================
+   RIA AI RESEARCH — STOCKS AND FUNDS (01-12-2026)
+
+   "TCS kaisa hai?", "Analyze Tata Motors", "HDFC Bank vs ICICI Bank",
+   "Parag Parikh Flexi Cap vs HDFC Flexi Cap", "low debt high ROE IT
+   stocks", "4/5 years top quartile flexi cap funds", "client ke portfolio
+   me kaunse stocks weak / overvalued hain": answered by the Python engine
+   (ria_engine/research/) from the firm's Trendlyne export, the quartile
+   sheet, the fund basket and live quotes, each figure with its "As of …
+   · Source: …" line, and — when a client or an uploaded statement is in
+   focus — what it means for their own holdings. Nothing new is drawn: the
+   answer is an ordinary chat bubble with its tables and follow-up pills.
+   Asked only after every existing route has passed; a question the engine
+   finds no stock or fund in, or any question while the engine is down, is
+   answered the way it always was.
+   ===================================================================== */
+const RIA_RES_ASK = /\b(analy[sz]e|analysis|deep[- ]?dive|kaisa\s+(?:hai|h|he|rahega|lagta)|kaisi\s+(?:hai|h|he)|outlook|fundamentals?|valuation|vs\.?|versus|v\/s|compare|comparison|screen(?:er)?|low debt|debt[- ]?free|high (?:roe|roce)|top quartile|quartile record|overvalued|undervalued|weak|kamzor|mehenge|stocks?\s+(?:with|having|jinke|jinka))\b/i;
+const RIA_RES_NOT = /\b(portfolio analysis|portfolio ka|branch|allocation|drift|current vs target|target allocation|sips?|mandate|nominee|kyc|report|pms|aif|rebalanc\w*|financial plan|goal plan|risk analysis|sharpe|beta|harvest\w*|ltcg|hold\s*\/\s*reduce|iska|iski|inka|clutter|micro)\b/i;
+async function riaResIntent(q){
+  const t = String(q || '');
+  if(t.length > 300 || !RIA_RES_ASK.test(t) || RIA_RES_NOT.test(t)) return null;
+  /* a question about a named client stays with the client flows — unless it asks which of their stocks are weak / overvalued */
+  const named = typeof bossClientsNamedIn === 'function' ? bossClientsNamedIn(t) : [];
+  if(named.length && !/\b(weak|overvalued|kamzor|mehenge|expensive)\b/i.test(t)) return null;
+  if(!(await riaEngStatus())) return null;
+  return {client: named.length === 1 ? named[0] : riaEngClient(t)};
+}
+/* The uploaded statement in focus, for "what it means for this client": names, ISINs and amounts only. */
+function riaResUpload(){
+  const u = ai.upload; if(!u || ai.subject !== 'upload' || !u.up) return null;
+  const rows = u.up.demat && u.up.demat.review ? u.up.demat.review.rows.map(r=>({name: r.name, isin: r.isin, value: r.value}))
+    : (u.up.rows || []).filter(r=>!r.noName).map(r=>({name: r.name, isin: r.isin || '', value: r.cur != null ? r.cur : r.current, pnl: r.pnl, pnl_pct: r.pnlPct}));
+  return {who: (u.up.meta && u.up.meta.client) || u.up.name, holdings: rows.filter(r=>r.value > 0).slice(0, 500)};
+}
+async function riaResRun(e, q){
+  ai.phase = 'RIA AI is researching'; aiDrawPanel();
+  try {
+    const upload = riaResUpload();
+    const j = await riaEngPost('research', {q, client_id: !upload && e.client ? e.client.id : null, upload});
+    if(!j || !j.handled) return await bossRunChat(q);        // no stock or fund in it: the usual answer
+    if(e.client && !upload) riaSetActiveClient(e.client);
+    const actions = (j.actions || []).map(a=>({label: a.label, act: {t: 'say', text: a.q}}));
+    actions.push({label: '☰ Main Menu', act: {t: 'menu'}});
+    riaPushBot({content: riaActionWords(j.answer || ''), actions, engine: 'research', research: {mode: j.mode, entities: j.entities || [], signal: j.signal || null},
+      clients: e.client && !upload ? [{id: e.client.id, name: clientDisplayName(e.client)}] : undefined});
+  } catch(err){
+    if(err.status === 503){ riaEng.up = false; return await bossRunChat(q); }   // the engine stopped meanwhile
+    riaPushBot({content: '⚠ ' + (err.message || 'Research could not be completed.')});
+  }
+  return {};
 }
 /* =====================================================================
    FAMILY FINANCIAL PLAN — THE FIRM'S 14-SECTION ADVISORY PLAN (30-11-2026)

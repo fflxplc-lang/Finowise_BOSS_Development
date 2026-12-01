@@ -1162,7 +1162,8 @@ app.put('/api/sops/pdf/:file', checkApiKey, express.raw({ type: 'application/pdf
    deploys never touch it) and served to any signed-in user — stock data
    only, nothing about a client. Nothing here calls Trendlyne. */
 const TL_FILE = path.join(path.dirname(DB_FILE), 'trendlyne-sheet.json');
-const TL_NUM = ['durability', 'valuation', 'momentum', 'roe', 'roa', 'pe', 'pb', 'piotroski', 'de', 'opm', 'price', 'mcap'];
+const TL_NUM = ['durability', 'valuation', 'momentum', 'roe', 'roa', 'pe', 'pb', 'piotroski', 'de', 'opm', 'price', 'mcap',
+  'roce', 'divYield', 'promoter', 'promoterChg', 'fii', 'fiiChg', 'dii', 'diiChg', 'pledge', 'revGrowth', 'patGrowth'];
 const TL_TXT = ['isin', 'nse', 'bse', 'name', 'sector', 'industry', 'status'];
 app.get('/api/ria/trendlyne', checkApiKey, (req, res) => {
   if (!signedInUser(req)) return res.status(401).json({ error: 'not signed in' });
@@ -3263,6 +3264,57 @@ app.post('/api/ria/engine/portfolio/rebalance', checkApiKey, riaEngineRoute('/po
 app.post('/api/ria/engine/book/report', checkApiKey, riaEngineRoute('/book/report', { timeout: 120000 }));
 /* a family's 14-section financial plan: the engine checks every client_id against the person's own clients (404 otherwise) */
 app.post('/api/ria/engine/financial-plan', checkApiKey, riaEngineRoute('/financial-plan', { timeout: 120000 }));
+/* RIA AI RESEARCH (01-12-2026): a stock deep-dive, a comparison, a screener — answered by the engine from the
+   firm's Trendlyne export, the quartile sheet and live quotes. The engine says which quotes it needs; this server
+   fetches them with the same quote code as /api/market/quote (Yahoo Finance, cached) and asks again. Only stock
+   symbols and stock / fund names ever go to the feed — never a client's name, PAN, mobile, e-mail or account; a
+   name that matches one of the person's clients is not searched. CRM records go only when a client is in focus. */
+const RIA_RES_QUOTE_KEYS = ['symbol', 'name', 'exchange', 'price', 'time', 'prevClose', 'change', 'changePct', 'dayHigh', 'dayLow', 'high52', 'low52', 'fromHigh52Pct',
+  'returnsPct', 'technical', 'rsi14', 'sma20', 'sma50', 'sma200', 'trend'];
+function riaResUpload(u) {
+  if (!u || typeof u !== 'object' || !Array.isArray(u.holdings)) return null;
+  const n = v => (typeof v === 'number' && isFinite(v) ? v : null);
+  return { who: String(u.who || '').slice(0, 80), holdings: u.holdings.slice(0, 500).map(h => ({ name: String((h && h.name) || '').slice(0, 160),
+    isin: /^IN[A-Z0-9]{10}$/.test(String((h && h.isin) || '')) ? h.isin : '', value: n(h && h.value), pnl: n(h && h.pnl), pnl_pct: n(h && h.pnl_pct) })).filter(h => h.name && h.value > 0) };
+}
+app.post('/api/ria/engine/research', checkApiKey, async (req, res) => {
+  const user = signedInUser(req);
+  if (!user) return res.status(401).json({ error: 'not signed in' });
+  const scope = riaEngineScope(user);
+  if (scope.refuse) return res.status(403).json({ error: scope.message });
+  const b = req.body || {};
+  let tl = { rows: [], meta: null };
+  try { tl = JSON.parse(fs.readFileSync(TL_FILE, 'utf8')); } catch (e) { /* no sheet yet */ }
+  const body = { q: String(b.q || '').slice(0, 400), lang: b.lang === 'hi' || b.lang === 'en' ? b.lang : undefined, client_id: b.client_id ? String(b.client_id) : null,
+    upload: riaResUpload(b.upload), trendlyne: tl, user: { id: user.id, name: user.name || '', email: user.email || '', role: user.role || '' }, scope: scope.label,
+    stores: b.client_id ? riaEngineStores(await riaEngineKeys(), scope.clients) : {} };
+  let r = await riaEngineCall('POST', '/research', body, 60000);
+  const need = r.status === 200 && r.body && r.body.handled && Array.isArray(r.body.need) ? r.body.need.slice(0, 4) : [];
+  if (need.length) {
+    const nm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const clientNames = new Set(scope.clients.map(c => nm(c && (c.cmsName || c.name))).filter(x => x && x.split(' ').length >= 2));
+    const quotes = {};
+    for (const n of need) {
+      const key = String((n && n.key) || '').slice(0, 80);
+      try {
+        let sym = n.symbol && MARKET_SYMBOL_RE.test(String(n.symbol)) ? String(n.symbol) : null;
+        const query = String(n.query || '').slice(0, 80);
+        if (!sym && query) {
+          if (clientNames.has(nm(query)) || [...clientNames].some(c => nm(query).includes(c))) { quotes[key] = { error: 'not searched: that is a client’s name' }; continue; }
+          const found = await marketSearch(query);
+          sym = found.listings.length ? found.listings[0].symbol : null;
+        }
+        if (!sym) { quotes[key] = { error: 'not found on the live feed' }; continue; }
+        const qt = await marketQuote(sym);
+        if (!qt) { quotes[key] = { error: 'no price for ' + sym }; continue; }
+        const slim = {}; RIA_RES_QUOTE_KEYS.forEach(k => { if (qt[k] !== undefined) slim[k] = qt[k]; });
+        quotes[key] = { quote: slim, source: MARKET_SOURCE, fetchedAt: new Date().toISOString() };
+      } catch (e) { quotes[key] = { error: 'the live feed did not answer' }; }
+    }
+    r = await riaEngineCall('POST', '/research', Object.assign(body, { quotes }), 60000);
+  }
+  res.set('Cache-Control', 'no-store').status(r.status).json(r.body);
+});
 app.post('/api/ria/engine/portfolios', checkApiKey, riaEngineRoute('/portfolios', { needsData: false, clientIds: true }));
 app.post('/api/ria/engine/client/history', checkApiKey, async (req, res) => {
   const user = signedInUser(req);
