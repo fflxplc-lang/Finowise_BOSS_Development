@@ -1,0 +1,14 @@
+# /etc/systemd/system/livekit.service
+[Unit]
+Description=LiveKit meeting server (BOSS group calls and meetings)
+After=network.target
+
+[Service]
+ExecStart=/usr/local/bin/livekit-server --config /etc/livekit/livekit.yaml
+Restart=always
+RestartSec=3
+User=livekit
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

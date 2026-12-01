@@ -251,6 +251,7 @@ function mountChat(app, deps) {
 
   /* -------------------------------------------------- live delivery */
   const streams = new Map();        // member id → Set of responses
+  const meExtras = [], offlineHooks = [];
   const offlineTimers = new Map();
   function send(memberIds, event, payload) {
     const data = 'event: ' + event + '\ndata: ' + JSON.stringify(payload) + '\n\n';
@@ -370,7 +371,7 @@ function mountChat(app, deps) {
     sendMessage(c.id, 'message', m);
     // Nobody with the page open: tell their devices, if they allowed it.
     if (pushTo) ids.filter((id) => id !== ctx.me.id && !online(id)).forEach((id) => {
-      const title = c.kind === 'group' ? (c.name || 'Group') + ' — ' + ctx.me.name : (ctx.me.name || 'New message');
+      const title = c.kind !== 'direct' ? (c.name || 'Group') + ' — ' + ctx.me.name : (ctx.me.name || 'New message');
       const body = ctx.s.pushPreview && m.body ? String(m.body).slice(0, 120) : (m.file_id ? 'Sent you a file' : 'New message in BOSS chat');
       Promise.resolve(pushTo(id, { title, body, url: '/?view=chat&chat=' + c.id, tag: 'chat-' + c.id })).catch(() => {});
     });
@@ -394,6 +395,7 @@ function mountChat(app, deps) {
         why: !me ? 'This sign-in is not linked to a team member.' : !s.enabled ? 'Chat is switched off for the firm.' : 'Chat is not open to your account.' });
     }
     res.json({ ok: true, available: true, admin: ctx.admin, meId: ctx.me.id, canCreateGroups: canCreateGroups(ctx),
+      extras: Object.assign({}, ...meExtras.map((f) => f(ctx))),
       limits: { editWindowMins: s.editWindowMins, deleteWindowMins: s.deleteWindowMins, maxFileMb: s.maxFileMb, maxBody: MAX_BODY,
         types: Object.keys(ALLOWED_TYPES) } });
   });
@@ -496,7 +498,7 @@ function mountChat(app, deps) {
     noStore(res).json({ ok: true, conversation: conv, people: peopleFor(ctx, [conv]) });
   });
 
-  const canManage = (mm) => mm.c.kind === 'group' && (mm.m.role === 'owner' || mm.m.role === 'admin');
+  const canManage = (mm) => mm.c.kind !== 'direct' && (mm.m.role === 'owner' || mm.m.role === 'admin');
 
   app.patch(api('/conversations/:id'), checkApiKey, (req, res) => {
     const ctx = context(req, res); if (!ctx) return;
@@ -536,7 +538,7 @@ function mountChat(app, deps) {
   app.delete(api('/conversations/:id/members/:member'), checkApiKey, (req, res) => {
     const ctx = context(req, res); if (!ctx) return;
     const mm = membership(ctx, res, req.params.id); if (!mm) return;
-    if (mm.c.kind !== 'group') return res.status(400).json({ ok: false, message: 'People are only added to and removed from groups.' });
+    if (mm.c.kind === 'direct') return res.status(400).json({ ok: false, message: 'People are only added to and removed from groups.' });
     const who = String(req.params.member);
     const target = S.activeMember.get(mm.c.id, who);
     if (!target) return res.status(404).json({ ok: false, message: 'That person is not in the group.' });
@@ -563,7 +565,7 @@ function mountChat(app, deps) {
   app.patch(api('/conversations/:id/members/:member'), checkApiKey, (req, res) => {
     const ctx = context(req, res); if (!ctx) return;
     const mm = membership(ctx, res, req.params.id); if (!mm) return;
-    if (mm.c.kind !== 'group' || mm.m.role !== 'owner') return res.status(403).json({ ok: false, message: 'Only the group’s owner can make or unmake admins.' });
+    if (mm.c.kind === 'direct' || mm.m.role !== 'owner') return res.status(403).json({ ok: false, message: 'Only the group’s owner can make or unmake admins.' });
     const who = String(req.params.member), role = (req.body || {}).role;
     const target = S.activeMember.get(mm.c.id, who);
     if (!target || target.role === 'owner' || !['admin', 'member'].includes(role)) return res.status(400).json({ ok: false, message: 'That change cannot be made.' });
@@ -663,7 +665,7 @@ function mountChat(app, deps) {
     }
     if (x.m.deleted_at) return noStore(res).json({ ok: true });
     const mine = x.m.sender_id === ctx.me.id;
-    const moderator = x.c.kind === 'group' && (x.mm.role === 'owner' || x.mm.role === 'admin');
+    const moderator = x.c.kind !== 'direct' && (x.mm.role === 'owner' || x.mm.role === 'admin');
     if (x.m.kind === 'system') return res.status(400).json({ ok: false, message: 'Group notices cannot be deleted.' });
     if (!(mine && within(x.m.created_at, ctx.s.deleteWindowMins)) && !moderator)
       return res.status(403).json({ ok: false, message: mine ? 'Messages can be deleted for everyone for ' + ctx.s.deleteWindowMins + ' minutes after sending. You can still delete it for yourself.' : 'You can only delete your own messages for everyone.' });
@@ -784,7 +786,12 @@ function mountChat(app, deps) {
       if (set.size) return;
       S.seen.run(id, now());
       // A reload is not going offline: wait a moment before saying so.
-      offlineTimers.set(id, setTimeout(() => { offlineTimers.delete(id); if (!online(id)) announcePresence(id); }, 4000));
+      offlineTimers.set(id, setTimeout(() => {
+        offlineTimers.delete(id);
+        if (online(id)) return;
+        announcePresence(id);
+        offlineHooks.forEach((f) => { try { f(id); } catch (e) { if (log) log('chat offline hook: ' + e.message); } });
+      }, 4000));
     };
     req.on('close', stop); req.on('error', stop);
   });
@@ -830,7 +837,10 @@ function mountChat(app, deps) {
   });
 
   if (log) log('Chat: ' + file);
-  return { db, streams };
+  /* What the calls module (calls.js) builds on: the same people, the same
+     rules, the same stream and the same conversations. */
+  return { db, streams, S, send, online, context, directoryOf, eligible, people, settings, convJson, peopleFor, memberIds, nameOf,
+    systemMessage, membership, rid, now, isActive, meExtras, offlineHooks, msgJson, presenceOf, personJson };
 }
 
 module.exports = { mountChat };

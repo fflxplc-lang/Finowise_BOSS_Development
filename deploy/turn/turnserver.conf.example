@@ -1,0 +1,20 @@
+# coturn for BOSS calls — /etc/turnserver.conf
+# Relays a call when two browsers cannot reach each other directly (strict
+# office firewalls, some mobile networks). BOSS hands each caller a TURN login
+# that expires, made from this shared secret (coturn's "use-auth-secret").
+listening-port=3478
+tls-listening-port=5349
+fingerprint
+use-auth-secret
+static-auth-secret=REPLACE_WITH_A_LONG_RANDOM_SECRET
+realm=turn.freedomlifex.in
+# cert=/etc/letsencrypt/live/turn.freedomlifex.in/fullchain.pem
+# pkey=/etc/letsencrypt/live/turn.freedomlifex.in/privkey.pem
+min-port=49160
+max-port=49200
+no-multicast-peers
+no-cli
+# Never relay into the server's own private networks
+denied-peer-ip=10.0.0.0-10.255.255.255
+denied-peer-ip=172.16.0.0-172.31.255.255
+denied-peer-ip=192.168.0.0-192.168.255.255

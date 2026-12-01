@@ -3589,8 +3589,11 @@ app.get('/api/events', (req, res) => {
 /* Internal chat (chat.js): one-to-one and group conversations between team
    members, kept in their own chat.db beside data.json and served only to the
    people in each conversation. */
-require('./chat').mountChat(app, { checkApiKey, signedInUser, memberOfUser, storeList, listUsers,
+const chatCore = require('./chat').mountChat(app, { checkApiKey, signedInUser, memberOfUser, storeList, listUsers,
   dataDir: path.dirname(DB_FILE), pushTo: (id, payload) => pushTo(id, payload), log: (m) => console.log(m) });
+/* Voice and video calls and meetings (calls.js), on the same people, rules
+   and stream as chat. */
+require('./calls').mountCalls(app, chatCore, { checkApiKey, pushTo: (id, payload) => pushTo(id, payload), log: (m) => console.log(m) });
 
 /* GET /api/changes?since=N - what this browser has missed.
    The stream's safety net: the same information, pulled rather than
