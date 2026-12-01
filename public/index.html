@@ -2706,6 +2706,25 @@ html.dark .djt-src{background:rgba(255,255,255,.08);color:var(--text)}
 .dst-colf{width:100%;min-width:84px;height:30px;padding:3px 8px;font-size:12px;font-weight:500;border-radius:8px;text-transform:none;letter-spacing:0}
 .dst-colf.on{border-color:var(--gold-deep);box-shadow:var(--ring-gold)}
 
+
+/* DWT — planned and actual on one week */
+.dwt-block{right:9px}
+.dwt-block.dwt-missed{box-shadow:inset 0 0 0 1px rgba(180,83,9,.55)}
+.dwt-missed-tag{display:inline-block;background:#B45309;color:#fff;border-radius:4px;padding:0 4px;font-size:9.5px;font-weight:700;margin-left:3px}
+.dwt-block-actual{font-size:10px;font-weight:700;color:#047857}
+.dwt-actualbar{position:absolute;right:2px;width:5px;border-radius:3px;background:#10B981;opacity:.9;pointer-events:auto;z-index:3}
+.dwt-quickdone{display:none;position:absolute;top:2px;right:2px;width:20px;height:20px;border-radius:50%;border:1px solid rgba(4,120,87,.4);background:#fff;color:#047857;font-size:11px;font-weight:800;line-height:18px;padding:0;cursor:pointer}
+.dwt-block:hover .dwt-quickdone,.dwt-block:focus-within .dwt-quickdone{display:block}
+@media (hover:none){.dwt-quickdone{display:block}}
+.dwt-statuskey{display:inline-flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-right:6px}
+.dwt-statuskey i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:4px;vertical-align:-2px}
+.dwt-statuskey .k-plan{background:#E6EFF3;border-left:3px solid #1E6B85}
+.dwt-statuskey .k-done{background:#d9f2e3;border-left:3px solid #047857}
+.dwt-statuskey .k-missed{background:#fff;box-shadow:inset 0 0 0 1px #B45309}
+.dwt-statuskey .k-actual{width:5px;background:#10B981}
+.dwt-summary{display:flex;gap:14px;align-items:center;flex-wrap:wrap;font-size:12.5px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:7px 12px;margin:0 0 10px}
+.dwt-summary .ok b{color:var(--ok)} .dwt-summary .warn b{color:var(--warn)}
+html.dark .dwt-quickdone{background:#0F172A}
 /* ---- calls & meetings ---- */
 .chat-tabs{display:flex;gap:4px;padding:0 12px 8px}
 .chat-tabs button{flex:1;border:1px solid var(--line);background:var(--bg);border-radius:var(--pill);padding:5px 6px;font-size:12px;cursor:pointer;color:var(--text)}
@@ -52339,7 +52358,7 @@ function viewDWT(){
   const today = localDateKey();
   const viewOnly = dwtViewOnly();
   const colHtml = dates.map(d=>{
-    const {timed, flexible} = dwtDayBlocks(blocks, d, st.mode);
+    const {timed, flexible} = dwtDayBlocks(blocks, d, 'planned');
     const working = isWorkingDay(d);
     const dn = dayNames[new Date(d+'T00:00:00').getDay()];
     const dm = d.slice(8,10).replace(/^0/,'') + '/' + d.slice(5,7).replace(/^0/,'');
@@ -52348,7 +52367,8 @@ function viewDWT(){
       <div class="dwt-colhead"><b>${dn.slice(0,3)}</b><span>${dm}</span>${working?'':'<span class="badge muted" style="font-size:9px">Non-working</span>'}</div>
       <div class="dwt-colbody" style="height:${slots.length*26}px">
         ${slots.map((v,i)=>viewOnly ? `<div class="dwt-slot dwt-slot-ro" style="top:${i*26}px"></div>` : `<div class="dwt-slot" style="top:${i*26}px" onclick="openDwtSlotEditor('${d}','${minToTime(v)}')" title="Add at ${minToTime(v)}"></div>`).join('')}
-        ${timed.map(b=>dwtBlockHtml(b, g, st.mode, viewOnly)).join('')}
+        ${timed.map(b=>dwtBlockHtml(b, g, 'planned', viewOnly)).join('')}
+        ${timed.map(b=>dwtActualBarHtml(b, g)).join('')}
       </div>
       ${flexible.length? `<div class="dwt-flex">
         <div class="dwt-flex-head">Unallocated (${flexible.length})</div>
@@ -52393,9 +52413,8 @@ function viewDWT(){
     </div>
     <div class="between" style="margin-bottom:10px">
       <div class="row">
-        <div class="pill-tabs">
-          <button class="${st.mode==='planned'?'active':''}" onclick="window._dwt.mode='planned'; render()">Planned</button>
-          <button class="${st.mode==='actual'?'active':''}" onclick="window._dwt.mode='actual'; render()">Actual</button>
+        <div class="dwt-statuskey" id="dwtStatusKey" title="Planned and actual on one week">
+          <span><i class="k-plan"></i>Planned</span><span><i class="k-done"></i>✓ Done</span><span><i class="k-missed"></i>Missed</span><span><i class="k-actual"></i>Actual time</span>
         </div>
         ${cfg('dwt.eodEnabled') && !viewOnly? `<button class="btn sm" onclick="dwtMarkDay('${dates.includes(today)?today:dates[0]}')">⊙ EOD — mark day</button>`:''}
         <div class="dwt-legend">
@@ -52404,9 +52423,7 @@ function viewDWT(){
       </div>
       ${viewOnly ? '' : `<button class="btn primary sm" onclick="openDwtSlotEditor('${dates.includes(today)?today:dates[0]}','')">+ Add activity</button>`}
     </div>
-    ${st.mode==='actual'
-      ? `<div class="small-note" style="margin-top:0">Everything you planned is already here — click a block to mark it <b>Completed</b> and add an outcome. Nothing needs re-entering, and the planned time stays on the record. ${done? `<b>${done}</b> completed this week.`:''}</div>`
-      : ''}
+    ${dwtWeekSummaryHtml(blocks, viewOnly)}
     <div class="dwt-wrap">
       <div class="dwt-timecol">
         <div class="dwt-colhead"><b>&nbsp;</b><span>&nbsp;</span></div>
@@ -52423,10 +52440,14 @@ function dwtDoneTick(b){ return b.status==='Completed' ? '<span class="dwt-tick"
 /* One click handler for every block: in Planned it edits the slot, in Actual it closes it off. */
 function dwtOpenBlock(id, date){
   if(dwtViewOnly(arguments[0])) return dwtViewBlock(arguments[0], arguments[1]);
-  const st = dwtState();
-  if(st.mode==='actual') return openDwtActualEditor(id, date);
-  // Every sourced block opens the record it was read from. The call feed was
-  // added after this and never matched here, so a call block opened nothing.
+  // Planned and actual are one view: every block opens the one dialog that records
+  // what happened and, from there, edits the plan or opens the record it came from.
+  return openDwtActualEditor(id, date);
+}
+/* "Edit plan" in that dialog: the slot editor for your own slot, the record
+   itself for a meeting, a call or a DST task drawn on the week. */
+function dwtEditPlan(id, date){
+  closeModal();
   const feed = /^src-(mtg|call|dst)-(.+)$/.exec(String(id));
   if(feed){
     const realId = feed[2];
@@ -52440,24 +52461,91 @@ function dwtStatusClass(b){
   const s = (b.status||'Planned').toLowerCase().replace(/\s+/g,'');
   return 'dwt-'+(s==='completed'?'done':s==='cancelled'?'cancelled':s==='inprogress'?'progress':'planned');
 }
+/* One week, planned and actual together (01-12-2026). A block is the plan,
+   at its planned time — drag it to move it, pull its edge to change its
+   length. What happened is drawn on the same block: ✓ and green when done,
+   "Missed" when its time has gone by undone, the actual time inside it when
+   that differed, and a thin green bar beside it showing when it really ran.
+   One click opens one dialog for both: record what happened, or edit the plan. */
+function dwtIsMissed(b){
+  if(!b || b.status === 'Completed' || b.status === 'Cancelled') return false;
+  const today = localDateKey(), d = b.occurrenceDate || b.date;
+  if(d < today) return true;
+  if(d > today) return false;
+  const end = (b._startMin != null ? b._startMin + (b._dur || b.durationMin || 0) : (b.plannedEnd ? timeToMin(b.plannedEnd) : null));
+  if(end == null) return false;
+  const n = new Date(); return end < n.getHours() * 60 + n.getMinutes();
+}
+function dwtActualRange(b){
+  if(!b || !b.actualStart) return '';
+  const plan = b.plannedStart ? b.plannedStart + '–' + (b.plannedEnd || minToTime(timeToMin(b.plannedStart) + (b.durationMin || 0))) : '';
+  const act = b.actualStart + (b.actualEnd ? '–' + b.actualEnd : '');
+  return act === plan ? '' : act;
+}
 function dwtBlockHtml(b, g, mode, viewOnly){
   const top = ((b._startMin - g.startMin) / g.slot) * 26;
   const height = Math.max(24, (b._dur / g.slot) * 26 - 2);
   const endMin = b._startMin + b._dur;
   const timeLabel = `${minToTime(b._startMin)}–${minToTime(Math.min(endMin, g.endMin))}`;
-  const tip = [b.title, b.subtitle, timeLabel, b.activityType, 'Source: '+b.sourceType, 'Status: '+b.status,
-               mode==='actual' ? 'Click to mark completed' : 'Click to edit — drag to reschedule'].filter(Boolean).join('\n');
+  const missed = dwtIsMissed(b), actual = dwtActualRange(b), done = b.status === 'Completed';
+  const state = done ? 'Done' : b.status === 'Cancelled' ? 'Cancelled' : missed ? 'Missed' : (b.status || 'Planned');
+  const tip = [b.title, b.subtitle, 'Planned ' + timeLabel, actual ? 'Actual ' + actual : '', b.activityType, 'Source: '+b.sourceType, 'Status: ' + state,
+               viewOnly ? '' : 'Click to record what happened or edit the plan' + (b.locked || done ? '' : ' — drag to reschedule')].filter(Boolean).join('\n');
   const colour = b.colour || (b.locked? '#DBE8ED' : '#E6EFF3');
-  return `<div class="dwt-block ${dwtStatusClass(b)} ${b.locked?'dwt-locked':''}"
+  const canQuick = !viewOnly && !done && b.status !== 'Cancelled';
+  return `<div class="dwt-block ${dwtStatusClass(b)} ${b.locked?'dwt-locked':''} ${missed?'dwt-missed':''}" data-block="${esc(b.id)}" data-state="${esc(state.toLowerCase())}"
     style="top:${top}px;height:${height}px;background:${esc(colour)};border-left-color:${esc(dwtShade(colour))}"
-    ${viewOnly ? '' : `draggable="true" ondragstart="dwtDragStart(event,'${b.id}','${b.occurrenceDate||b.date}')"`}
-    onclick="event.stopPropagation(); ${viewOnly ? 'dwtViewBlock' : 'dwtOpenBlock'}('${b.id}','${b.occurrenceDate||b.date}')" title="${esc(viewOnly ? [b.title, b.subtitle, timeLabel, b.activityType, 'Status: ' + b.status].filter(Boolean).join('\n') : tip)}">
+    ${viewOnly || done ? '' : `draggable="true" ondragstart="dwtDragStart(event,'${b.id}','${b.occurrenceDate||b.date}')"`}
+    onclick="event.stopPropagation(); ${viewOnly ? 'dwtViewBlock' : 'dwtOpenBlock'}('${b.id}','${b.occurrenceDate||b.date}')" title="${esc(tip)}">
     <div class="dwt-block-title">${dwtDoneTick(b)}${esc(b.title)}</div>
     ${b.subtitle? `<div class="dwt-block-sub">${esc(b.subtitle)}</div>`:''}
-    <div class="dwt-block-time">${timeLabel}</div>
+    <div class="dwt-block-time">${timeLabel}${missed ? ' <span class="dwt-missed-tag">Missed</span>' : ''}</div>
+    ${actual ? `<div class="dwt-block-actual">Actual ${esc(actual)}</div>` : ''}
     ${b.locked? `<span class="dwt-srcbadge" title="Scheduled in the ${esc(b.sourceType)} module">${esc(b.sourceType)}</span>`:''}
-    ${!b.locked && mode!=='actual' && !viewOnly? `<div class="dwt-resize" onmousedown="dwtResizeStart(event,'${b.id}')" title="Drag to change duration"></div>`:''}
+    ${canQuick ? `<button class="dwt-quickdone" title="Mark done as planned" aria-label="Mark ${esc(b.title)} done" onclick="event.stopPropagation(); dwtQuickDone('${b.id}','${b.occurrenceDate||b.date}')">✓</button>` : ''}
+    ${!b.locked && !done && !viewOnly? `<div class="dwt-resize" onmousedown="dwtResizeStart(event,'${b.id}')" title="Drag to change duration"></div>`:''}
   </div>`;
+}
+/* When it really ran, beside the plan, if that was recorded. */
+function dwtActualBarHtml(b, g){
+  if(!b.actualStart) return '';
+  const s0 = timeToMin(b.actualStart), e0 = b.actualEnd ? timeToMin(b.actualEnd) : s0 + (b._dur || g.slot);
+  if(!(e0 > s0) || s0 >= g.endMin || e0 <= g.startMin) return '';
+  const s1 = Math.max(s0, g.startMin), e1 = Math.min(e0, g.endMin);
+  const top = ((s1 - g.startMin) / g.slot) * 26, height = Math.max(6, ((e1 - s1) / g.slot) * 26 - 2);
+  return `<div class="dwt-actualbar" data-actual="${esc(b.id)}" style="top:${top}px;height:${height}px" title="${esc(b.title)} — actual ${esc(b.actualStart)}${b.actualEnd ? '–' + esc(b.actualEnd) : ''}"></div>`;
+}
+/* The week in one line: planned, done, missed, and hours planned against hours spent. */
+function dwtWeekSummaryHtml(blocks, viewOnly){
+  if(!blocks.length) return '';
+  const done = blocks.filter(b=>b.status === 'Completed').length;
+  const missed = blocks.filter(b=>{ const g = dwtGridConfig(); const st = b.plannedStart ? timeToMin(b.plannedStart) : null;
+    return dwtIsMissed(Object.assign({}, b, st == null ? {} : {_startMin: st, _dur: b.durationMin || g.slot})); }).length;
+  const planMin = blocks.reduce((n, b)=>n + (b.plannedStart ? (b.durationMin || 0) : 0), 0);
+  const actMin = blocks.filter(b=>b.status === 'Completed').reduce((n, b)=>{
+    if(b.actualStart && b.actualEnd){ const d = timeToMin(b.actualEnd) - timeToMin(b.actualStart); if(d > 0) return n + d; }
+    return n + (b.plannedStart ? (b.durationMin || 0) : 0); }, 0);
+  const h = m => (Math.round(m / 6) / 10) + ' h';
+  return `<div class="dwt-summary" id="dwtSummary">
+    <span><b>${blocks.length}</b> planned</span><span class="ok"><b>${done}</b> done</span>${missed ? `<span class="warn"><b>${missed}</b> missed</span>` : ''}
+    <span>${h(planMin)} planned · ${h(actMin)} done</span>
+    ${viewOnly ? '' : `<span class="small-note" style="margin:0">Click a block to record what happened or change the plan · ✓ marks it done as planned</span>`}</div>`;
+}
+/* ✓ on a block: done, exactly as planned. A block from another module is
+   completed in that module, so it opens the dialog that does that. */
+async function dwtQuickDone(id, date){
+  if(dwtViewOnly(id)){ dwtRefuse(id); return; }
+  const b = dwtFindBlock(id, date);
+  if(!b){ alert('That block is no longer on this week.'); return; }
+  if(b.locked) return openDwtActualEditor(id, date);
+  const act = DB.workActivities.find(x=>x.id === b.sourceId || x.id === id);
+  if(!act) return openDwtActualEditor(id, date);
+  return oneAtATime('dwt-quick:' + act.id + ':' + date, async ()=>{
+    dwtMarkDone(act, date, {});
+    await save('workActivities');
+    await logAudit('DST', act.id, 'DWT: Marked Completed', [{field:'Planned', oldValue:'', newValue: fmtDate(date) + (b.plannedStart ? ' ' + b.plannedStart : '')}, {field:'Actual', oldValue:'', newValue:'as planned'}]);
+    render();
+  });
 }
 /* A darker edge of the category colour, so the left rail reads as the same hue. */
 function dwtShade(hex){
@@ -52489,7 +52577,7 @@ function dwtHelp(){
     <p style="font-size:13px">Drag any of them to another day or hour and the record itself moves: the meeting is rescheduled in the Meeting Module, keeping the date it came from; the call and the task take their new date and time. There is one date and one time for each, wherever you read it. Their <b>length</b> still belongs to the module that owns them, so only activities you added here can be resized.</p>
     <p style="font-size:13px">Activities you add in DWT itself are yours entirely: drag to reschedule, drag the bottom edge to change duration.</p>
     <div class="section-title">Planned vs Actual</div>
-    <p style="font-size:13px;margin-top:0">Two separate records on the same block. Recording what actually happened never overwrites the plan — the difference between them is the point.</p>
+    <p style="font-size:13px;margin-top:0">One week, both at once. Each block is the plan, at its planned time. What actually happened is drawn on it: <b>✓</b> and green when done, <b>Missed</b> when its time has passed undone, the actual time inside it when it differed, and a thin green bar beside it for when it really ran. Click a block to record what happened (or press its ✓ to mark it done as planned); <b>Edit plan</b> in that dialog changes the plan. Recording what happened never overwrites the plan — the difference between them is the point.</p>
     <div class="section-title">Unallocated</div>
     <p style="font-size:13px;margin-top:0">Work that has to happen but not at a fixed time sits under each day rather than on the clock.</p>
   `, `<button class="btn primary" onclick="closeModal()">Got it</button>`);
@@ -52783,11 +52871,14 @@ function openDwtActualEditor(id, date){
   const linked = b.clientId ? clientName(b.clientId) : (b.leadId ? leadName(b.leadId) : '');
   window._dwtActual = {id, date, sourceType:b.sourceType, sourceId:b.sourceId, locked:b.locked};
   const dayName = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][new Date(date+'T00:00:00').getDay()];
-  openModal(`${dayName} · ${b.plannedStart||'unallocated'} <span style="font-weight:400;color:var(--muted);font-size:12.5px">(actual)</span>`, `
+  const missed = dwtIsMissed(Object.assign({}, b, b.plannedStart ? {_startMin: timeToMin(b.plannedStart), _dur: b.durationMin || 0} : {}));
+  const feedKind = (/^src-(mtg|call|dst)-/.exec(String(id)) || [])[1];
+  const planLabel = feedKind === 'mtg' ? 'Open the meeting' : feedKind === 'call' ? 'Open the call' : feedKind === 'dst' ? 'Open the DST task' : '✎ Edit plan';
+  openModal(`${dayName} · ${b.plannedStart||'unallocated'} <span style="font-weight:400;color:var(--muted);font-size:12.5px">(planned &amp; actual)</span>`, `
     <div class="card" style="background:var(--bg);border-left:4px solid ${esc(b.colour||'#DBE8ED')}">
       <div class="row between" style="margin-bottom:2px">
         <b style="font-size:14px">${esc(b.title)}</b>
-        ${done? '<span class="badge ok">✓ Completed</span>' : '<span class="badge info">Planned</span>'}
+        ${done? '<span class="badge ok">✓ Completed</span>' : missed ? '<span class="badge warn">Missed</span>' : '<span class="badge info">Planned</span>'}
       </div>
       <div class="small-note" style="margin-top:2px">
         ${esc(fmtDate(date))} · ${esc(plannedRange)}${b.activityType? ' · '+esc(b.activityType):''}
@@ -52814,6 +52905,7 @@ function openDwtActualEditor(id, date){
       <div class="field"><label>Outcome / Notes (optional)</label><textarea id="f_acNotes" placeholder="What came of it?"></textarea></div>
     `}
   `, `<div style="flex:1">${done? `<a href="javascript:void(0)" style="color:var(--danger);font-size:13px" onclick="dwtReopenBlock()">Reopen</a>`:''}</div>
+      <button class="btn" id="dwtEditPlanBtn" onclick="dwtEditPlan('${jsq(id)}','${jsq(date)}')">${planLabel}</button>
       <button class="btn" onclick="closeModal()">Cancel</button>
       ${done
         ? `<button class="btn primary" onclick="dwtSaveActual(false)">Save Outcome</button>`
