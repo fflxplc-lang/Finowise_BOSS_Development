@@ -69,7 +69,9 @@ async function suite(opts, body){
       permissions: opts.media ? ['geolocation', 'camera', 'microphone'] : ['geolocation'],
       geolocation: {latitude: 25.317645, longitude: 82.973915, accuracy: 18}});
 
-    page.on('pageerror', e => errors.push('PAGEERROR: ' + e.message));
+    /* an error the suite provokes on purpose (t.expectConsole) is excused however the browser reports it —
+       as a console line or, as newer Chromium builds do for a throw in a timer, as a page error */
+    page.on('pageerror', e => { if(allowConsole.some(re => re.test(e.message))) return; errors.push('PAGEERROR: ' + e.message); });
     page.on('console', m => {
       if(m.type() !== 'error') return;
       const txt = m.text();

@@ -1426,7 +1426,7 @@ function mayAssignTask(member, toId, team) {
   const d = teamDepths(team);
   return (d[toId] === undefined ? 0 : d[toId]) >= (d[member.id] === undefined ? 0 : d[member.id]);
 }
-function tasksGuard(before, after, member, fromForm) {
+function tasksGuard(before, after, member, fromForm, formRecord) {
   let old, next;
   try { old = JSON.parse(before || '[]'); next = JSON.parse(after); } catch (e) { return null; }
   if (!Array.isArray(next)) return null;
@@ -1436,14 +1436,13 @@ function tasksGuard(before, after, member, fromForm) {
   for (const t of next) {
     if (!t || t.deletedAt) continue;
     const was = byId.get(t.id);
-    if (member && t.assignTo && (!was || was.assignTo !== t.assignTo) && !mayAssignTask(member, t.assignTo, team)) {
+    const assigning = fromForm && (!formRecord || t.id === formRecord || t.parentTaskId === formRecord);
+    if (assigning && member && t.assignTo && (!was || was.assignTo !== t.assignTo) && !mayAssignTask(member, t.assignTo, team)) {
       const to = team.find((x) => x && x.id === t.assignTo);
       return 'You can assign or reassign a task only to people at your own level or below you in the reporting line. '
         + ((to && to.name) || t.assignTo) + ' is above you' + (t.id ? ' (' + t.id + ')' : '') + '.';
     }
-    if (fromForm && t.assignedDate && (!was || was.assignedDate !== t.assignedDate)
-        && String(t.assignedDate).slice(0, 10) < today)
-      return 'Assigned Date cannot be in the past. Please select today or a later date.';
+    /* An Assigned Date in the past is allowed (27-11-2026, asked for by the firm). */
   }
   for (const t of next) {
     if (!t || t.deletedAt || !t.assignedDate || !t.dueDate) continue;
@@ -1560,7 +1559,11 @@ app.put('/api/storage/:key', checkApiKey, (req, res) => {
     if (wrong) return res.status(422).json({ error: wrong });
   }
   if (req.params.key === 'tasks') {
-    const wrong = tasksGuard(store.tasks, value, memberOfUser(signedInUser(req)), req.get('X-CRM-Form') === 'dst');
+    /* 'dst' (a bulk Assign: every row it changed) or 'dst:<task id>' (the DST form or the
+       Edit Task dialog: that task and its sub-tasks only). A task BOSS raises by itself is
+       not a person giving a task, so it is never refused for being upward. */
+    const form = String(req.get('X-CRM-Form') || '');
+    const wrong = tasksGuard(store.tasks, value, memberOfUser(signedInUser(req)), form === 'dst' || form.startsWith('dst:'), form.startsWith('dst:') ? form.slice(4) : '');
     if (wrong) return res.status(422).json({ error: wrong });
   }
   if (req.params.key === 'clients') {

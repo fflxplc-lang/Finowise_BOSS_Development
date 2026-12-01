@@ -2692,6 +2692,20 @@ tr.alloc-sub td{font-weight:700;background:var(--soft)}
 @media (max-width:700px){ .cg-step{grid-template-columns:22px 1fr} .cg-num{width:22px;height:22px;font-size:11px} }
 
 
+/* ---- DWT / DJT / DST, from FINOWISE_BOSS (01-12-2026) ---- */
+html.dark .dwt-catbtn,html.dark .dwt-block,html.dark .dwt-block *{color:#0A1931}
+html.dark .dwt-catbtn.selected{border-color:#fff;box-shadow:0 0 0 2px var(--gold)}
+html.dark .dwt-daychips button{color:var(--text)}
+html.dark .dwt-daychips button.on{background:#B91C1C;border-color:#B91C1C;color:#fff}
+html.dark .djt-src{background:rgba(255,255,255,.08);color:var(--text)}
+.dwt-done{filter:none}
+.dwt-block.dwt-done, .dwt-flexchip.dwt-done{background:#d9f2e3 !important;border-left-color:var(--ok) !important;color:#065f46}
+:root.dark .dwt-block.dwt-done, :root.dark .dwt-flexchip.dwt-done{background:rgba(52,211,153,.22) !important;color:#d1fae5}
+.dwt-daychips button{all:unset;cursor:pointer;min-width:40px;padding:0 6px;box-sizing:border-box;height:30px;border-radius:6px;border:1px solid var(--line);text-align:center;line-height:30px;font-size:12.5px;font-weight:600;color:var(--muted)}
+.dst-colf-row th{padding-top:4px;padding-bottom:8px;vertical-align:top}
+.dst-colf{width:100%;min-width:84px;height:30px;padding:3px 8px;font-size:12px;font-weight:500;border-radius:8px;text-transform:none;letter-spacing:0}
+.dst-colf.on{border-color:var(--gold-deep);box-shadow:var(--ring-gold)}
+
 /* ---- calls & meetings ---- */
 .chat-tabs{display:flex;gap:4px;padding:0 12px 8px}
 .chat-tabs button{flex:1;border:1px solid var(--line);background:var(--bg);border-radius:var(--pill);padding:5px 6px;font-size:12px;cursor:pointer;color:var(--text)}
@@ -6085,6 +6099,7 @@ const DST_FIELDS = [
   {k:'assignTo',l:'Assign To',t:'team',req:1},
   {k:'assignedDate',l:'Assigned Date',t:'date',req:1},
   {k:'dueDate',l:'Due Date',t:'date',req:1},
+  {k:'taskTime',l:'Task Time',t:'time'},
   {k:'urgencyLevel',l:'Urgency Level',t:'select',optsKey:'dst.urgency'},
   {k:'priorityLevel',l:'Priority Level',t:'select',opts:['Low','Medium','High','Critical']},
   {k:'taskFrequency',l:'Task Frequency',t:'select',opts:['One-time','Daily','Weekly','Monthly']},
@@ -36391,6 +36406,7 @@ function leadReferrerName(l){
    ROUTER / RENDER SHELL
    ===================================================================== */
 function navigate(view, arg){
+  window._navArg = arg === undefined || arg === null ? '' : String(arg);   // the record a screen is on (DST Previous / Next)
   // Going somewhere else — so the render this ends in must not carry the
   // caret over from the screen being left.
   window._uiNavigating = true;
@@ -43258,9 +43274,12 @@ async function bulkAssign(module){
   const dbKey = MODULE_DB_KEY[module];
   const ownerField = BULK_OWNER_FIELD[module];
   if(!dbKey || !ownerField) return;
+  /* DST: a task goes to your own level or below — here as in the form, and the server checks it too */
+  if(module === 'DST' && typeof dstMayAssignTo === 'function' && !dstMayAssignTo(targetId)){ alert(DST_ASSIGN_MSG); return; }
   let count=0;
   DB[dbKey].forEach(r=>{ if(bulkSelection[module].has(r.id)){ r[ownerField]=targetId; count++; } });
-  await save(dbKey);
+  if(module === 'DST') ssetFormHeader = 'dst';     // the server checks every row this assign changed
+  try { await save(dbKey); } finally { if(module === 'DST') ssetFormHeader = ''; }
   await logAudit(module, 'BULK', 'Bulk Assign', [{field:'owner', oldValue:'', newValue:teamName(targetId)+' ('+count+' records)'}]);
   bulkSelection[module].clear();
   navigate(currentView, clientDetailId);
@@ -46769,6 +46788,7 @@ function viewTaskForm(arg){
           ${fieldInput(f('assignedDate'), isEdit? t.assignedDate : val('assignedDate'))}
           <input type="hidden" id="dstAssignedWas" value="${esc(isEdit ? (t.assignedDate || '') : '')}">
           ${fieldInput(f('dueDate'), isEdit? t.dueDate : val('dueDate'))}
+          ${fieldInput(f('taskTime'), isEdit? t.taskTime : val('taskTime'))}
           <div class="field"><label>Total Days to Complete</label><input type="text" value="${daysToCompleteDisplay(t)}" disabled></div>
           ${fieldInput(f('leadId'), isEdit? t.leadId : val('leadId'))}
           ${fieldInput(f('clientId'), isEdit? t.clientId : val('clientId'))}
@@ -46785,22 +46805,26 @@ function viewTaskForm(arg){
     </div>
     <div class="section-title">Sub Task</div>
     <div class="table-wrap">
-      <table><thead><tr><th>Date of Action</th><th>Task Description</th><th>Status</th><th></th></tr></thead>
+      <table><thead><tr><th>Date of Action</th><th>Task Description</th><th>Start – End</th><th>Status</th><th></th></tr></thead>
       <tbody>
         ${isEdit ? realSubs.map(s=>`<tr>
           <td>${fmtDate(s.assignedDate||s.dueDate)}</td>
           <td>${esc(s.description||s.taskType)}</td>
+          <td>${dstTaskTimeCell(s)}</td>
           <td>${statusBadge(s.overallStatus)}</td>
           <td><div class="row" style="gap:6px;justify-content:flex-end;flex-wrap:nowrap">
             ${s.overallStatus!=='Completed'?`<button class="btn ghost sm" onclick="completeSubTask('${s.id}')">Mark Complete</button>`:''}
+            ${can('DST','create')? `<button class="btn ghost sm" data-clone="${s.id}" title="Add a new row with this row's details, to change before saving" onclick="openSubTaskModal('${id}','','${s.id}')">Clone and Add</button>`:''}
             ${can('DST','edit')? `<button class="btn ghost sm" onclick="openSubTaskModal('${id}','${s.id}')">Edit</button>`:''}
             ${can('DST','delete')? `<button class="btn ghost sm" style="color:var(--danger)" onclick="deleteSubTaskRow('${id}','${s.id}')">Delete</button>`:''}
           </div></td>
         </tr>`).join('') : window._pendingSubTasks.map((row,i)=>`<tr>
           <td><input type="date" id="pend_date_${i}" value="${esc(row.date||'')}"></td>
           <td><input type="text" id="pend_desc_${i}" value="${esc(row.desc||'')}"></td>
+          <td style="min-width:120px"><div class="row" style="gap:4px;flex-wrap:nowrap">${dstTaskTimeInput('pend_time_' + i, row.time, 'aria-label="Start time" title="Start time"')}<span>–</span>${dstTaskTimeInput('pend_end_' + i, row.endTime, 'aria-label="End time" title="End time"')}</div></td>
           <td><select id="pend_status_${i}">${cfgLabels('dst.taskStatuses').map(s=>`<option value="${s}" ${s===(row.status||'Not Started')?'selected':''}>${s}</option>`).join('')}</select></td>
-          <td><button class="btn ghost sm" style="color:var(--danger)" onclick="removePendingSubTaskRow(${i})">Remove</button></td>
+          <td style="white-space:nowrap"><button class="btn ghost sm" data-clone-pending="${i}" title="Add a new row just below with this row's details" onclick="clonePendingSubTaskRow(${i})">Clone and Add</button>
+            <button class="btn ghost sm" style="color:var(--danger)" onclick="removePendingSubTaskRow(${i})">Remove</button></td>
         </tr>`).join('')}
       </tbody></table>
     </div>
@@ -46831,7 +46855,7 @@ function dstDateCheck(){
   if(!a || !d) return '';
   const was = (document.getElementById('dstAssignedWas') || {}).value || '';
   if(document.getElementById('dstAssignedWas')){
-    a.min = was && was < dstToday() ? was : dstToday();
+    a.min = DATE_BOUND_MIN;   // any day, past included (27-11-2026)
     showFieldError(a, dstAssignedDateProblem(a.value, was));
   }
   d.min = a.value || DATE_BOUND_MIN;
@@ -46847,10 +46871,7 @@ function dstDateCheck(){
    server holds the same rule for saves from this form. */
 const DST_PAST_MSG = 'Assigned Date cannot be in the past. Please select today or a later date.';
 function dstToday(){ return hrDateKey(new Date()); }
-function dstAssignedDateProblem(value, was){
-  if(!value || value === was) return '';
-  return String(value) < dstToday() ? DST_PAST_MSG : '';
-}
+function dstAssignedDateProblem(value, was){ return ''; }
 /* WHO A TASK MAY BE GIVEN TO.
 
    Your own level of the reporting line and below it — your team and
@@ -46881,8 +46902,10 @@ function dstAssignNote(){
 function dstStampAssignments(){
   const now = new Date().toISOString();
   const handed = [];
+  const changed = dstChangedHere();
   (DB.tasks || []).forEach(t=>{
     if(!t || !t.id || t.deletedAt) return;
+    if(changed && !changed(t)) return;
     if(!Array.isArray(t.assignHistory) || !t.assignHistory.length){
       if(!t.assignTo) return;
       t.assignHistory = [{at: t.createdAt || now, by: t.createdBy || currentUser || '', from: '', to: t.assignTo}];
@@ -46941,7 +46964,7 @@ function dstVisible(list){
   const base = new Set(visibleFor(list, TASK_OWNER_FIELDS).map(t=>t.id));
   const u = me();
   const mine = new Set([currentUser]);
-  if(u && u.scope === 'team') userDescendants(u.id).forEach(x=>mine.add(x.id));
+  if(u && scopeHas(u, 'team')) userDescendants(u.id).forEach(x=>mine.add(x.id));
   return list.filter(t=>t && !t.deletedAt && (base.has(t.id) || [...dstPeopleOf(t)].some(p=>mine.has(p))));
 }
 function dstReassigned(t){ return (t.assignHistory || []).filter(h=>h.from).length; }
@@ -46985,14 +47008,14 @@ if(typeof document !== 'undefined'){
 }
 function syncPendingSubTasksFromDOM(){
   window._pendingSubTasks.forEach((row,i)=>{
-    const d=document.getElementById('pend_date_'+i), de=document.getElementById('pend_desc_'+i), st=document.getElementById('pend_status_'+i);
-    if(d) row.date=d.value; if(de) row.desc=de.value; if(st) row.status=st.value;
+    const d=document.getElementById('pend_date_'+i), de=document.getElementById('pend_desc_'+i), st=document.getElementById('pend_status_'+i), tm=document.getElementById('pend_time_'+i), en=document.getElementById('pend_end_'+i);
+    if(d) row.date=d.value; if(de) row.desc=de.value; if(st) row.status=st.value; if(tm) row.time=tm.value; if(en) row.endTime=en.value;
   });
 }
 function addPendingSubTaskRow(){
   syncPendingSubTasksFromDOM();
   syncMainTaskFieldsFromDOM();
-  window._pendingSubTasks.push({date:new Date().toISOString().slice(0,10), desc:'', status:'Not Started', time:''});
+  window._pendingSubTasks.push({date:new Date().toISOString().slice(0,10), desc:'', status:'Not Started', time:'', endTime:''});
   navigate('dst','new');
 }
 function removePendingSubTaskRow(i){
@@ -47008,7 +47031,7 @@ function removePendingSubTaskRow(i){
    can restore them, instead of quietly losing real user input. */
 function syncMainTaskFieldsFromDOM(){
   window._pendingTaskFields = window._pendingTaskFields || {};
-  ['assignTo','assignedDate','dueDate','leadId','clientId','taskType','description','taskFrequency','urgencyLevel','overallStatus'].forEach(k=>{
+  ['assignTo','assignedDate','dueDate','taskTime','leadId','clientId','taskType','description','taskFrequency','urgencyLevel','overallStatus'].forEach(k=>{
     const el = document.getElementById('f_'+k);
     if(el) window._pendingTaskFields[k] = el.value;
   });
@@ -47026,7 +47049,11 @@ async function saveTaskForm(arg, andNew){
   const isEdit = arg.startsWith('edit:');
   const id = isEdit ? arg.slice(5) : null;
   if(!isEdit) syncPendingSubTasksFromDOM();
-  const fields = DST_FIELDS.filter(f=>['assignTo','assignedDate','dueDate','leadId','clientId','taskType','description','taskFrequency','urgencyLevel','overallStatus'].includes(f.k));
+  if(!isEdit){
+    const bad = (window._pendingSubTasks || []).find(r=>r.desc && r.desc.trim() && dstSlotProblem(r.time, r.endTime));
+    if(bad){ alert('Sub-task “' + bad.desc.trim() + '”: ' + dstSlotProblem(bad.time, bad.endTime)); return; }
+  }
+  const fields = DST_FIELDS.filter(f=>['assignTo','assignedDate','dueDate','taskTime','leadId','clientId','taskType','description','taskFrequency','urgencyLevel','overallStatus'].includes(f.k));
   const data = readFields(fields);
   if(!validateRequired(fields, data)) return;
   if(dstDateCheck() || dstDueProblem(data.assignedDate, data.dueDate)){ alert(DST_DUE_MSG); return; }
@@ -47034,8 +47061,9 @@ async function saveTaskForm(arg, andNew){
   const dateWrong = dstAssignedDateProblem(data.assignedDate, prior.assignedDate);
   if(dateWrong){ alert(dateWrong); return; }
   if(data.assignTo && data.assignTo !== prior.assignTo && !dstMayAssignTo(data.assignTo)){ alert(DST_ASSIGN_MSG); return; }
-  ssetFormHeader = 'dst';
-  try { await saveTaskFormWrite(isEdit, id, data, fields, andNew); } finally { ssetFormHeader = ''; }
+  /* the server checks who this task is given to (and only this task): "dst:<task id>" */
+  ssetFormHeader = isEdit ? 'dst:' + id : 'dst';
+  try { await oneAtATime('dst-save:' + (id || 'new'), ()=>saveTaskFormWrite(isEdit, id, data, fields, andNew)); } finally { ssetFormHeader = ''; }
 }
 async function saveTaskFormWrite(isEdit, id, data, fields, andNew){
   if(isEdit){
@@ -47051,6 +47079,7 @@ async function saveTaskFormWrite(isEdit, id, data, fields, andNew){
   }
   const tasksBefore = DB.tasks.slice();
   data.id = uid('DST');
+  if(ssetFormHeader === 'dst') ssetFormHeader = 'dst:' + data.id;
   data.createdBy = currentUser;
   data.createdAt = new Date().toISOString();
   DB.tasks.push(data);
@@ -47064,7 +47093,7 @@ async function saveTaskFormWrite(isEdit, id, data, fields, andNew){
   }
   // Real pending sub-task rows typed into the create form itself, saved together with the main record.
   window._pendingSubTasks.filter(r=>r.desc && r.desc.trim()).forEach(r=>{
-    DB.tasks.push({id:uid('DST'), taskType:data.taskType, parentTaskId:data.id, clientId:data.clientId, leadId:data.leadId, assignTo:data.assignTo, assignedDate:r.date, dueDate:r.date, urgencyLevel:data.urgencyLevel||'Medium', overallStatus:r.status||'Not Started', description:r.desc, createdBy:currentUser, createdAt:new Date().toISOString()});
+    DB.tasks.push({id:uid('DST'), taskType:data.taskType, parentTaskId:data.id, clientId:data.clientId, leadId:data.leadId, assignTo:data.assignTo, assignedDate:r.date, dueDate:r.date, urgencyLevel:data.urgencyLevel||'Medium', overallStatus:r.status||'Not Started', description:r.desc, taskTime: dstTime(r.time), taskEndTime: dstEndTime(r.time, r.endTime), createdBy:currentUser, createdAt:new Date().toISOString()});
   });
   if(await save('tasks') === false){ DB.tasks = tasksBefore; return; }
   if(data.overallStatus==='Completed') await onTaskCompleted(data);
@@ -47174,8 +47203,16 @@ function viewTaskDetail(taskId){
   const subs = subTasksOf(t.id);
   const kv = (label, value) => `<div class="row" style="padding:7px 0;border-bottom:1px solid var(--line)"><div style="width:150px;color:var(--muted);font-size:12.5px;flex-shrink:0">${esc(label)}</div><div style="font-size:13px">${value}</div></div>`;
   const createdAtStr = t.createdAt ? new Date(t.createdAt).toLocaleString('en-IN',{weekday:'short', day:'2-digit', month:'short', year:'numeric', hour:'numeric', minute:'2-digit', hour12:true}) : '—';
+  const nav = dstNeighbours(t.id);
   return `
-    <button class="btn sm" onclick="navigate('dst')">← Back to DST</button>
+    <div class="between" style="flex-wrap:wrap;gap:8px">
+      <button class="btn sm" onclick="navigate('dst')">← Back to DST</button>
+      <div class="row" style="gap:6px;align-items:center" id="dstNav">
+        <button class="btn sm" id="dstPrev" ${nav.prev ? `onclick="navigate('dst','${jsq(nav.prev)}')" title="${esc(nav.prev)}"` : 'disabled'}>‹ Previous DST</button>
+        <span class="small-note" style="margin:0">${nav.at ? nav.at + ' of ' + nav.total : ''}</span>
+        <button class="btn sm" id="dstNext" ${nav.next ? `onclick="navigate('dst','${jsq(nav.next)}')" title="${esc(nav.next)}"` : 'disabled'}>Next DST ›</button>
+      </div>
+    </div>
     <div class="card" style="margin-top:14px">
       <div class="between" style="margin-bottom:0">
         <div class="section-title" style="margin:0">DST Information</div>
@@ -47189,6 +47226,7 @@ function viewTaskDetail(taskId){
           ${kv('Assigned Date', fmtDate(t.assignedDate))}
           ${kv('Due Date', fmtDate(t.dueDate))}
           ${kv('Total Days to Complete', `<span class="small-note" style="display:inline">${esc(daysToCompleteDisplay(t))}</span>`)}
+          ${kv('Task Time', esc(dstTime(t.taskTime)) || '—')}
           ${kv('LMS Name', t.leadId? `<span style="color:var(--danger)">${esc(leadName(t.leadId))}</span>` : '—')}
           ${kv('Client Name', t.clientId? `<span style="color:var(--danger)">${esc(clientName(t.clientId))}</span>` : '—')}
         </div>
@@ -47204,18 +47242,20 @@ function viewTaskDetail(taskId){
     </div>
     <div class="section-title">Sub Task</div>
     <div class="table-wrap">
-      <table><thead><tr><th>Date of Action</th><th>Task Description</th><th>Status</th><th></th></tr></thead>
+      <table><thead><tr><th>Date of Action</th><th>Task Description</th><th>Start – End</th><th>Status</th><th></th></tr></thead>
       <tbody>
         ${subs.map(s=>`<tr>
           <td>${s.assignedDate? new Date(s.assignedDate).toLocaleString('en-IN',{day:'2-digit',month:'2-digit',year:'numeric',hour:'numeric',minute:'2-digit',hour12:true}) : fmtDate(s.dueDate)}</td>
           <td>${esc(s.description||s.taskType)}</td>
+          <td>${dstTaskTimeCell(s)}</td>
           <td>${statusBadge(s.overallStatus)}</td>
           <td><div class="row" style="gap:6px;justify-content:flex-end;flex-wrap:nowrap">
             ${s.overallStatus!=='Completed'?`<button class="btn ghost sm" onclick="completeSubTask('${s.id}')">Mark Complete</button>`:''}
+            ${can('DST','create')? `<button class="btn ghost sm" data-clone="${s.id}" title="Add a new row with this row's details, to change before saving" onclick="openSubTaskModal('${t.id}','','${s.id}')">Clone and Add</button>`:''}
             ${can('DST','edit')? `<button class="btn ghost sm" onclick="openSubTaskModal('${t.id}','${s.id}')">Edit</button>`:''}
             ${can('DST','delete')? `<button class="btn ghost sm" style="color:var(--danger)" onclick="deleteSubTaskRow('${t.id}','${s.id}')">Delete</button>`:''}
           </div></td>
-        </tr>`).join('') || `<tr><td colspan="4" class="empty">No sub-tasks yet.</td></tr>`}
+        </tr>`).join('') || `<tr><td colspan="5" class="empty">No sub-tasks yet.</td></tr>`}
       </tbody></table>
     </div>
     ${can('DST','create') ? `<button class="btn" style="color:var(--danger);border-color:var(--danger);margin-top:10px" onclick="openAddSubTaskModal('${t.id}')">Add row</button>` : ''}
@@ -47249,66 +47289,38 @@ function renderDSTTimeline(taskId){
    one is editing a record: the same three fields it was added with, and the
    same audit trail the parent keeps. One modal does both — hand it a
    sub-task id and it opens filled in, leave it out and it adds a row. */
-function openSubTaskModal(parentTaskId, subId){
+function openSubTaskModal(parentTaskId, subId, cloneId){
   const parent = DB.tasks.find(t=>t.id===parentTaskId);
   if(!parent) return;
   const sub = subId ? DB.tasks.find(t=>t.id===subId) : null;
   if(subId && !sub){ alert('That sub-task is no longer there.'); return; }
+  /* CLONE AND ADD (30-11-2026): a new row, filled in from the one chosen. It is added as a row of its
+     own when saved; the row it was copied from is not touched. */
+  const src = !sub && cloneId ? DB.tasks.find(t=>t.id===cloneId) : null;
+  if(cloneId && !sub && !src){ alert('That sub-task is no longer there.'); return; }
   if(!can('DST', sub? 'edit' : 'create')){ alert('You do not have permission for that.'); return; }
-  const when = sub ? String(sub.assignedDate || sub.dueDate || '').slice(0,10)
-                   : new Date().toISOString().slice(0,10);
+  const from = sub || src;
+  const when = from ? dstActionDay(from) : new Date().toISOString().slice(0,10);
   const statuses = cfgLabels('dst.taskStatuses');
-  const cur = sub ? (sub.overallStatus||'') : '';
-  openModal(sub? 'Edit Sub-Task' : 'Add Sub-Task Row', `
+  const cur = from ? (from.overallStatus||'') : '';
+  openModal(sub? 'Edit Sub-Task' : src ? 'Clone and Add Sub-Task' : 'Add Sub-Task Row', `
+    ${src ? `<div class="fx-note" id="subCloneNote" style="margin:0 0 10px">A copy of “${esc(src.description || src.taskType || '')}”. Change anything before adding it — the original row stays as it is.</div>` : ''}
     <div class="field"><label>Date of Action<span class="req">*</span></label><input type="date" id="f_subDate" value="${esc(when)}"></div>
-    <div class="field"><label>Task Description<span class="req">*</span></label><input type="text" id="f_subDesc" value="${esc(sub? (sub.description||'') : '')}"></div>
+    <div class="field"><label>Task Description<span class="req">*</span></label><input type="text" id="f_subDesc" value="${esc(from? (from.description||'') : '')}"></div>
+    <div class="grid-2"><div class="field"><label>Start Time</label>${dstTaskTimeInput('f_subTime', from ? from.taskTime : '')}</div>
+      <div class="field"><label>End Time</label>${dstTaskTimeInput('f_subEnd', from ? from.taskEndTime : '')}</div></div>
+    <div class="small-note" style="margin:-4px 0 10px">With a start time, this slot is booked in DWT and DJT on the Date of Action.</div>
     <div class="field"><label>Status</label><select id="f_subStatus">${
       (cur && statuses.indexOf(cur)<0 ? [cur] : []).concat(statuses)
         .map(x=>`<option value="${esc(x)}" ${x===cur?'selected':''}>${esc(x)}</option>`).join('')}</select></div>
   `, `<button class="btn" onclick="closeModal()">Cancel</button>
-      <button class="btn primary" onclick="saveSubTaskRow('${parentTaskId}'${sub? ",'"+sub.id+"'" : ''})">${sub? 'Save' : 'Add Row'}</button>`);
+      <button class="btn primary" onclick="saveSubTaskRow('${parentTaskId}'${sub? ",'"+sub.id+"'" : ''})">${sub? 'Save' : src ? 'Clone and Add' : 'Add Row'}</button>`);
 }
 /* Kept under its old name: a stage panel and the Create DST screen still
    call it, and it is this modal with nothing to edit. */
 function openAddSubTaskModal(parentTaskId){ return openSubTaskModal(parentTaskId); }
 async function saveSubTaskRow(parentTaskId, subId){
-  const parent = DB.tasks.find(t=>t.id===parentTaskId);
-  if(!parent) return;
-  const sub = subId ? DB.tasks.find(t=>t.id===subId) : null;
-  if(!can('DST', sub? 'edit' : 'create')){ alert('You do not have permission for that.'); return; }
-  const desc = document.getElementById('f_subDesc').value.trim();
-  if(!desc){ alert('Task Description is required.'); return; }
-  const when = document.getElementById('f_subDate').value;
-  if(!when){ alert(requiredFieldMessage({t:'date', l:'Date of Action'})); return; }
-  const newStatus = document.getElementById('f_subStatus').value;
-  if(sub){
-    const was = {d:sub.description||'', w:String(sub.assignedDate||'').slice(0,10), s:sub.overallStatus||''};
-    sub.description = desc; sub.assignedDate = when; sub.dueDate = when;
-    sub.overallStatus = newStatus;
-    sub.modifiedBy = currentUser; sub.modifiedAt = new Date().toISOString();
-    // Reopening a completed row clears the completion with it, or the record
-    // says two things at once.
-    if(newStatus !== 'Completed') delete sub.completedAt;
-    else sub.completedAt = sub.completedAt || new Date().toISOString();
-    await save('tasks');
-    const changed = [];
-    if(was.d !== desc)      changed.push({field:'Description', oldValue:was.d, newValue:desc});
-    if(was.w !== when)      changed.push({field:'Date of Action', oldValue:was.w, newValue:when});
-    if(was.s !== newStatus) changed.push({field:'Status', oldValue:was.s, newValue:newStatus});
-    if(changed.length) await logAudit('DST', parentTaskId, 'Sub-Task Edited', changed);
-  } else {
-    DB.tasks.push({
-      id: uid('DST'), taskType: parent.taskType, parentTaskId, clientId: parent.clientId, leadId: parent.leadId,
-      assignTo: parent.assignTo, assignedDate: when,
-      dueDate: when, urgencyLevel: parent.urgencyLevel||'Medium',
-      overallStatus: newStatus, description: desc,
-      createdBy: currentUser, createdAt: new Date().toISOString(),
-    });
-    await save('tasks');
-    await logAudit('DST', parentTaskId, 'Sub-Task Row Added', [{field:'description', oldValue:'', newValue:desc}]);
-  }
-  closeModal();
-  navigate('dst', parentTaskId);
+  return oneAtATime('dst-sub:' + parentTaskId + ':' + (subId || 'new'), ()=>saveSubTaskRowNow(parentTaskId, subId));
 }
 /* Deleted the way every other record in BOSS is deleted: softly, so it is in
    the Recycle Bin rather than gone. */
@@ -47336,7 +47348,7 @@ function dstCompletedCredit(){
   if(window._dstScope === 'byme' || maySeeEveryLevel()) return null;
   const set = new Set([currentUser]);
   const u = me();
-  if(u && u.scope === 'team') userDescendants(u.id).forEach(x=>set.add(x.id));
+  if(u && scopeHas(u, 'team')) userDescendants(u.id).forEach(x=>set.add(x.id));
   return set;
 }
 function dstKpiMatch(t, k, credit){
@@ -47378,6 +47390,8 @@ function viewDST(){
   /* The cards count what the filters above have left, and each one is the
      filter for the list below. Completed counts a task once, for whoever
      completed it, not for each person who gave or passed it on. */
+  const colBase = mainTasks;
+  mainTasks = dstColFilter(mainTasks);
   const credit = dstCompletedCredit();
   /* Counted off a copy taken here, before the card's own filter narrows
      mainTasks below: kpiOf runs when the cards are drawn, after that, and
@@ -47389,6 +47403,7 @@ function viewDST(){
   const kpi = (k, label, tone) => ({label, value:kpiOf(k).length, tone, selected:status===k,
     onclick:`window._dstStatus='${k}'; render()`});
   mainTasks = mainTasks.filter(t=>dstKpiMatch(t, status, credit));
+  window._dstSeq = mainTasks.map(t=>t.id);   // what Previous / Next DST walk through
   return `
     ${moduleHeader({
       title:'DST — Daily Service Tracker', subtitle:'Central task repository',
@@ -47426,7 +47441,8 @@ function viewDST(){
     ${bulkBar('DST', {assign:true})}
     <div class="table-wrap">
       <table id="dstTable">
-        <thead><tr>${bulkHeadCell('DST')}<th>Task</th><th>Client / Lead</th><th>Assigned By</th><th>Assigned To</th><th>Due</th><th>Urgency</th><th>Status</th><th>Sub-Tasks</th><th>Raised From</th><th></th></tr></thead>
+        <thead><tr>${bulkHeadCell('DST')}<th>Task</th><th>Client / Lead</th><th>Assigned By</th><th>Assigned To</th><th>Due</th><th>Urgency</th><th>Status</th><th>Sub-Tasks</th><th>Task Time</th><th>Raised From</th><th></th></tr>
+          ${dstColHeadHtml(colBase)}</thead>
         <tbody>
           ${mainTasks.map(t=>{
             const subs = subTasksOf(t.id);
@@ -47438,13 +47454,14 @@ function viewDST(){
               <td>${recordLinkHtml(t)}</td>
               <td>${esc(teamName(t.assignedBy || t.createdBy))}</td>
               <td>${esc(teamName(t.assignTo))}${dstReassigned(t) ? `<div class="small-note" style="margin:0">reassigned by ${esc(teamName(((t.assignHistory || []).filter(h=>h.from).pop() || {}).by))} · ${esc(dstChainText(t))}</div>` : ''}${t.completedBy && t.completedBy !== t.assignTo ? `<div class="small-note" style="margin:0">completed by ${esc(teamName(t.completedBy))}</div>` : ''}</td>
-              <td>${fmtDate(t.dueDate)}</td>
+              <td>${dstWhen(t)}</td>
               <td>${statusBadge(t.urgencyLevel)}</td>
               <td>${statusBadge(t.overallStatus)}</td>
               <td>${subs.length? `<span class="badge ${subDone===subs.length?'ok':'info'}">${subDone}/${subs.length}</span>` : '—'}</td>
+              <td>${esc(dstTime(t.taskTime)) || '—'}</td>
               <td>${taskSourceHtml(t)}</td>
               <td onclick="event.stopPropagation()">${can('DST','delete')?`<button class="btn ghost" style="color:var(--danger)" onclick="softDeleteRecord('DST','${t.id}')">Delete</button>`:''}</td>
-            </tr>`;}).join('') || `<tr><td colspan="11" class="empty">${allMain.length ? 'No tasks match these filters.' : 'No tasks yet.'}</td></tr>`}
+            </tr>`;}).join('') || `<tr><td colspan="12" class="empty">${allMain.length ? 'No tasks match these filters.' : 'No tasks yet.'}</td></tr>`}
         </tbody>
       </table>
     </div>
@@ -47457,9 +47474,9 @@ function openTaskForm(id, clientId){
   const subsHtml = subs.length ? `
     <div class="section-title">Sub-Task Checklist</div>
     <div class="table-wrap" style="margin-bottom:14px">
-      <table><thead><tr><th>Sub-Task</th><th>Due</th><th>Status</th><th></th></tr></thead>
+      <table><thead><tr><th>Sub-Task</th><th>Due</th><th>Start – End</th><th>Status</th><th></th></tr></thead>
       <tbody>${subs.map(s=>`<tr>
-        <td>${esc(s.description)}</td><td>${fmtDate(s.dueDate)}</td><td>${statusBadge(s.overallStatus)}</td>
+        <td>${esc(s.description)}</td><td>${fmtDate(s.dueDate)}</td><td>${dstTaskTimeCell(s)}</td><td>${statusBadge(s.overallStatus)}</td>
         <td>${s.overallStatus!=='Completed'?`<button class="btn ghost" onclick="completeSubTask('${s.id}')">Mark Complete</button>`:''}</td>
       </tr>`).join('')}</tbody></table>
     </div>` : '';
@@ -47517,7 +47534,9 @@ async function saveTask(id){
       });
     }
   }
-  await save('tasks');
+  /* the server checks who this task is given to — this task and its sub-tasks, nothing else */
+  ssetFormHeader = 'dst:' + newTask.id;
+  try { await save('tasks'); } finally { ssetFormHeader = ''; }
   // Cascade sub-task completion whenever a task's status newly becomes Completed
   if(newTask.overallStatus==='Completed' && !wasCompleted) await onTaskCompleted(newTask);
   closeModal();
@@ -51072,7 +51091,7 @@ function addInterval(dateStr, value, unit){
   else if(unit==='Weeks'){ d.setDate(d.getDate()+n*7); }
   else if(unit==='Years'){ const day=d.getDate(); d.setDate(1); d.setFullYear(d.getFullYear()+n); d.setDate(Math.min(day, daysInMonth(d))); }
   else { const day=d.getDate(); d.setDate(1); d.setMonth(d.getMonth()+n); d.setDate(Math.min(day, daysInMonth(d))); }
-  return d.toISOString().slice(0,10);
+  return localDateKey(d);
 }
 function daysInMonth(d){ return new Date(d.getFullYear(), d.getMonth()+1, 0).getDate(); }
 /* The one calculation the whole module rests on. */
@@ -51686,13 +51705,13 @@ function weekStartOf(dateStr){
   const dow = d.getDay(); // 0 = Sunday
   const back = startsMonday ? (dow+6)%7 : dow;
   d.setDate(d.getDate()-back);
-  return d.toISOString().slice(0,10);
+  return localDateKey(d);
 }
 function weekDates(startStr){
   return Array.from({length:7}, (_,i)=>addInterval(startStr, i, 'Days'));
 }
 function dwtState(){
-  window._dwt = window._dwt || {weekStart: weekStartOf(new Date().toISOString().slice(0,10)), mode:'planned', userId:null, panel:'week'};
+  window._dwt = window._dwt || {weekStart: weekStartOf(localDateKey()), mode:'planned', userId:null, panel:'week'};
   if(!window._dwt.userId) window._dwt.userId = currentUser;
   return window._dwt;
 }
@@ -51774,15 +51793,30 @@ function dwtBlocks(userId, dates){
     }));
   }
   if(enabled.dst !== false || enabled.task !== false){
-    DB.tasks.filter(t=>!t.deletedAt && !t.parentTaskId && t.assignTo===userId).forEach(t=>push({
+    /* A task raised from a DWT slot ("Add to Daily Service Tracker") is that slot: the slot
+       is on the grid already, so the task is not drawn a second time beside it. */
+    const fromLiveSlot = t => t.sourceType === 'dwt' && (DB.workActivities || []).some(a=>a && a.id === t.sourceId && !a.deletedAt);
+    DB.tasks.filter(t=>!t.deletedAt && !t.parentTaskId && t.assignTo===userId && !fromLiveSlot(t)).forEach(t=>push({
       id:'src-dst-'+t.id, sourceType:'dst', sourceId:t.id, locked:true,
       title: t.taskType || 'Service Task',
       subtitle: t.clientId? clientName(t.clientId) : (t.leadId? leadName(t.leadId) : (t.description||'')),
-      date: t.dueDate, plannedStart:'', durationMin: 30, flexible:true,
+      date: t.dueDate, plannedStart: dstTime(t.taskTime), durationMin: 30, flexible: !dstTime(t.taskTime),
       activityType:'Client Servicing',
       status: t.overallStatus==='Completed' ? 'Completed' : (t.overallStatus==='Cancelled'?'Cancelled':'Planned'),
       clientId: t.clientId, leadId: t.leadId, open:`openTaskForm('${t.id}')`,
     }));
+    /* A sub-task with a start time is a booked slot on its Date of Action (24-11-2026). */
+    DB.tasks.filter(t=>!t.deletedAt && t.parentTaskId && dstTime(t.taskTime) && (t.assignTo || (DB.tasks.find(p=>p.id===t.parentTaskId)||{}).assignTo)===userId)
+      .filter(t=>{ const p = DB.tasks.find(x=>x.id===t.parentTaskId); return !p || !p.deletedAt; })
+      .forEach(t=>{ const p = DB.tasks.find(x=>x.id===t.parentTaskId) || {}; push({
+      id:'src-dsts-'+t.id, sourceType:'dst', sourceId:t.id, locked:true,
+      title: t.description || t.taskType || 'Sub-task',
+      subtitle: [p.taskType || 'Sub-task', t.clientId? clientName(t.clientId) : (t.leadId? leadName(t.leadId) : '')].filter(Boolean).join(' · '),
+      date: String(t.assignedDate || t.dueDate || '').slice(0, 10), plannedStart: dstTime(t.taskTime), plannedEnd: dstEndTime(t.taskTime, t.taskEndTime),
+      durationMin: dstSlotMinutes(t), flexible: false, activityType:'Client Servicing',
+      status: t.overallStatus==='Completed' ? 'Completed' : (t.overallStatus==='Cancelled'?'Cancelled':'Planned'),
+      clientId: t.clientId, leadId: t.leadId, open:`openTaskForm('${t.parentTaskId}')`,
+    }); });
   }
   if(enabled.manual !== false){
     dwtExpandActivities(userId, from, to).forEach(push);
@@ -51806,6 +51840,7 @@ function dwtExpandActivities(userId, from, to){
    Activities saved before that model still expand through their old pattern string. */
 function dwtOccursOn(a, day){
   if(day < a.date && !(a.days && a.days.length)) return false;
+  if(a.fromDate && day < a.fromDate) return false;          // a bulk slot is never written into the past
   if(a.days && a.days.length){
     const dow = new Date(day+'T00:00:00').getDay();
     if(!a.days.includes(dow)) return false;
@@ -51831,16 +51866,18 @@ function dwtCategoryColour(label){
   return (it && it.colour) || '#E6EFF3';
 }
 function dwtActivityBlock(a, date, isOccurrence){
+  const done = dwtDoneEntry(a, date);
+  const own = dwtRecurring(a) ? (done || {}) : a;
   return {
     id: a.id, sourceType: a.sourceType||'manual', sourceId: a.sourceId||a.id, locked:false,
     occurrenceDate: date, isOccurrence: !!isOccurrence,
     title:a.title, subtitle: a.clientId? clientName(a.clientId) : (a.leadId? leadName(a.leadId) : (a.description||'')),
     date, plannedStart:a.plannedStart, plannedEnd:a.plannedEnd,
-    actualStart:a.actualStart, actualEnd:a.actualEnd, actualNotes:a.actualNotes,
+    actualStart:own.actualStart, actualEnd:own.actualEnd, actualNotes:own.actualNotes,
     durationMin: dwtDurationOf(a), activityType:a.activityType, colour: dwtCategoryColour(a.activityType),
-    status:a.status||'Planned',
+    status: a.status === 'Cancelled' ? 'Cancelled' : done ? 'Completed' : (a.status === 'Completed' ? 'Planned' : (a.status||'Planned')),
     flexible: !a.plannedStart, clientId:a.clientId, leadId:a.leadId, description:a.description,
-    dstTaskId:a.dstTaskId, createdBy:a.createdBy,
+    dstTaskId:a.dstTaskId, createdBy:a.createdBy, addToDjt: a.addToDjt,
   };
 }
 function dwtDurationOf(a){
@@ -51871,6 +51908,424 @@ function dwtDayBlocks(blocks, date, mode){
 }
 
 /* ------------------------------------------------------- DWT views ------- */
+/* ---- From FINOWISE_BOSS (DWT / DJT / DST, 01-12-2026): functions this project did not have ---- */
+function clonePendingSubTaskRow(i){
+  syncPendingSubTasksFromDOM();
+  syncMainTaskFieldsFromDOM();
+  const row = window._pendingSubTasks[i];
+  if(!row) return;
+  window._pendingSubTasks.splice(i + 1, 0, Object.assign({}, row));
+  navigate('dst','new');
+}
+function dstNeighbours(id){
+  let seq = Array.isArray(window._dstSeq) && window._dstSeq.indexOf(id) >= 0 ? window._dstSeq : null;
+  if(!seq) seq = dstVisible(DB.tasks.filter(t=>!t.deletedAt && !t.parentTaskId)).map(t=>t.id);
+  const live = new Set(DB.tasks.filter(t=>!t.deletedAt && !t.parentTaskId).map(t=>t.id));
+  seq = seq.filter(x=>live.has(x));
+  const i = seq.indexOf(id);
+  if(i < 0) return {prev: '', next: '', at: 0, total: seq.length};
+  return {prev: seq[i - 1] || '', next: seq[i + 1] || '', at: i + 1, total: seq.length};
+}
+function dstTime(v){
+  const t = String(v == null ? '' : v).trim();
+  const m = /^(\d{1,2}):([0-5]\d)/.exec(t);
+  if(!m || Number(m[1]) > 23) return '';
+  return String(m[1]).padStart(2, '0') + ':' + m[2];
+}
+function dstWhen(t){
+  if(!t) return '—';
+  const d = t.dueDate ? fmtDate(t.dueDate) : '';
+  const h = dstTime(t.taskTime);
+  return d && h ? d + ', ' + h : (d || h || '—');
+}
+function dstTaskTimeInput(id, value, extra){
+  return `<input type="time" id="${id}" value="${esc(dstTime(value))}" step="60" ${extra || ''}>`;
+}
+function dstEndTime(start, end){ return dstTime(start) ? dstTime(end) : ''; }
+function dstSlotProblem(start, end){
+  const a = dstTime(start), b = dstTime(end);
+  if(b && !a) return 'give a start time with the end time.';
+  if(a && b && timeToMin(b) <= timeToMin(a)) return 'the end time must be after the start time.';
+  return '';
+}
+function dstActionDay(t){
+  const v = String((t && (t.assignedDate || t.dueDate)) || '');
+  if(/^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+  if(/T\d/.test(v)){ const d = new Date(v); if(!isNaN(d)) return hrDateKey(d); }
+  return v.slice(0, 10);
+}
+function dstSlotLabel(t){
+  const a = dstTime(t && t.taskTime), b = dstEndTime(t && t.taskTime, t && t.taskEndTime);
+  return a && b ? a + '–' + b : a;
+}
+function dstSlotMinutes(t){
+  const a = dstTime(t.taskTime), b = dstEndTime(t.taskTime, t.taskEndTime);
+  return a && b ? Math.max(15, timeToMin(b) - timeToMin(a)) : 30;
+}
+async function oneAtATime(key, work){
+  if(_oneAtATime.has(key)) return;
+  _oneAtATime.add(key);
+  try { return await work(); } finally { _oneAtATime.delete(key); }
+}
+function dstTaskTimeCell(sub){
+  if(!can('DST','edit')) return esc(dstSlotLabel(sub)) || '—';
+  return `<div class="row" style="gap:4px;flex-wrap:nowrap">${dstTaskTimeInput('tt_' + sub.id, sub.taskTime,
+    `onclick="event.stopPropagation()" onchange="dstSetSubTaskTime('${sub.id}', this.value, 'start')" aria-label="Start time" title="Start time" style="min-width:100px"`)}<span>–</span>${
+    dstTaskTimeInput('te_' + sub.id, sub.taskEndTime,
+    `onclick="event.stopPropagation()" onchange="dstSetSubTaskTime('${sub.id}', this.value, 'end')" aria-label="End time" title="End time" style="min-width:100px"`)}</div>`;
+}
+async function dstSetSubTaskTime(subId, value, which){
+  const sub = DB.tasks.find(t=>t.id === subId);
+  if(!sub || !can('DST','edit')) return;
+  const was = dstSlotLabel(sub);
+  const start = which === 'end' ? sub.taskTime : value, end = which === 'end' ? value : sub.taskEndTime;
+  const problem = dstSlotProblem(start, end);
+  if(problem){ alert('Not changed: ' + problem); render(); return; }
+  sub.taskTime = dstTime(start);
+  sub.taskEndTime = dstEndTime(start, end);
+  sub.modifiedBy = currentUser; sub.modifiedAt = new Date().toISOString();
+  await save('tasks');
+  await logAudit('DST', sub.parentTaskId || sub.id, 'Sub-Task Edited', [{field: 'Start – End', oldValue: was, newValue: dstSlotLabel(sub)}]);
+  render();
+}
+async function saveSubTaskRowNow(parentTaskId, subId){
+  const parent = DB.tasks.find(t=>t.id===parentTaskId);
+  if(!parent) return;
+  const sub = subId ? DB.tasks.find(t=>t.id===subId) : null;
+  if(!can('DST', sub? 'edit' : 'create')){ alert('You do not have permission for that.'); return; }
+  const desc = document.getElementById('f_subDesc').value.trim();
+  if(!desc){ alert('Task Description is required.'); return; }
+  const when = document.getElementById('f_subDate').value;
+  if(!when){ alert(requiredFieldMessage({t:'date', l:'Date of Action'})); return; }
+  const newStatus = document.getElementById('f_subStatus').value;
+  const timeEl = document.getElementById('f_subTime'), endEl = document.getElementById('f_subEnd');
+  const slotWrong = dstSlotProblem(timeEl ? timeEl.value : '', endEl ? endEl.value : '');
+  if(slotWrong){ alert('Not saved: ' + slotWrong); return; }
+  const at = dstTime(timeEl ? timeEl.value : '');
+  const endAt = dstEndTime(at, endEl ? endEl.value : '');
+  if(sub){
+    const was = {d:sub.description||'', w:String(sub.assignedDate||'').slice(0,10), s:sub.overallStatus||'', t:dstSlotLabel(sub)};
+    sub.description = desc; sub.assignedDate = when; sub.dueDate = when;
+    sub.taskTime = at; sub.taskEndTime = endAt;
+    sub.overallStatus = newStatus;
+    sub.modifiedBy = currentUser; sub.modifiedAt = new Date().toISOString();
+    // Reopening a completed row clears the completion with it, or the record
+    // says two things at once.
+    if(newStatus !== 'Completed') delete sub.completedAt;
+    else sub.completedAt = sub.completedAt || new Date().toISOString();
+    await save('tasks');
+    const changed = [];
+    if(was.d !== desc)      changed.push({field:'Description', oldValue:was.d, newValue:desc});
+    if(was.w !== when)      changed.push({field:'Date of Action', oldValue:was.w, newValue:when});
+    if(was.s !== newStatus) changed.push({field:'Status', oldValue:was.s, newValue:newStatus});
+    if(was.t !== dstSlotLabel(sub)) changed.push({field:'Start – End', oldValue:was.t, newValue:dstSlotLabel(sub)});
+    if(changed.length) await logAudit('DST', parentTaskId, 'Sub-Task Edited', changed);
+  } else {
+    DB.tasks.push({
+      id: uid('DST'), taskType: parent.taskType, parentTaskId, clientId: parent.clientId, leadId: parent.leadId,
+      assignTo: parent.assignTo, assignedDate: when,
+      dueDate: when, urgencyLevel: parent.urgencyLevel||'Medium',
+      overallStatus: newStatus, description: desc, taskTime: at, taskEndTime: endAt,
+      createdBy: currentUser, createdAt: new Date().toISOString(),
+    });
+    await save('tasks');
+    await logAudit('DST', parentTaskId, 'Sub-Task Row Added', [{field:'description', oldValue:'', newValue:desc}]);
+  }
+  closeModal();
+  navigate('dst', parentTaskId);
+}
+function dstColState(){ window._dstCol = window._dstCol || {}; return window._dstCol; }
+function dstColValue(t, k){
+  if(k === 'task') return ((t.taskType || '') + ' ' + (t.description || '')).toLowerCase();
+  if(k === 'client') return (t.clientId ? clientName(t.clientId) : t.leadId ? leadName(t.leadId) : '').toLowerCase();
+  if(k === 'by') return teamName(t.assignedBy || t.createdBy);
+  if(k === 'to') return teamName(t.assignTo);
+  if(k === 'urg') return t.urgencyLevel || '—';
+  if(k === 'status') return t.overallStatus || '—';
+  if(k === 'src'){ const r = TASK_SOURCE_ROUTES[t.sourceType]; return r ? r.label : 'Manual'; }
+  return '';
+}
+function dstColMatch(t, k, want){
+  if(!want) return true;
+  if(k === 'task' || k === 'client') return dstColValue(t, k).indexOf(String(want).toLowerCase().trim()) >= 0;
+  if(k === 'due'){
+    const today = new Date().toISOString().slice(0, 10), d = String(t.dueDate || '').slice(0, 10);
+    const plus = n => { const x = new Date(today + 'T00:00:00'); x.setDate(x.getDate() + n); return x.toISOString().slice(0, 10); };
+    const open = t.overallStatus !== 'Completed' && t.overallStatus !== 'Cancelled';
+    if(want === 'none') return !d;
+    if(!d) return false;
+    if(want === 'overdue') return d < today && open;
+    if(want === 'today') return d === today;
+    if(want === 'tomorrow') return d === plus(1);
+    if(want === 'week'){ const x = new Date(today + 'T00:00:00'), dow = (x.getDay() + 6) % 7; return d >= plus(-dow) && d <= plus(6 - dow); }
+    if(want === 'next7') return d >= today && d <= plus(7);
+    return true;
+  }
+  if(k === 'subs'){
+    const subs = subTasksOf(t.id), done = subs.filter(x=>x.overallStatus === 'Completed').length;
+    if(want === 'none') return !subs.length;
+    if(want === 'any') return subs.length > 0;
+    if(want === 'done') return subs.length > 0 && done === subs.length;
+    if(want === 'open') return subs.length > 0 && done < subs.length;
+    return true;
+  }
+  if(k === 'time') return want === 'has' ? !!dstTime(t.taskTime) : !dstTime(t.taskTime);
+  return dstColValue(t, k) === want;
+}
+function dstColFilter(rows){
+  const st = dstColState();
+  return rows.filter(t=>DST_COL_KEYS.every(k=>dstColMatch(t, k, st[k])));
+}
+function dstColSet(k, v){ dstColState()[k] = v; render(); }
+function dstColHeadHtml(rows){
+  const st = dstColState();
+  const opts = k => Array.from(new Set(rows.map(t=>dstColValue(t, k)).filter(Boolean))).sort((a, b)=>String(a).localeCompare(String(b)));
+  const sel = (k, list, label) => `<select class="dst-colf${st[k] ? ' on' : ''}" id="dstCol_${k}" aria-label="Filter ${esc(label)}" onclick="event.stopPropagation()" onchange="dstColSet('${k}', this.value)">
+    <option value="">All</option>${list.map(o=>{ const [v, l] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(v)}"${st[k] === v ? ' selected' : ''}>${esc(l)}</option>`; }).join('')}</select>`;
+  const txt = (k, label) => `<input type="search" class="dst-colf${st[k] ? ' on' : ''}" id="dstCol_${k}" placeholder="Filter" aria-label="Filter ${esc(label)}" value="${esc(st[k] || '')}"
+    onclick="event.stopPropagation()" oninput="clearTimeout(window._dstColT); const v=this.value; window._dstColT=setTimeout(()=>dstColSet('${k}', v), 250)">`;
+  return `<tr class="dst-colf-row"><th></th>
+    <th>${txt('task', 'Task')}</th><th>${txt('client', 'Client / Lead')}</th>
+    <th>${sel('by', opts('by'), 'Assigned By')}</th><th>${sel('to', opts('to'), 'Assigned To')}</th>
+    <th>${sel('due', [['overdue', 'Overdue'], ['today', 'Today'], ['tomorrow', 'Tomorrow'], ['week', 'This week'], ['next7', 'Next 7 days'], ['none', 'No due date']], 'Due')}</th>
+    <th>${sel('urg', opts('urg'), 'Urgency')}</th><th>${sel('status', opts('status'), 'Status')}</th>
+    <th>${sel('subs', [['any', 'Has sub-tasks'], ['done', 'All done'], ['open', 'Some open'], ['none', 'None']], 'Sub-Tasks')}</th>
+    <th>${sel('time', [['has', 'Has a time'], ['none', 'No time']], 'Task Time')}</th>
+    <th>${sel('src', opts('src'), 'Raised From')}</th>
+    <th>${DST_COL_KEYS.some(k=>st[k]) ? `<a href="javascript:void(0)" class="cell-link small-note" id="dstColClear" onclick="event.stopPropagation(); window._dstCol={}; render()">Clear column filters</a>` : ''}</th></tr>`;
+}
+function dwtRecurring(a){ return !!(a && ((a.days && a.days.length > 1) || a.repeatWeekly)); }
+function dwtDoneEntry(a, date){
+  const d = a && a.doneOn && a.doneOn[date];
+  if(d) return d;
+  /* Saved before per-day completion: a recurring slot marked Completed was
+     done on the day it was marked, and no other. */
+  if(a && a.status === 'Completed' && (!dwtRecurring(a) || (a.completedOn || a.date) === date))
+    return {at: a.completedAt || '', actualStart: a.actualStart, actualEnd: a.actualEnd, actualNotes: a.actualNotes};
+  return null;
+}
+function dwtNormaliseDone(a){
+  if(!dwtRecurring(a) || a.status !== 'Completed') return;
+  a.doneOn = a.doneOn || {};
+  const day = a.completedOn || a.date;
+  if(!a.doneOn[day]) a.doneOn[day] = {at: a.completedAt || '', by: a.completedBy || '', actualStart: a.actualStart || '', actualEnd: a.actualEnd || '', actualNotes: a.actualNotes || ''};
+  a.status = 'Planned'; delete a.completedAt; delete a.completedOn;
+  delete a.actualStart; delete a.actualEnd; delete a.actualNotes;
+}
+function dwtMarkDone(a, date, actual){
+  dwtNormaliseDone(a);
+  a.doneOn = a.doneOn || {};
+  const at = new Date().toISOString();
+  a.doneOn[date] = Object.assign({}, a.doneOn[date] || {at, by: currentUser}, actual || {});
+  if(!dwtRecurring(a)){
+    a.status = 'Completed'; a.completedAt = at; a.completedOn = date;
+    if(actual) Object.assign(a, actual);
+  }
+}
+function dwtViewOnly(id){
+  if(id !== undefined && id !== null && id !== ''){
+    const a = (DB.workActivities || []).find(x=>x && x.id === id);
+    if(a) return !!(a.userId && a.userId !== currentUser);
+  }
+  if(typeof currentView !== 'undefined' && currentView !== 'dwt') return false;
+  const st = dwtState(); return !!(st.userId && st.userId !== currentUser);
+}
+function dwtRefuse(id){
+  if(!dwtViewOnly(id)) return false;
+  const a = (DB.workActivities || []).find(x=>x && x.id === id);
+  const p = DB.team.find(t=>t.id === ((a && a.userId) || dwtState().userId));
+  alert((p ? p.name + '’s' : 'This') + ' DWT is open to view only. Go to My week to plan or record your own.');
+  return true;
+}
+function dwtViewBlock(id, date){
+  const st = dwtState();
+  const act = (DB.workActivities || []).find(x=>x && x.id === id);
+  const owner = (act && act.userId) || st.userId;
+  let b = date && typeof dwtExpandActivities === 'function' ? dwtExpandActivities(owner, date, date).find(x=>x.id === id) : null;
+  if(!b){ const wk = dwtBlocks(owner, weekDates(st.weekStart)); b = wk.find(x=>x.id === id && (x.occurrenceDate || x.date) === date) || wk.find(x=>x.id === id); }
+  if(!b) b = act;
+  if(!b) return;
+  const row = (l, v) => v ? `<div class="row between" style="padding:5px 0;border-bottom:1px solid var(--line)"><span class="small-note" style="margin:0">${esc(l)}</span><b style="text-align:right">${esc(v)}</b></div>` : '';
+  const when = b.plannedStart ? b.plannedStart + (b.plannedEnd ? '–' + b.plannedEnd : '') : 'No fixed time';
+  openModal(esc(b.title || 'Activity') + ' <span style="font-weight:400;color:var(--muted);font-size:12.5px">(view only)</span>', `
+    ${row('Whose', teamName(owner))}${row('Day', fmtDate(date || b.date))}${row('Time', when)}
+    ${row('Type', b.activityType)}${row('About', b.subtitle)}${row('Source', b.sourceType)}${row('Status', b.status)}
+    ${row('Outcome', b.outcome || b.actualNote || '')}
+    <div class="small-note" style="margin:10px 0 0">This is ${esc(teamName(owner))}’s week, open to view. Nothing here can be changed from your screen.</div>`,
+    `<button class="btn primary" onclick="closeModal()">Close</button>`);
+}
+function dwtDayOrder(){ return cfg('general.weekStartsOn') === 'Sunday' ? [0,1,2,3,4,5,6] : [1,2,3,4,5,6,0]; }
+async function dwtSaveSlotNow(){
+  if(dwtViewOnly((window._dwtSlot || {}).id)){ dwtRefuse((window._dwtSlot || {}).id); return; }
+  const s = window._dwtSlot;
+  const label = (document.getElementById('f_slotLabel').value||'').trim();
+  if(!label){ alert('Give the slot a label — a few words is plenty.'); return; }
+  if(!s.category){ alert('Pick a category.'); return; }
+  if(!s.days.length){ alert('Pick at least one day, or use "Just this day".'); return; }
+  const from = document.getElementById('f_slotFrom').value || '';
+  const to = document.getElementById('f_slotTo').value || '';
+  if(from && to && timeToMin(to) <= timeToMin(from)){ alert('The end time must be after the start time.'); return; }
+  const weekly = document.getElementById('f_slotWeekly').checked;
+  const addDst = document.getElementById('f_slotDst').checked && !document.getElementById('f_slotDst').disabled;
+  const addDjt = !!(document.getElementById('f_slotDjt') || {}).checked;
+  // A day the firm does not normally work is not a day nobody ever works:
+  // this team meets clients on Sundays. The planner shades such a day and
+  // leaves it at that — it no longer stops to ask.
+  const st = dwtState();
+  const patch = {
+    userId: st.userId, activityType: s.category, title: label,
+    plannedStart: from, plannedEnd: to,
+    days: s.days.slice(), repeatWeekly: weekly,
+    clientId: s.clientId, leadId: s.leadId,
+    sourceType: 'manual', addToDjt: addDjt,
+  };
+  let act;
+  const allDays = !!(document.getElementById('f_slotAllDays') || {}).checked;
+  if(s.id && s.repeats && !allDays){
+    /* One day of a repeating slot: that day is taken out of the series and
+       becomes a slot of its own. Every other day stays exactly as it was. */
+    const series = DB.workActivities.find(x=>x.id===s.id);
+    const day = s.occDate;
+    series.skipDates = Array.from(new Set((series.skipDates||[]).concat([day])));
+    series.updatedAt = new Date().toISOString(); series.updatedBy = currentUser;
+    act = Object.assign({id:uid('WA'), date: day, status:'Planned', createdAt:new Date().toISOString(), createdBy:currentUser},
+      patch, {days:[new Date(day+'T00:00:00').getDay()], repeatWeekly:false, seriesOf: series.id});
+    act.sourceId = act.id;
+    DB.workActivities.push(act);
+    await save('workActivities');
+    await logAudit('DST', act.id, 'DWT: One Day Changed', [{field:'Date', oldValue:'', newValue:fmtDate(day)},
+      {field:'Label', oldValue:series.title || '', newValue:label}]);
+  } else if(s.id){
+    act = DB.workActivities.find(x=>x.id===s.id);
+    const before = Object.assign({}, act);
+    Object.assign(act, patch, {updatedAt:new Date().toISOString(), updatedBy:currentUser});
+    await save('workActivities');
+    await logAudit('DST', act.id, 'DWT: Slot Updated', diffFields(before, act,
+      [{k:'title',l:'Label'},{k:'activityType',l:'Category'},{k:'plannedStart',l:'From'},{k:'plannedEnd',l:'To'}]));
+  } else {
+    act = Object.assign({id:uid('WA'), date:s.date, status:'Planned',
+      createdAt:new Date().toISOString(), createdBy:currentUser}, patch);
+    /* Planned across several days or every week: nothing before today is
+       written — a slot set up on a Thursday starts on that Thursday. */
+    if(patch.days.length > 1 || patch.repeatWeekly) act.fromDate = localDateKey();
+    act.sourceId = act.id;
+    DB.workActivities.push(act);
+    await save('workActivities');
+    await logAudit('DST', act.id, 'DWT: Slot Planned', [
+      {field:'Label', oldValue:'', newValue:label},
+      {field:'Category', oldValue:'', newValue:s.category},
+      {field:'When', oldValue:'', newValue: fmtDate(s.date)+(from? ' '+from+'–'+to : ' (no fixed time)')},
+    ]);
+  }
+  if(addDst) await dwtCreateServiceTask(act);
+  closeModal(); render();
+}
+function dwtInDjt(b){
+  if(b.addToDjt === true) return true;
+  if(b.addToDjt === false) return false;
+  const a = (DB.workActivities || []).find(x=>x && x.id === b.id);
+  return !!a && !!a.createdAt && a.createdAt < DWT_DJT_OPT_IN_FROM;
+}
+async function djtCarryAllNow(fromDate, toDate){
+  const st = djtState();
+  const open = djtWork(fromDate, st.userId).filter(w=>!w.done && !w.cancelled && w.movable);
+  if(!open.length){ alert('Nothing here can be carried forward — a DBT entry keeps the day the business was logged.'); return; }
+  if(!confirm('Carry '+open.length+' unfinished job'+(open.length===1?'':'s')+' forward to '+fmtDate(toDate)+'?')) return;
+  window._djtBulkCarry = true;
+  const moved = [], left = [];
+  try {
+    for(const w of open){
+      const r = await djtCarryForward(w.source, w.sourceId, toDate, fromDate);
+      (r === true ? moved : left).push(w.title + (typeof r === 'string' ? ' — ' + r : ''));
+    }
+  } finally { window._djtBulkCarry = false; }
+  render();
+  alert(moved.length + ' job' + (moved.length === 1 ? '' : 's') + ' carried forward to ' + fmtDate(toDate) + '.'
+    + (left.length ? '\n\nNot carried:\n• ' + left.join('\n• ') : ''));
+}
+async function djtCarryForwardNow(source, sourceId, toDate, fromDate){
+  if(!window._djtBulkCarry && !confirm('Carry this forward to '+fmtDate(toDate)+'?')) return false;
+  const deny = why => { if(!window._djtBulkCarry) alert(why); return why; };
+  if(source==='DWT'){
+    /* A DWT slot: the day it was on is skipped, and a one-off copy is put on the new day, so a
+       slot that repeats every week keeps repeating and nothing else of the week moves. */
+    const a = DB.workActivities.find(x=>x.id===sourceId); if(!a) return 'not found';
+    if(a.userId !== currentUser && !can('DST','edit')) return deny('You may move only your own DWT slots.');
+    const from = fromDate || addInterval(toDate, -1, 'Days');
+    const now = new Date().toISOString();
+    const alreadyThere = dwtOccursOn(a, toDate) && !(a.skipDates || []).includes(toDate);
+    a.skipDates = Array.from(new Set((a.skipDates || []).concat([from])));
+    if(alreadyThere){
+      /* A slot that repeats onto the new day is already there: the missed day is cleared and no
+         second copy is made, or the day would carry the same slot twice. */
+      await save('workActivities');
+      await logAudit('DST', a.id, 'DWT: Carried Forward', [{field:'Date', oldValue:fmtDate(from), newValue:fmtDate(toDate) + ' (already on that day)'}]);
+      if(!window._djtBulkCarry) render();
+      return true;
+    }
+    const copy = {id: uid('WA'), userId: a.userId, date: toDate, days: [new Date(toDate + 'T00:00:00').getDay()], repeatWeekly: false,
+      activityType: a.activityType, title: a.title, subtitle: a.subtitle, plannedStart: a.plannedStart, plannedEnd: a.plannedEnd, durationMin: a.durationMin,
+      clientId: a.clientId, leadId: a.leadId, location: a.location, notes: a.notes, addToDjt: true, status: 'Planned',
+      sourceType: a.sourceType || 'manual', sourceId: a.sourceId, carriedForwardFrom: {id: a.id, date: from}, createdAt: now, createdBy: currentUser};
+    Object.keys(copy).forEach(k=>{ if(copy[k] === undefined) delete copy[k]; });
+    DB.workActivities.push(copy);
+    await save('workActivities');
+    await logAudit('DST', a.id, 'DWT: Carried Forward', [{field:'Date', oldValue:fmtDate(from), newValue:fmtDate(toDate)}]);
+    if(!window._djtBulkCarry) render();
+    return true;
+  }
+  if(source==='DST'){
+    if(!can('DST','edit')) return deny('You do not have permission to change service tasks.');
+    const t = DB.tasks.find(x=>x.id===sourceId); if(!t) return 'not found';
+    const was = t.parentTaskId ? String(t.assignedDate || t.dueDate || '').slice(0, 10) : t.dueDate;
+    t.dueDate = toDate;
+    if(t.parentTaskId) t.assignedDate = toDate;     // a sub-task's day is its Date of Action
+    if(t.overallStatus==='Not Started') t.overallStatus = 'In Progress';
+    t.carriedForwardFrom = was;
+    await save('tasks');
+    await logAudit('DST', t.id, 'Carried Forward', [{field:'Due', oldValue:fmtDate(was), newValue:fmtDate(toDate)}]);
+  } else if(source==='Meeting' || source==='ARC'){
+    if(!can('Meetings','edit')) return deny('You do not have permission to change meetings.');
+    const m = DB.meetings.find(x=>x.id===sourceId); if(!m) return 'not found';
+    const was = m.scheduledDate;
+    m.scheduledDate = toDate;
+    await save('meetings');
+    await logAudit('Meetings', m.id, 'Carried Forward', [{field:'Date', oldValue:fmtDate(was), newValue:fmtDate(toDate)}]);
+  } else if(source==='RMS'){
+    if(!can('RMS','edit')) return deny('You do not have permission to change reviews.');
+    const r = DB.reviews.find(x=>x.id===sourceId); if(!r) return 'not found';
+    const was = r.meetingDate;
+    r.meetingDate = toDate;
+    await save('reviews');
+    await logAudit('RMS', r.id, 'Carried Forward', [{field:'Meeting Date', oldValue:fmtDate(was), newValue:fmtDate(toDate)}]);
+  } else {
+    return deny('A DBT entry keeps the date the business was logged on.');
+  }
+  if(!window._djtBulkCarry) render();
+  return true;
+}
+function jsq(s){ return esc((s===undefined||s===null)?'':String(s).replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/"/g,'\\"').replace(/\r?\n/g,'\\n').replace(/\u2028|\u2029/g,' ')); }
+function localDateKey(d){
+  const x = d ? new Date(d) : new Date();
+  if(isNaN(x)) return '';
+  return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0');
+}
+function scopeHas(u, k){ return scopeParts(u && u.scope).indexOf(k) >= 0; }
+function scopeParts(sc){
+  const p = String(sc || 'own').split(',').map(x=>x.trim()).filter(x=>SCOPES.indexOf(x) >= 0);
+  if(p.indexOf('all') >= 0) return ['all'];
+  const rest = p.filter(x=>x !== 'own');
+  return rest.length ? rest : ['own'];
+}
+const DST_COL_KEYS = ['task', 'client', 'by', 'to', 'due', 'urg', 'status', 'subs', 'time', 'src'];
+const DWT_DJT_OPT_IN_FROM = '2026-11-18';
+/* FINOWISE_BOSS stamps only the tasks this tab changed, using its
+   record-by-record sync base. This project saves the tasks store whole,
+   so — as FINOWISE_BOSS itself does with no base — every task is judged. */
+function dstChangedHere(){ return null; }
+const _oneAtATime = new Set();
+/* ---- end of the FINOWISE_BOSS additions ---- */
+
 function viewDWT(){
   if(!can('DST','view') && !can('Meetings','view')) return permissionWall('DST');
   const st = dwtState();
@@ -51881,22 +52336,23 @@ function viewDWT(){
   const blocks = dwtBlocks(st.userId, dates);
   const slots = dwtSlots();
   const dayNames = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
-  const today = new Date().toISOString().slice(0,10);
+  const today = localDateKey();
+  const viewOnly = dwtViewOnly();
   const colHtml = dates.map(d=>{
     const {timed, flexible} = dwtDayBlocks(blocks, d, st.mode);
     const working = isWorkingDay(d);
     const dn = dayNames[new Date(d+'T00:00:00').getDay()];
     const dm = d.slice(8,10).replace(/^0/,'') + '/' + d.slice(5,7).replace(/^0/,'');
     return `<div class="dwt-col ${working?'':'dwt-nonworking'} ${d===today?'dwt-today':''}" data-date="${d}"
-                 ondragover="dwtDragOver(event)" ondrop="dwtDrop(event,'${d}')">
+                 ${viewOnly ? '' : `ondragover="dwtDragOver(event)" ondrop="dwtDrop(event,'${d}')"`}>
       <div class="dwt-colhead"><b>${dn.slice(0,3)}</b><span>${dm}</span>${working?'':'<span class="badge muted" style="font-size:9px">Non-working</span>'}</div>
       <div class="dwt-colbody" style="height:${slots.length*26}px">
-        ${slots.map((v,i)=>`<div class="dwt-slot" style="top:${i*26}px" onclick="openDwtSlotEditor('${d}','${minToTime(v)}')" title="Add at ${minToTime(v)}"></div>`).join('')}
-        ${timed.map(b=>dwtBlockHtml(b, g, st.mode)).join('')}
+        ${slots.map((v,i)=>viewOnly ? `<div class="dwt-slot dwt-slot-ro" style="top:${i*26}px"></div>` : `<div class="dwt-slot" style="top:${i*26}px" onclick="openDwtSlotEditor('${d}','${minToTime(v)}')" title="Add at ${minToTime(v)}"></div>`).join('')}
+        ${timed.map(b=>dwtBlockHtml(b, g, st.mode, viewOnly)).join('')}
       </div>
       ${flexible.length? `<div class="dwt-flex">
         <div class="dwt-flex-head">Unallocated (${flexible.length})</div>
-        ${flexible.map(b=>`<div class="dwt-flexchip ${dwtStatusClass(b)}" style="border-left-color:${esc(b.colour||'#9aa3ae')}" onclick="dwtOpenBlock('${b.id}','${b.occurrenceDate||b.date}')">${dwtDoneTick(b)}${esc(b.title)}${b.subtitle?` · <span style="opacity:.75">${esc(b.subtitle)}</span>`:''}</div>`).join('')}
+        ${flexible.map(b=>`<div class="dwt-flexchip ${dwtStatusClass(b)}" style="border-left-color:${esc(b.colour||'#9aa3ae')}" onclick="${viewOnly ? 'dwtViewBlock' : 'dwtOpenBlock'}('${b.id}','${b.occurrenceDate||b.date}')">${dwtDoneTick(b)}${esc(b.title)}${b.subtitle?` · <span style="opacity:.75">${esc(b.subtitle)}</span>`:''}</div>`).join('')}
       </div>`:''}
     </div>`;
   }).join('');
@@ -51911,7 +52367,7 @@ function viewDWT(){
       <div class="between" style="gap:10px;flex-wrap:wrap">
         <span class="small-note" style="margin:0">Nothing on this week. The next thing in the diary is
           <b>${esc(next.what)}</b> on <b>${fmtDate(next.date)}</b>.</span>
-        <button class="btn sm" onclick="dwtPointAt('${esc(next.date)}'); render()">Show that week</button>
+        <button class="btn sm" onclick="dwtPointAt('${jsq(next.date)}'); render()">Show that week</button>
       </div></div>`:''}
     ${stranded.length? `<div class="card" style="margin-bottom:10px;padding:10px 12px;border-left:3px solid var(--warn)">
       <div class="small-note" style="margin:0 0 6px"><b>${stranded.length} thing${stranded.length===1?'':'s'} cannot go on the planner yet.</b>
@@ -51922,7 +52378,7 @@ function viewDWT(){
       ${stranded.length>6? `<div class="small-note" style="margin:4px 0 0">…and ${stranded.length-6} more.</div>`:''}
     </div>`:''}
     <div class="between" style="margin-bottom:10px">
-      <div class="sub" style="color:var(--muted)">${esc(person.name)} — design your week, track actual</div>
+      <div class="sub" style="color:var(--muted)">${esc(person.name)} — ${viewOnly ? '<span class="badge info" id="dwtViewOnly">View only</span> their week, as they planned and recorded it' : 'design your week, track actual'}</div>
       <div class="row">
         <button class="btn sm" onclick="dwtHelp()">? Help</button>
         <button class="btn sm" onclick="dwtReminderSettings()" title="When and how BOSS reminds you of what is scheduled">🔔 Reminders</button>
@@ -51941,12 +52397,12 @@ function viewDWT(){
           <button class="${st.mode==='planned'?'active':''}" onclick="window._dwt.mode='planned'; render()">Planned</button>
           <button class="${st.mode==='actual'?'active':''}" onclick="window._dwt.mode='actual'; render()">Actual</button>
         </div>
-        ${cfg('dwt.eodEnabled')? `<button class="btn sm" onclick="dwtMarkDay('${dates.includes(today)?today:dates[0]}')">⊙ EOD — mark day</button>`:''}
+        ${cfg('dwt.eodEnabled') && !viewOnly? `<button class="btn sm" onclick="dwtMarkDay('${dates.includes(today)?today:dates[0]}')">⊙ EOD — mark day</button>`:''}
         <div class="dwt-legend">
           ${cfgList('dwt.activityTypes').map(c=>`<span><i style="background:${esc(c.colour||'#E6EFF3')}"></i>${esc(c.label)}</span>`).join('')}
         </div>
       </div>
-      <button class="btn primary sm" onclick="openDwtSlotEditor('${dates.includes(today)?today:dates[0]}','')">+ Add activity</button>
+      ${viewOnly ? '' : `<button class="btn primary sm" onclick="openDwtSlotEditor('${dates.includes(today)?today:dates[0]}','')">+ Add activity</button>`}
     </div>
     ${st.mode==='actual'
       ? `<div class="small-note" style="margin-top:0">Everything you planned is already here — click a block to mark it <b>Completed</b> and add an outcome. Nothing needs re-entering, and the planned time stays on the record. ${done? `<b>${done}</b> completed this week.`:''}</div>`
@@ -51966,6 +52422,7 @@ function viewDWT(){
 function dwtDoneTick(b){ return b.status==='Completed' ? '<span class="dwt-tick">✓</span> ' : ''; }
 /* One click handler for every block: in Planned it edits the slot, in Actual it closes it off. */
 function dwtOpenBlock(id, date){
+  if(dwtViewOnly(arguments[0])) return dwtViewBlock(arguments[0], arguments[1]);
   const st = dwtState();
   if(st.mode==='actual') return openDwtActualEditor(id, date);
   // Every sourced block opens the record it was read from. The call feed was
@@ -51983,7 +52440,7 @@ function dwtStatusClass(b){
   const s = (b.status||'Planned').toLowerCase().replace(/\s+/g,'');
   return 'dwt-'+(s==='completed'?'done':s==='cancelled'?'cancelled':s==='inprogress'?'progress':'planned');
 }
-function dwtBlockHtml(b, g, mode){
+function dwtBlockHtml(b, g, mode, viewOnly){
   const top = ((b._startMin - g.startMin) / g.slot) * 26;
   const height = Math.max(24, (b._dur / g.slot) * 26 - 2);
   const endMin = b._startMin + b._dur;
@@ -51993,13 +52450,13 @@ function dwtBlockHtml(b, g, mode){
   const colour = b.colour || (b.locked? '#DBE8ED' : '#E6EFF3');
   return `<div class="dwt-block ${dwtStatusClass(b)} ${b.locked?'dwt-locked':''}"
     style="top:${top}px;height:${height}px;background:${esc(colour)};border-left-color:${esc(dwtShade(colour))}"
-    draggable="true" ondragstart="dwtDragStart(event,'${b.id}','${b.occurrenceDate||b.date}')"
-    onclick="event.stopPropagation(); dwtOpenBlock('${b.id}','${b.occurrenceDate||b.date}')" title="${esc(tip)}">
+    ${viewOnly ? '' : `draggable="true" ondragstart="dwtDragStart(event,'${b.id}','${b.occurrenceDate||b.date}')"`}
+    onclick="event.stopPropagation(); ${viewOnly ? 'dwtViewBlock' : 'dwtOpenBlock'}('${b.id}','${b.occurrenceDate||b.date}')" title="${esc(viewOnly ? [b.title, b.subtitle, timeLabel, b.activityType, 'Status: ' + b.status].filter(Boolean).join('\n') : tip)}">
     <div class="dwt-block-title">${dwtDoneTick(b)}${esc(b.title)}</div>
     ${b.subtitle? `<div class="dwt-block-sub">${esc(b.subtitle)}</div>`:''}
     <div class="dwt-block-time">${timeLabel}</div>
     ${b.locked? `<span class="dwt-srcbadge" title="Scheduled in the ${esc(b.sourceType)} module">${esc(b.sourceType)}</span>`:''}
-    ${!b.locked && mode!=='actual'? `<div class="dwt-resize" onmousedown="dwtResizeStart(event,'${b.id}')" title="Drag to change duration"></div>`:''}
+    ${!b.locked && mode!=='actual' && !viewOnly? `<div class="dwt-resize" onmousedown="dwtResizeStart(event,'${b.id}')" title="Drag to change duration"></div>`:''}
   </div>`;
 }
 /* A darker edge of the category colour, so the left rail reads as the same hue. */
@@ -52040,7 +52497,7 @@ function dwtHelp(){
 /* --------------------------------------------------------- EOD ---------- */
 function dwtEodPanel(st, blocks, dates){
   if(!cfg('dwt.eodEnabled')) return '';
-  const today = new Date().toISOString().slice(0,10);
+  const today = localDateKey();
   const day = dates.includes(today) ? today : dates[0];
   const dayBlocks = blocks.filter(b=>b.date===day);
   const count = s => dayBlocks.filter(b=>(b.status||'Planned')===s).length;
@@ -52089,11 +52546,16 @@ function dwtAvailabilityPanel(){
   const st = dwtState();
   const dates = weekDates(st.weekStart);
   const g = dwtGridConfig();
-  const team = peopleOpenToMe(visibleRecords(DB.team.filter(isMemberActive), t=>t.id, t=>t.branch));
+  /* Everybody sees the whole team's availability (18-11-2026): who is busy
+     how many hours, day by day — not what they are doing. Opening somebody's
+     week, which shows what, stays with the people one could open before. */
+  const opens = new Set(peopleOpenToMe(visibleRecords(DB.team.filter(isMemberActive), t=>t.id, t=>t.branch)).map(t=>t.id));
+  const team = DB.team.filter(t=>t && !t.deletedAt && isMemberActive(t))
+    .sort((a, b)=>(b.id === currentUser) - (a.id === currentUser) || String(a.name || '').localeCompare(String(b.name || '')));
   const capacityPerDay = (g.endMin-g.startMin);
   return `
     <div class="between">
-      <div class="sub" style="color:var(--muted)">Who is free this week. Click anyone to open their DWT.</div>
+      <div class="sub" style="color:var(--muted)">Who is free this week, across the whole team. Click anyone to see their DWT — view only.</div>
       <div class="row">
         <button class="btn sm" onclick="dwtShiftWeek(-1)">←</button>
         <b style="font-size:13px">${fmtDate(dates[0])} – ${fmtDate(dates[6])}</b>
@@ -52115,8 +52577,9 @@ function dwtAvailabilityPanel(){
           const cls = pct>=80?'danger':pct>=40?'warn':'ok';
           return `<td style="text-align:center"><span class="badge ${cls}">${busy? (busy/60).toFixed(1)+'h' : 'Free'}</span></td>`;
         }).join('');
-        return `<tr class="row-clickable" onclick="window._dwt.userId='${t.id}'; window._dwt.panel='week'; render()">
-          <td><div class="row" style="flex-wrap:nowrap">${memberPhotoHtml(t,26)}<b style="color:var(--info)">${esc(t.name)}</b></div></td>
+        const can = true;   // anyone may open anyone's week — to view it (19-11-2026)
+        return `<tr ${can ? `class="row-clickable" onclick="window._dwt.userId='${t.id}'; window._dwt.panel='week'; render()"` : 'title="Availability only — their week is theirs and their manager\'s to open"'} data-avail="${esc(t.id)}">
+          <td><div class="row" style="flex-wrap:nowrap">${memberPhotoHtml(t,26)}<b style="color:${can ? 'var(--info)' : 'var(--text)'}">${esc(t.name)}</b></div></td>
           <td>${esc(roleOf(t))}</td>${cells}
           <td><b>${(weekMin/60).toFixed(1)}h</b></td>
         </tr>`;
@@ -52138,23 +52601,25 @@ function dwtSlotOptions(selected){
   return out.map(t=>`<option value="${t}" ${t===selected?'selected':''}>${t}</option>`).join('');
 }
 function openDwtSlotEditor(dateStr, timeStr, id){
+  if(dwtViewOnly(arguments[2])){ dwtRefuse(arguments[2]); return; }
   const st = dwtState();
   const g = dwtGridConfig();
   const a = id ? DB.workActivities.find(x=>x.id===id) : null;
   if(id && !a){ alert('That activity no longer exists.'); return; }
-  const date = (a? a.date : dateStr) || new Date().toISOString().slice(0,10);
+  const date = (a? a.date : dateStr) || localDateKey();
+  /* The day that was clicked: for a repeating slot, the one occurrence this
+     edit or clear is about (changes 15-11-2026). */
+  const occDate = dateStr || date;
+  const repeats = !!(a && ((a.days && a.days.length > 1) || a.repeatWeekly));
   const start = a ? (a.plannedStart||'') : (timeStr||'');
   const end = a ? (a.plannedEnd || (start? minToTime(timeToMin(start)+dwtDurationOf(a)) : ''))
                 : (timeStr? minToTime(Math.min(g.endMin, timeToMin(timeStr)+g.slot)) : '');
-  const dow = new Date(date+'T00:00:00').getDay();
+  const dow = new Date(occDate+'T00:00:00').getDay();
   const days = (a && a.days && a.days.length) ? a.days.slice() : [dow];
   const cats = cfgList('dwt.activityTypes');
   const chosen = a ? a.activityType : (cats[0]? cats[0].label : '');
-  window._dwtSlot = {id: id||null, date, days, category: chosen,
+  window._dwtSlot = {id: id||null, date, occDate, repeats, days, category: chosen,
                      clientId: a? a.clientId : null, leadId: a? a.leadId : null};
-  const dayLetters = ['S','M','T','W','T','F','S'];
-  const contacts = DB.clients.filter(c=>!c.deletedAt).map(c=>({id:c.id, kind:'client', name:c.cmsName}))
-    .concat(DB.leads.filter(l=>!l.deletedAt).map(l=>({id:l.id, kind:'lead', name:((l.firstName||'')+' '+(l.lastName||'')).trim()})));
   const dayName = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][dow];
   openModal(`${dayName} · ${start||'unallocated'} <span style="font-weight:400;color:var(--muted);font-size:12.5px">(planned)</span>`, `
     <div class="row" style="gap:8px;margin-bottom:12px">
@@ -52166,28 +52631,36 @@ function openDwtSlotEditor(dateStr, timeStr, id){
     </div>
     <div id="dwtCatButtons">
       ${cats.map(c=>`<div class="dwt-catbtn ${c.label===chosen?'selected':''}" data-cat="${esc(c.label)}"
-        style="background:${esc(c.colour||'#EEF0F3')}" onclick="dwtPickCategory('${esc(c.label)}')">${esc(c.label)}</div>`).join('')
+        style="background:${esc(c.colour||'#EEF0F3')}" onclick="dwtPickCategory('${jsq(c.label)}')">${esc(c.label)}</div>`).join('')
         || `<div class="small-note" style="margin-top:0">No activity categories are active. Add one in Settings → DWT.</div>`}
     </div>
-    <input type="text" id="f_slotLabel" list="dwtContacts" value="${esc(a? a.title : '')}"
-           placeholder="Search" oninput="dwtLabelTyped(this.value)"
+    <!-- Typed by hand, not picked from a list: the firm asked for the client
+         and lead dropdown to go. A name typed exactly as it is on file still
+         links the record (dwtLabelTyped), so nothing is lost by typing. -->
+    <input type="text" id="f_slotLabel" autocomplete="off" value="${esc(a? a.title : '')}"
+           placeholder="What is this slot for? Type it in" oninput="dwtLabelTyped(this.value)"
            style="margin-top:12px;width:100%;border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:13px;font-family:inherit">
-    <datalist id="dwtContacts">${contacts.map(c=>`<option value="${esc(c.name)}">${c.kind==='client'?'Client':'Lead'}</option>`).join('')}</datalist>
     <div id="dwtLinkNote" class="small-note" style="margin-top:4px">${a && (a.clientId||a.leadId) ? 'Linked to '+esc(a.clientId? clientName(a.clientId) : leadName(a.leadId)) : ''}</div>
 
     <div class="section-title" style="margin-top:14px">Repeat on days</div>
     <div class="dwt-daychips" id="dwtDayChips">
-      ${dayLetters.map((L,i)=>`<button class="${days.includes(i)?'on':''}" data-d="${i}" onclick="dwtToggleDay(${i})">${L}</button>`).join('')}
+      ${dwtDayOrder().map(i=>`<button class="${days.includes(i)?'on':''}" data-d="${i}" onclick="dwtToggleDay(${i})" title="${['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][i]}">${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][i]}</button>`).join('')}
     </div>
-    <div class="row" style="gap:10px;margin-top:6px">
-      ${cfgList('dwt.recurrence').map(r=>`<a href="javascript:void(0)" class="dwt-daylink" onclick="dwtQuickDays('${esc(r.days||'')}',${dow})">${esc(r.label)}</a>`).join('')}
+    <div class="row" style="gap:10px;margin-top:6px;flex-wrap:wrap">
+      ${cfgList('dwt.recurrence').map(r=>`<a href="javascript:void(0)" class="dwt-daylink" onclick="dwtQuickDays('${jsq(r.days||'')}',${dow})">${esc(/^All days$/i.test(r.label) ? 'All 7 days (Sun–Sat)' : r.label)}</a>`).join('')}
     </div>
+    ${repeats? `<label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-top:10px">
+      <input type="checkbox" class="check" id="f_slotAllDays"> Apply this change to every day of the repeating slot
+      <span class="small-note" style="margin:0">(left unticked, only ${esc(fmtDate(occDate))} changes)</span></label>` : ''}
     <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-top:10px">
       <input type="checkbox" class="check" id="f_slotWeekly" ${a && a.repeatWeekly?'checked':''}> Repeat every week</label>
     <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-top:6px">
+      <input type="checkbox" class="check" id="f_slotDjt" ${a && a.addToDjt !== false && (a.addToDjt || !a.createdAt || a.createdAt < DWT_DJT_OPT_IN_FROM) ? 'checked' : ''}> Add to DJT (Daily Job Tracker)</label>
+    <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-top:6px">
       <input type="checkbox" class="check" id="f_slotDst" ${a && a.dstTaskId?'checked':''} ${a && a.dstTaskId?'disabled':''}> Add to Daily Service Tracker</label>
     ${a && a.dstTaskId? `<div class="small-note" style="margin-top:2px">Already linked to service task ${esc(a.dstTaskId)}.</div>`:''}
-  `, `<div style="flex:1">${id? `<a href="javascript:void(0)" style="color:var(--danger);font-size:13px" onclick="dwtClearSlot('${id}','${date}')">Clear slot</a>`:''}</div>
+  `, `<div style="flex:1">${id? `<a href="javascript:void(0)" style="color:var(--danger);font-size:13px" id="dwtClearOne" onclick="dwtClearSlot('${id}','${occDate}','one')">${repeats? 'Clear this day only' : 'Clear slot'}</a>
+      ${repeats? ` · <a href="javascript:void(0)" style="color:var(--muted);font-size:12.5px" id="dwtClearAll" onclick="dwtClearSlot('${id}','${occDate}','all')">Remove the whole repeating slot</a>` : ''}`:''}</div>
       <button class="btn" onclick="closeModal()">Cancel</button>
       <button class="btn primary" onclick="dwtSaveSlot()">Save</button>`);
 }
@@ -52203,7 +52676,14 @@ function dwtToggleDay(i){
   dwtPaintDays();
 }
 function dwtQuickDays(spec, todayDow){
-  window._dwtSlot.days = spec==='today' ? [todayDow] : spec.split(',').map(Number);
+  const s = window._dwtSlot;
+  if(spec === 'today'){
+    /* "Just this day" keeps the one day chosen — Saturday stays Saturday —
+       and only falls back to the clicked day when none or several are
+       picked. A one-off does not repeat every week. */
+    s.days = s.days && s.days.length === 1 ? s.days.slice() : [todayDow];
+    const w = document.getElementById('f_slotWeekly'); if(w) w.checked = false;
+  } else s.days = spec.split(',').map(Number);
   dwtPaintDays();
 }
 function dwtPaintDays(){
@@ -52232,54 +52712,11 @@ function dwtLabelTyped(v){
   const note = document.getElementById('dwtLinkNote');
   if(note) note.textContent = client? 'Linked to client '+client.cmsName : (lead? 'Linked to lead '+v : '');
 }
-async function dwtSaveSlot(){
-  const s = window._dwtSlot;
-  const label = (document.getElementById('f_slotLabel').value||'').trim();
-  if(!label){ alert('Give the slot a label — a few words is plenty.'); return; }
-  if(!s.category){ alert('Pick a category.'); return; }
-  if(!s.days.length){ alert('Pick at least one day, or use "Just this day".'); return; }
-  const from = document.getElementById('f_slotFrom').value || '';
-  const to = document.getElementById('f_slotTo').value || '';
-  if(from && to && timeToMin(to) <= timeToMin(from)){ alert('The end time must be after the start time.'); return; }
-  const weekly = document.getElementById('f_slotWeekly').checked;
-  const addDst = document.getElementById('f_slotDst').checked && !document.getElementById('f_slotDst').disabled;
-  // A day the firm does not normally work is not a day nobody ever works:
-  // this team meets clients on Sundays. The planner shades such a day and
-  // leaves it at that — it no longer stops to ask.
-  const st = dwtState();
-  const patch = {
-    userId: st.userId, activityType: s.category, title: label,
-    plannedStart: from, plannedEnd: to,
-    days: s.days.slice(), repeatWeekly: weekly,
-    clientId: s.clientId, leadId: s.leadId,
-    sourceType: 'manual',
-  };
-  let act;
-  if(s.id){
-    act = DB.workActivities.find(x=>x.id===s.id);
-    const before = Object.assign({}, act);
-    Object.assign(act, patch, {updatedAt:new Date().toISOString(), updatedBy:currentUser});
-    await save('workActivities');
-    await logAudit('DST', act.id, 'DWT: Slot Updated', diffFields(before, act,
-      [{k:'title',l:'Label'},{k:'activityType',l:'Category'},{k:'plannedStart',l:'From'},{k:'plannedEnd',l:'To'}]));
-  } else {
-    act = Object.assign({id:uid('WA'), date:s.date, status:'Planned',
-      createdAt:new Date().toISOString(), createdBy:currentUser}, patch);
-    act.sourceId = act.id;
-    DB.workActivities.push(act);
-    await save('workActivities');
-    await logAudit('DST', act.id, 'DWT: Slot Planned', [
-      {field:'Label', oldValue:'', newValue:label},
-      {field:'Category', oldValue:'', newValue:s.category},
-      {field:'When', oldValue:'', newValue: fmtDate(s.date)+(from? ' '+from+'–'+to : ' (no fixed time)')},
-    ]);
-  }
-  if(addDst) await dwtCreateServiceTask(act);
-  closeModal(); render();
-}
+async function dwtSaveSlot(){ return oneAtATime('dwt-slot', dwtSaveSlotNow); }
 /* "Add to Daily Service Tracker" raises a real DST task and links it both ways, so the
    work exists where operations look for it without DWT keeping a second copy. */
 async function dwtCreateServiceTask(act){
+  if(act && act.userId && act.userId !== currentUser){ dwtRefuse(act.id); return; }
   if(!can('DST','create')){ alert('Saved, but you do not have permission to create service tasks.'); return; }
   const t = {
     id: uid('DST'), taskType: 'Other', assignTo: act.userId,
@@ -52295,12 +52732,17 @@ async function dwtCreateServiceTask(act){
   await save('tasks'); await save('workActivities');
   await logAudit('DST', t.id, 'DWT: Service Task Raised From Slot', [{field:'Activity', oldValue:'', newValue:act.title}]);
 }
-async function dwtClearSlot(id, date){
+async function dwtClearSlot(id, date, which){
+  if(dwtViewOnly(arguments[0])){ dwtRefuse(arguments[0]); return; }
   const a = DB.workActivities.find(x=>x.id===id); if(!a) return;
   const repeats = (a.days && a.days.length>1) || a.repeatWeekly;
-  let scope = 'all';
-  if(repeats){
-    scope = confirm(`"${a.title}" repeats.\n\nOK = remove the whole series\nCancel = remove just ${fmtDate(date)}`) ? 'all' : 'one';
+  /* Clearing a day clears that day. Removing the whole repeating slot is its
+     own link, asked separately — never the default of a question. */
+  let scope = repeats ? (which === 'all' ? 'all' : 'one') : 'all';
+  if(scope === 'all' && repeats){
+    if(!confirm(`Remove "${a.title}" from every day it repeats on?`)) return;
+  } else if(scope === 'one' && repeats){
+    if(!confirm(`Clear "${a.title}" on ${fmtDate(date)} only? Every other day stays as it is.`)) return;
   } else if(!confirm(`Clear "${a.title}"? Nothing in Meetings, DST or Tasks is touched.`)) return;
   if(scope==='one'){
     a.skipDates = (a.skipDates||[]).concat([date]);
@@ -52326,10 +52768,14 @@ async function dwtClearSlot(id, date){
    refused; a status is not a schedule.) */
 function dwtFindBlock(id, date){
   const st = dwtState();
-  const blocks = dwtBlocks(st.userId, weekDates(st.weekStart));
+  const act = (DB.workActivities || []).find(x=>x && x.id === id);
+  const owner = (act && act.userId) || st.userId;
+  const week = date ? weekStartOf(String(date).slice(0, 10)) : st.weekStart;
+  const blocks = dwtBlocks(owner, weekDates(week));
   return blocks.find(b=>b.id===id && (b.occurrenceDate||b.date)===date) || blocks.find(b=>b.id===id);
 }
 function openDwtActualEditor(id, date){
+  if(dwtViewOnly(arguments[0])) return dwtViewBlock(arguments[0], arguments[1]);
   const b = dwtFindBlock(id, date);
   if(!b){ alert('That block is no longer on this week.'); return; }
   const done = b.status==='Completed';
@@ -52354,16 +52800,16 @@ function openDwtActualEditor(id, date){
     ${done? `
       <div class="section-title">Actual</div>
       <div class="field-grid">
-        <div class="field"><label>Actual Start</label><input type="text" id="f_acStart" value="${esc(b.actualStart||b.plannedStart||'')}" placeholder="HH:MM"></div>
-        <div class="field"><label>Actual End</label><input type="text" id="f_acEnd" value="${esc(b.actualEnd||'')}" placeholder="HH:MM"></div>
+        <div class="field"><label>Actual Start</label><input type="time" id="f_acStart" value="${esc(b.actualStart||b.plannedStart||'')}" placeholder="HH:MM"></div>
+        <div class="field"><label>Actual End</label><input type="time" id="f_acEnd" value="${esc(b.actualEnd||'')}" placeholder="HH:MM"></div>
       </div>
       <div class="field"><label>Outcome / Notes (optional)</label><textarea id="f_acNotes" placeholder="What came of it?">${esc(b.actualNotes||'')}</textarea></div>
     ` : `
       <div class="section-title">Actual (optional)</div>
       <div class="small-note" style="margin-top:0">Leave these blank to record it as done exactly as planned.</div>
       <div class="field-grid">
-        <div class="field"><label>Actual Start</label><input type="text" id="f_acStart" value="${esc(b.plannedStart||'')}" placeholder="HH:MM"></div>
-        <div class="field"><label>Actual End</label><input type="text" id="f_acEnd" value="${esc(b.plannedEnd||'')}" placeholder="HH:MM"></div>
+        <div class="field"><label>Actual Start</label><input type="time" id="f_acStart" value="${esc(b.plannedStart||'')}" placeholder="HH:MM"></div>
+        <div class="field"><label>Actual End</label><input type="time" id="f_acEnd" value="${esc(b.plannedEnd||'')}" placeholder="HH:MM"></div>
       </div>
       <div class="field"><label>Outcome / Notes (optional)</label><textarea id="f_acNotes" placeholder="What came of it?"></textarea></div>
     `}
@@ -52374,6 +52820,7 @@ function openDwtActualEditor(id, date){
         : `<button class="btn primary" onclick="dwtSaveActual(true)">✓ Mark Completed</button>`}`);
 }
 async function dwtSaveActual(markDone){
+  if(dwtViewOnly((window._dwtActual || {}).id)){ dwtRefuse((window._dwtActual || {}).id); return; }
   const a = window._dwtActual; if(!a) return;
   const start = (document.getElementById('f_acStart').value||'').trim();
   const end = (document.getElementById('f_acEnd').value||'').trim();
@@ -52389,8 +52836,8 @@ async function dwtSaveActual(markDone){
   const act = DB.workActivities.find(x=>x.id===a.id);
   if(!act){ alert('That activity no longer exists.'); return; }
   const before = Object.assign({}, act);
-  act.actualStart = start; act.actualEnd = end; act.actualNotes = notes;
-  if(markDone){ act.status = 'Completed'; act.completedAt = new Date().toISOString(); act.completedOn = a.date; }
+  if(markDone || dwtRecurring(act)) dwtMarkDone(act, a.date, {actualStart: start, actualEnd: end, actualNotes: notes});
+  else { act.actualStart = start; act.actualEnd = end; act.actualNotes = notes; }
   await save('workActivities');
   await logAudit('DST', act.id, markDone? 'DWT: Marked Completed' : 'DWT: Outcome Recorded', [
     {field:'Planned', oldValue:'', newValue: fmtDate(act.date)+(before.plannedStart? ' '+before.plannedStart+'–'+(before.plannedEnd||'') : '')},
@@ -52400,6 +52847,7 @@ async function dwtSaveActual(markDone){
   closeModal(); render();
 }
 async function dwtCompleteSourceRecord(a, notes){
+  if(a && a.userId && a.userId !== currentUser){ dwtRefuse(a.id); return; }
   if(a.sourceType==='meeting'){
     if(!can('Meetings','edit')){ alert('You do not have permission to complete meetings.'); return; }
     const m = DB.meetings.find(x=>x.id===a.sourceId);
@@ -52432,10 +52880,13 @@ async function dwtCompleteSourceRecord(a, notes){
   alert('This block is owned by the '+a.sourceType+' module and has to be completed there.');
 }
 async function dwtReopenBlock(){
+  if(dwtViewOnly((window._dwtActual || {}).id)){ dwtRefuse((window._dwtActual || {}).id); return; }
   const a = window._dwtActual; if(!a) return;
   if(a.locked){ alert('This block belongs to the '+a.sourceType+' module — reopen it there.'); return; }
   const act = DB.workActivities.find(x=>x.id===a.id); if(!act) return;
-  act.status = 'Planned'; delete act.completedAt; delete act.completedOn;
+  dwtNormaliseDone(act);
+  if(act.doneOn) delete act.doneOn[a.date];
+  if(!dwtRecurring(act)){ act.status = 'Planned'; delete act.completedAt; delete act.completedOn; }
   await save('workActivities');
   await logAudit('DST', act.id, 'DWT: Reopened', [{field:'Status', oldValue:'Completed', newValue:'Planned'}]);
   closeModal(); render();
@@ -52493,6 +52944,7 @@ function dwtDragStart(ev, id, occurrenceDate){
 }
 function dwtDragOver(ev){ ev.preventDefault(); ev.dataTransfer.dropEffect='move'; }
 async function dwtDrop(ev, date){
+  if(dwtViewOnly((window._dwtDrag || {}).id)){ dwtRefuse((window._dwtDrag || {}).id); return; }
   ev.preventDefault();
   const drag = window._dwtDrag; window._dwtDrag = null;
   if(!drag) return;
@@ -52533,6 +52985,7 @@ async function dwtDrop(ev, date){
   render();
 }
 function dwtResizeStart(ev, id){
+  if(dwtViewOnly(arguments[1])){ dwtRefuse(arguments[1]); return; }
   ev.preventDefault(); ev.stopPropagation();
   const a = DB.workActivities.find(x=>x.id===id); if(!a || !a.plannedStart) return;
   const g = dwtGridConfig();
@@ -52588,9 +53041,21 @@ function djtWork(dateStr, userId){
   DB.tasks.filter(t=>!t.deletedAt && !t.parentTaskId && t.assignTo===userId && t.dueDate===dateStr)
     .forEach(t=>out.push({source:'DST', sourceId:t.id, title:t.description||t.taskType||t.id,
       detail:[t.taskType, t.clientId? clientName(t.clientId) : (t.leadId? leadName(t.leadId):'')].filter(Boolean).join(' · '),
-      time:'', done:t.overallStatus==='Completed', cancelled:t.overallStatus==='Cancelled',
+      time:dstTime(t.taskTime), done:t.overallStatus==='Completed', cancelled:t.overallStatus==='Cancelled',
       status:t.overallStatus||'Not Started', movable:true,
       open:`openTaskForm('${t.id}')`}));
+  /* Sub-tasks on their Date of Action (24-11-2026) — with a start time or without one (30-11-2026:
+     a sub-task with no time was left out of the day, and only appeared once a time was picked). */
+  DB.tasks.filter(t=>!t.deletedAt && t.parentTaskId && dstActionDay(t)===dateStr)
+    .forEach(t=>{
+      const p = DB.tasks.find(x=>x.id===t.parentTaskId);
+      if(p && p.deletedAt) return;
+      if((t.assignTo || (p && p.assignTo)) !== userId) return;
+      out.push({source:'DST', sourceId:t.id, title:t.description||t.taskType||t.id,
+        detail:['Sub-task of ' + ((p && (p.description || p.taskType)) || 'a task'), t.clientId? clientName(t.clientId) : (t.leadId? leadName(t.leadId):'')].filter(Boolean).join(' · '),
+        time:dstSlotLabel(t), done:t.overallStatus==='Completed', cancelled:t.overallStatus==='Cancelled',
+        status:t.overallStatus||'Not Started', movable:true, open:`openTaskForm('${t.parentTaskId}')`});
+    });
   DB.meetings.filter(m=>!m.deletedAt && (m.assignTo||m.createdBy)===userId && m.scheduledDate===dateStr)
     .forEach(m=>out.push({source: m.isArc? 'ARC' : 'Meeting', sourceId:m.id, title:m.subject||m.meetingType||'Meeting',
       detail:[m.meetingType, m.clientId? clientName(m.clientId) : (m.withName||'')].filter(Boolean).join(' · '),
@@ -52608,58 +53073,27 @@ function djtWork(dateStr, userId){
       detail:[b.transactionType, clientName(b.clientId)].filter(Boolean).join(' · '), time:'',
       done:b.status==='Completed', cancelled:false, status:b.status||'Not Started',
       open:`openBusinessForm('${b.id}')`}));
-  dwtExpandActivities(userId, dateStr, dateStr).filter(b=>b.date===dateStr)
+  /* A DWT slot goes into the DJT only when "Add to DJT" was ticked on it
+     (changes 17-11-2026). A slot planned before the choice existed keeps
+     its place, as it always had one. */
+  /* A slot that raised a DST task for this very day is that task, already listed above. */
+  const taskHere = new Set(out.filter(w=>w.source==='DST').map(w=>w.sourceId));
+  dwtExpandActivities(userId, dateStr, dateStr).filter(b=>b.date===dateStr && dwtInDjt(b))
+    .filter(b=>{ const a = DB.workActivities.find(x=>x.id===b.id); return !(a && a.dstTaskId && taskHere.has(a.dstTaskId)); })
     .forEach(b=>out.push({source:'DWT', sourceId:b.id, title:b.title,
       detail:[b.activityType, b.subtitle].filter(Boolean).join(' · '), time:b.plannedStart||'',
-      done:b.status==='Completed', cancelled:b.status==='Cancelled', status:b.status||'Planned',
+      done:b.status==='Completed', cancelled:b.status==='Cancelled', status:b.status||'Planned', movable:true,
       open:`openDwtActualEditor('${b.id}','${dateStr}')`}));
   return out.sort((a,b)=>String(a.time||'zz').localeCompare(String(b.time||'zz')));
 }
 /* The whole of yesterday's unfinished list, in one click — the common case
    on a Monday morning. */
-async function djtCarryAll(fromDate, toDate){
-  const st = djtState();
-  const open = djtWork(fromDate, st.userId).filter(w=>!w.done && !w.cancelled && w.movable);
-  if(!open.length) return;
-  if(!confirm('Carry '+open.length+' unfinished job'+(open.length===1?'':'s')+' forward to '+fmtDate(toDate)+'?')) return;
-  window._djtBulkCarry = true;
-  try {
-    for(const w of open) await djtCarryForward(w.source, w.sourceId, toDate);
-  } finally { window._djtBulkCarry = false; }
-  render();
-}
+async function djtCarryAll(fromDate, toDate){ return oneAtATime('djt-carry-all', ()=>djtCarryAllNow(fromDate, toDate)); }
 /* Work that did not get done yesterday does not vanish: it is moved to
    today, in the module that owns it, so the date on the real record is the
    date somebody will actually see it on. */
-async function djtCarryForward(source, sourceId, toDate){
-  if(!window._djtBulkCarry && !confirm('Carry this forward to '+fmtDate(toDate)+'?')) return;
-  if(source==='DST'){
-    if(!can('DST','edit')) return alert('You do not have permission to change service tasks.');
-    const t = DB.tasks.find(x=>x.id===sourceId); if(!t) return;
-    const was = t.dueDate;
-    t.dueDate = toDate;
-    if(t.overallStatus==='Not Started') t.overallStatus = 'In Progress';
-    t.carriedForwardFrom = was;
-    await save('tasks');
-    await logAudit('DST', t.id, 'Carried Forward', [{field:'Due', oldValue:fmtDate(was), newValue:fmtDate(toDate)}]);
-  } else if(source==='Meeting' || source==='ARC'){
-    if(!can('Meetings','edit')) return alert('You do not have permission to change meetings.');
-    const m = DB.meetings.find(x=>x.id===sourceId); if(!m) return;
-    const was = m.scheduledDate;
-    m.scheduledDate = toDate;
-    await save('meetings');
-    await logAudit('Meetings', m.id, 'Carried Forward', [{field:'Date', oldValue:fmtDate(was), newValue:fmtDate(toDate)}]);
-  } else if(source==='RMS'){
-    if(!can('RMS','edit')) return alert('You do not have permission to change reviews.');
-    const r = DB.reviews.find(x=>x.id===sourceId); if(!r) return;
-    const was = r.meetingDate;
-    r.meetingDate = toDate;
-    await save('reviews');
-    await logAudit('RMS', r.id, 'Carried Forward', [{field:'Meeting Date', oldValue:fmtDate(was), newValue:fmtDate(toDate)}]);
-  } else {
-    return alert('This one is carried forward where it lives — a DWT block is moved in the Daily Working Tracker, and a DBT entry keeps the date the business was logged on.');
-  }
-  render();
+async function djtCarryForward(source, sourceId, toDate, fromDate){
+  return oneAtATime('djt-carry:' + source + ':' + sourceId, ()=>djtCarryForwardNow(source, sourceId, toDate, fromDate));
 }
 /* ✓ Complete closes the real record where it lives — the same rule DWT uses. */
 async function djtComplete(source, sourceId, dateStr){
@@ -52681,7 +53115,7 @@ async function djtComplete(source, sourceId, dateStr){
     if(wasArc){ const res = await runArcCycle(m); render(); alert(res.created? res.reason : 'Meeting completed. '+res.reason); return; }
   } else if(source==='DWT'){
     const a = DB.workActivities.find(x=>x.id===sourceId); if(!a) return;
-    a.status='Completed'; a.completedAt=new Date().toISOString(); a.completedOn=dateStr;
+    dwtMarkDone(a, dateStr);
     await save('workActivities');
     await logAudit('DST', a.id, 'DWT: Marked Completed from DJT', [{field:'Status', oldValue:'', newValue:'Completed'}]);
   } else if(source==='DBT'){
@@ -52745,9 +53179,9 @@ function viewDJT(){
       </div>
       ${statusBadgeFor(w)}
       ${(!w.done && !w.cancelled && canMove && w.movable)
-        ? `<button class="btn sm" onclick="djtCarryForward('${w.source}','${w.sourceId}','${today}')">→ Carry Forward</button>` : ''}
+        ? `<button class="btn sm" onclick="djtCarryForward('${w.source}','${w.sourceId}','${today}','${yesterday}')">→ Carry Forward</button>` : ''}
     </div>`;
-  const yOpen = yWork.filter(w=>!w.done && !w.cancelled);
+  const yOpen = yWork.filter(w=>!w.done && !w.cancelled && w.movable);
   return `
     ${moduleHeader({
       title:'DJT — Daily Job Tracker', subtitle:`${esc(person.name)} — yesterday and today, side by side`,
