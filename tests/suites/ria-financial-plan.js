@@ -163,7 +163,7 @@ suite(async t => {
       if(!both.plan || both.members.slice().sort().join() !== 'Zzanand Kushwaha,Zzanand Wath') throw new Error('two named: ' + JSON.stringify(both));
       await ask('ZZ Same Name ka financial plan');
       const twins = await turn();
-      if(twins.plan || twins.acts.filter(l => /^📘 ZZ Same Name/.test(l)).length !== 2 || !/More than one client is named “ZZ Same Name”/.test(twins.content) || !twins.acts.some(l => /ZZSN2/.test(l)))
+      if(twins.plan || twins.acts.filter(l => /^📘 ZZ Same Name/.test(l)).length !== 2 || !/Multiple clients match — pick which one:/.test(twins.content) || !twins.acts.some(l => /ZZSN2/.test(l)))
         throw new Error('twins: ' + JSON.stringify(twins));
       /* a chip opens that one person's plan */
       await t.eval(async () => { const ti = ai.turns.length - 1, i = ai.turns[ti].actions.findIndex(a => /ZZSN1/.test(a.label)); await riaFollow(ti, i); });
@@ -171,6 +171,40 @@ suite(async t => {
       const picked = await turn();
       if(!picked.plan || picked.members.join() !== 'ZZ Same Name') throw new Error('picked: ' + JSON.stringify(picked));
       return 'first name only → not found + 3 pills, no plan; no match → not found, no pills; two full names → a 2-member plan; same name, two PANs → 2 pills (with client codes); a pill → one member, ' + picked.members.join();
+    });
+
+    await t.step('4d. middle names: "Zzvish maurya" finds "Zzvish Kumar Maurya" and never the other Zzvishes; two matching people → ask first (name · client code · branch), plan or analysis only after the pick', async () => {
+      await t.eval(async () => {
+        aiCloseP(); navigate('dashboard'); ai.turns = []; aiClearDesk(); aiTogglePanel(); aiClearTurns();
+        const mk = (o) => { const c = Object.assign({id: uid('CMS'), rmName: '', branch: 'Pune', createdAt: new Date().toISOString()}, o); initState('CMS', c); DB.clients.push(c); return c; };
+        const m = mk({cmsName: 'Zzvish Kumar Maurya', pan: 'ZZZPM5555M', clientCode: 'ZZVM1', dob: '1983-03-03', riskProfile: 'Moderate'});
+        ['Zzvish Koli', 'Zzvish Prajapati', 'Zzvish Damahe'].forEach((n, i) => mk({cmsName: n, clientCode: 'ZZVX' + i}));
+        DB.platformHoldings = (DB.platformHoldings || []).concat([{id: 'PFH-ZZVM-1', clientId: m.id, platform: 'Finowise', schemeName: 'Quant Flexi Cap Gr Reg Plan', invested: 150000, current: 180000, purchaseDate: '2022-01-05'}]);
+        await save('clients'); await save('platformHoldings');
+      });
+      const turn = () => t.eval(() => { const x = ai.turns[ai.turns.length - 1] || {}; return {content: x.content || '', engine: x.engine || null, plan: !!x.plan, members: x.plan ? x.plan.members.map(m => m.name) : [],
+        value: x.plan ? x.plan.household.value : null, acts: (x.actions || []).map(a => a.label)}; });
+      await ask('financial plan for Zzvish maurya');
+      const one = await turn();
+      if(!one.plan || one.members.join() !== 'Zzvish Kumar Maurya' || one.value !== 180000 || one.acts.some(l => /Koli|Prajapati|Damahe/.test(l))) throw new Error('one match: ' + JSON.stringify(one));
+      await t.eval(async () => { const c = {id: uid('CMS'), cmsName: 'Zzvish Maurya', pan: 'ZZZPM6666M', clientCode: 'ZZVM2', rmName: '', branch: 'Nagpur', createdAt: new Date().toISOString()}; initState('CMS', c); DB.clients.push(c); await save('clients'); });
+      await ask('financial plan for Zzvish maurya');
+      const two = await turn();
+      const pills = two.acts.filter(l => /^📘 /.test(l));
+      if(two.plan || !/Multiple clients match — pick which one:/.test(two.content) || pills.length !== 2 || !pills.includes('📘 Zzvish Kumar Maurya · ZZVM1 · Pune') || !pills.includes('📘 Zzvish Maurya · ZZVM2 · Nagpur')
+        || two.acts.some(l => /Koli|Prajapati|Damahe/.test(l)) || /ZZZPM/.test(JSON.stringify(two))) throw new Error('two matches: ' + JSON.stringify(two));
+      await t.eval(async () => { const ti = ai.turns.length - 1, i = ai.turns[ti].actions.findIndex(a => /ZZVM1/.test(a.label)); await riaFollow(ti, i); });
+      for(let i = 0; i < 80; i++){ if(!(await t.eval(() => ai.busy))) break; await t.wait(250); }
+      const picked = await turn();
+      if(!picked.plan || picked.members.join() !== 'Zzvish Kumar Maurya' || picked.value !== 180000) throw new Error('picked plan: ' + JSON.stringify(picked));
+      await ask('Zzvish maurya ka portfolio analysis');
+      const an = await turn();
+      if(an.engine === 'analyze' || !/Multiple clients match — pick which one:/.test(an.content) || an.acts.filter(l => /^🧮 /.test(l)).length !== 2) throw new Error('analysis ask: ' + JSON.stringify(an));
+      await t.eval(async () => { const ti = ai.turns.length - 1, i = ai.turns[ti].actions.findIndex(a => /ZZVM1/.test(a.label)); await riaFollow(ti, i); });
+      for(let i = 0; i < 80; i++){ if(!(await t.eval(() => ai.busy))) break; await t.wait(250); }
+      const an2 = await turn();
+      if(an2.engine !== 'analyze' || !/Portfolio analysis — Zzvish Kumar Maurya/.test(an2.content)) throw new Error('analysis after pick: ' + JSON.stringify(an2).slice(0, 600));
+      return '"Zzvish maurya" → plan for Zzvish Kumar Maurya (₹1,80,000), no other Zzvish; with a second Maurya → "Multiple clients match" + 2 pills (name · code · branch), no PAN; pick → that plan; analysis asks the same way, then runs for the pick';
     });
 
     await t.step('5. the route refuses without a session and outside the records; the engine kept the plans', async () => {
@@ -182,7 +216,8 @@ suite(async t => {
       await t.eval(async (ids) => { DB.platformHoldings = DB.platformHoldings.filter(x => !/^PFH-ZZP-/.test(x.id)); DB.platformSips = DB.platformSips.filter(x => !/^PFS-ZZP-/.test(x.id));
         DB.clientGoals = DB.clientGoals.filter(x => x.id !== 'GOL-ZZP-1'); DB.clients = DB.clients.filter(x => x.id !== ids.head && x.id !== ids.sp && !/^ZZ Vishal Kumar$/i.test(x.cmsName || ''));
         DB.platformHoldings = DB.platformHoldings.filter(x => x.id !== 'PFH-ZZVK-1');
-        DB.clients = DB.clients.filter(x => !/^(Zzanand (Wath|Kushwaha|Maurya)|ZZ Same Name)$/.test(x.cmsName || ''));
+        DB.clients = DB.clients.filter(x => !/^(Zzanand (Wath|Kushwaha|Maurya)|ZZ Same Name|Zzvish .*)$/.test(x.cmsName || ''));
+        DB.platformHoldings = DB.platformHoldings.filter(x => x.id !== 'PFH-ZZVM-1');
         await save('platformHoldings'); await save('platformSips'); await save('clientGoals'); await save('clients'); }, t.ids);
       return 'no session → 401; unknown client → 404; engine database: ' + JSON.stringify(h.body.db);
     });

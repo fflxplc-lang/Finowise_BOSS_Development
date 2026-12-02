@@ -67069,7 +67069,12 @@ async function riaEngIntent(q){
   if(t.length > 300) return null;
   const kind = RIA_ENG_PLAN.test(t) ? 'plan' : RIA_ENG_BUILD.test(t) ? 'build' : RIA_ENG_REBAL.test(t) ? 'rebalance' : RIA_ENG_BOOK.test(t) ? 'book' : RIA_ENG_ANALYZE.test(t) ? 'analyze' : null;
   if(!kind || !(await riaEngStatus())) return null;
-  const c = kind === 'book' ? null : riaEngClient(t);
+  let c = kind === 'book' ? null : riaEngClient(t);
+  if(kind === 'rebalance' || kind === 'analyze'){
+    const r = riaClientResolve(t, c);
+    if(r.ask && r.ask.length) return {kind, ask: r.ask, why: r.why};          // several people match: ask before reading anyone's holdings
+    c = r.client || null;
+  }
   if((kind === 'rebalance' || kind === 'analyze') && !c) return null;   // no client to read: the usual answer path
   if(kind === 'plan'){ const r = riaPlanResolve(t, c); if(r.ask) return {kind, ask: r.ask, why: r.why}; if(!r.family.length) return null; return {kind, client: r.family[0], family: r.family, params: riaPlanParams(t)}; }
   return {kind, client: c, params: riaEngParams(t)};
@@ -67082,8 +67087,9 @@ async function riaEngPost(path, body){
 }
 async function riaEngRun(e, q){
   if(e.ask){                                            // which client? — one chip each, opening that person's own plan
-    riaPushBot({content: '**📘 Financial plan** — ' + e.why, actions: e.ask.map(p=>({label: '📘 ' + clientDisplayName(p) + (p.branch ? ' · ' + p.branch : '') + (p.clientCode ? ' · ' + p.clientCode : ''),
-      act: {t: 'eng', kind: 'plan', id: p.id}})).concat([{label: '☰ Main Menu', act: {t: 'menu'}}])});
+    const head = e.kind === 'plan' ? '📘 Financial plan' : e.kind === 'rebalance' ? '⚖️ Rebalance' : '🧮 Portfolio analysis';
+    riaPushBot({content: '**' + head + '** — ' + e.why, actions: e.ask.map(p=>({label: head.split(' ')[0] + ' ' + [clientDisplayName(p), p.clientCode, p.branch].filter(Boolean).join(' · '),
+      act: {t: 'eng', kind: e.kind, id: p.id}})).concat([{label: '☰ Main Menu', act: {t: 'menu'}}])});
     return {};
   }
   const name = e.client ? clientDisplayName(e.client) : '';
@@ -67269,24 +67275,56 @@ function riaPlanLinked(one){
 /* The name a plan question asks for, as typed: "financial planning of anand lohar" → "anand lohar" ('' when it names nobody). */
 const RIA_PLAN_STOP = new Set(('of for ka ki ke ko the a an and aur please pls plz banao bana banado banaiye do karo kar make create prepare generate show give me mujhe chahiye need want '
   + 'financial finance fin planning plan plans goal goals family investment retirement expense expenses kharcha kharch monthly month per lakh lac k thousand rs inr '
-  + 'iska iski iske inka inki inke uska uski uske unka unki unke is us this that client clients customer mera meri mere hamara hamari apna apni new naya ek').split(' '));
+  + 'iska iski iske inka inki inke uska uski uske unka unki unke is us this that client clients customer mera meri mere hamara hamari apna apni new naya ek '
+  + 'portfolio analysis analyse analyze analyzing review reviews health check deep python engine model rebalance rebalancing report reports summary '
+  + 'karo kariye kijiye kijie karna karke karde kardo dikhao dikhaiye dikha batao bataiye bata chahiye chahta chahti hun hoon hai hain tha kya kaise liye wala wali wale '
+  + 'sir madam ji bhai sahab mr mrs ms shri smt with on in to by from all full complete detailed detail').split(' '));
 function riaPlanAskedName(t){
   return String(t || '').replace(/[₹]?\s*[0-9][0-9,.]*\s*(k|l|lakh|lac|cr|crore|thousand)?\b/gi, ' ').toLowerCase().replace(/[^a-zऀ-ॿ ]+/g, ' ')
     .split(/\s+/).filter(w=>w.length > 1 && !RIA_PLAN_STOP.has(w)).join(' ').trim();
 }
-function riaPlanResolve(t, c){
-  const named = typeof bossClientsNamedIn === 'function' ? bossClientsNamedIn(t) : [];
-  const asked = riaPlanAskedName(t);
+/* Which clients a question names, strongest first (02-12-2026):
+     full  — every word of the client's name is in the question ("Ravi Plan" for "ZZ Ravi Plan");
+     typed — every name word typed is in the client's name, middle names allowed ("Vishal maurya" → "Vishal Kumar Maurya");
+     close — the first-name matches the book search falls back to (shown only when nothing stronger matches).
+   One entry per person (riaPlanMembers). */
+function riaClientMatches(t){
+  const asked = riaPlanAskedName(t), typedWords = asked.split(' ').filter(w=>w.length > 1);
   const text = ' ' + String(t || '').toLowerCase().replace(/[^a-z0-9ऀ-ॿ]+/g, ' ') + ' ';
-  const whole = x => { const w = riaNameWords(x).filter(v=>v.length > 1); return w.length > 0 && w.every(v=>text.includes(' ' + v + ' ')); };
-  const full = riaPlanMembers(named.filter(whole)), partial = riaPlanMembers(named.filter(x=>!whole(x)));
-  if(!full.length && (partial.length || asked)) return {ask: partial.slice(0, 6), why: '“' + asked + '” was not found in your accessible CRM records.'
-    + (partial.length ? ' Close matches — pick the client you meant (no plan is built across them):' : ' Check the spelling, or name the client as it is in the CRM.')};
-  const twins = full.filter(x=>full.some(y=>y !== x && riaCleanNameKey(y) === riaCleanNameKey(x)));
-  if(twins.length) return {ask: twins.slice(0, 6), why: 'More than one client is named “' + clientDisplayName(twins[0]) + '” — pick the one you meant:'};
-  if(full.length > 1) return {family: full.slice(0, 6)};
-  const one = full[0] || c;
-  return {family: one ? riaPlanLinked(one) : []};
+  const words = x => riaNameWords(x).filter(v=>v.length > 1);
+  const isFull = x => { const w = words(x); return w.length > 0 && w.every(v=>text.includes(' ' + v + ' ')); };
+  const isTyped = x => { const w = words(x); return typedWords.length > 0 && typedWords.every(v=>w.includes(v)); };
+  const book = typeof can === 'function' && can('CMS', 'view') && typeof riaConsolidate === 'function'
+    ? riaConsolidate(visibleRecords((DB.clients || []).slice(), CMS_CLIENT_OWNER, r=>r.branch)) : [];
+  const full = riaPlanMembers(book.filter(isFull));
+  const typed = riaPlanMembers(book.filter(x=>!isFull(x) && isTyped(x))).filter(x=>!full.some(y=>riaPlanSamePerson(x, y)));
+  const close = full.length || typed.length ? [] : riaPlanMembers((typeof bossClientsNamedIn === 'function' ? bossClientsNamedIn(t) : []));
+  return {asked, full, typed, close};
+}
+const riaPickWhy = 'Multiple clients match — pick which one:';
+/* Who a plan question is about. Only a client the question names in full — or whose name holds every word typed — is a
+   member: "anand lohar" never becomes a family of five clients called Anand. When two or more different people match one
+   name, RIA AI asks which one first (pills: name · client code · branch) and reads nobody's holdings until one is picked.
+   Two people named in full ("… and …") make a family plan; one person brings the family filed with them. */
+function riaPlanResolve(t, c){
+  const m = riaClientMatches(t);
+  if(!m.full.length && !m.typed.length){
+    if(m.close.length || m.asked) return {ask: m.close.slice(0, 6), why: '“' + m.asked + '” was not found in your accessible CRM records.'
+      + (m.close.length ? ' Close matches — pick the client you meant (no plan is built across them):' : ' Check the spelling, or name the client as it is in the CRM.')};
+    return {family: c ? riaPlanLinked(c) : []};
+  }
+  const twins = m.full.filter(x=>m.full.some(y=>y !== x && riaCleanNameKey(y) === riaCleanNameKey(x)));
+  if(twins.length || m.typed.length > 1 || (m.typed.length && m.full.length)) return {ask: (twins.length ? twins : m.full).concat(m.typed).slice(0, 6), why: riaPickWhy};
+  if(m.full.length > 1) return {family: m.full.slice(0, 6)};                     // two people named in full
+  return {family: riaPlanLinked(m.full[0] || m.typed[0])};
+}
+/* The same for one-client answers (portfolio analysis, rebalance): one person, or ask. */
+function riaClientResolve(t, c){
+  const m = riaClientMatches(t), all = m.full.concat(m.typed);
+  if(all.length === 1) return {client: all[0]};
+  if(all.length > 1) return {ask: all.slice(0, 6), why: riaPickWhy};
+  if(m.close.length && m.asked) return {ask: m.close.slice(0, 6), why: '“' + m.asked + '” was not found in your accessible CRM records. Close matches — pick the client you meant:'};
+  return {client: c};
 }
 function riaPlanFamily(t, c){ const r = riaPlanResolve(t, c); return r.family || []; }
 function riaPlanParams(t){
