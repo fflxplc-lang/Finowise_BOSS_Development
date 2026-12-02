@@ -93427,6 +93427,276 @@ function incPrefillCounts(sheet){
   sheet.callRows = calls.rows;
   return [meetings, clients, calls].filter(x=>!x.ok).map(x=>x.why);
 }
+/* ---- filling the sheet from BOSS ------------------------------------
+   Every column of the workbook has a home in BOSS, and the firm said
+   which one:
+
+     Investment lines (Net Sales, New SIP) — one per completed
+     transaction in the Transaction Tracker:
+       Product Category   ← the DBT entry the transaction was raised from
+       Sub Category       ← the Asset Allocation line it was placed from
+                            (its fund category), else the scheme master
+       Lead / Client Source ← the client in CMS (the lead source it
+                            came in with, kept from LMS)
+       Type of Meeting    ← RMS: who was in the room at the client's
+                            review before the business
+       Amount             ← the transaction itself
+
+     Insurance lines — one per policy in the insurance modules:
+       Category / Sub     ← the policy's own Life / Health / General and
+                            plan type
+       Annual premium     ← the modal premium x payments a year
+       Source, Meeting    ← CMS and RMS, as above
+
+     Meetings     ← RMS reviews held that month, by who was in the room
+     New clients  ← LMS leads converted into clients that month, by source
+     Calls        ← Call Logs, by direction
+
+   BOSS's own lists do not use the workbook's words ("Large Cap" is not
+   "Equity", "Meeting along with Senior" is not "Joint Meeting alongwith
+   Senior"), so each column goes through a translation table that the
+   firm can change in Setup > Incentive Grid. A line whose value the
+   table does not know keeps BOSS's word, so it shows up red on the
+   sheet rather than being credited as something it is not.
+
+   Lines read from BOSS are marked `auto`. Filling again replaces them
+   and leaves every line somebody added by hand. */
+function incFeedDefaults(){
+  return {
+    productMap: [
+      {from:'Mutual Fund',  cat:'Mutual Fund',   sub:''},
+      {from:'SIF',          cat:'Mutual Fund',   sub:'SIF'},
+      {from:'Stocks',       cat:'Direct Equity', sub:'Stocks Advisory'},
+      {from:'PMS',          cat:'PMS',           sub:''},
+      {from:'AIF',          cat:'AIF',           sub:''},
+      {from:'Fixed Income', cat:'Bonds',         sub:'Bonds'},
+    ],
+    subMap: [
+      {from:'Large Cap', to:'Equity'}, {from:'Large & Mid Cap', to:'Equity'}, {from:'Mid Cap', to:'Equity'},
+      {from:'Small Cap', to:'Equity'}, {from:'Flexi Cap', to:'Equity'}, {from:'Multi Cap', to:'Equity'},
+      {from:'Focused', to:'Equity'}, {from:'ELSS', to:'Equity'}, {from:'International', to:'Equity'},
+      {from:'Equity', to:'Equity'}, {from:'Equity MF', to:'Equity'},
+      {from:'Hybrid', to:'Hybrid'}, {from:'Balanced Advantage', to:'Hybrid'}, {from:'Hybrid MF', to:'Hybrid'},
+      {from:'Multi Asset', to:'Multi Asset'},
+      {from:'Index', to:'Index Fund'}, {from:'Gold', to:'FOF'}, {from:'FOF', to:'FOF'},
+      {from:'Debt', to:'Debt'}, {from:'Liquid', to:'Debt'}, {from:'Debt MF', to:'Debt'},
+    ],
+    sourceMap: [
+      {from:'Self Acquired', to:'Self'}, {from:'Client Referral', to:'Self'},
+      {from:'Friend Circle', to:'Self'}, {from:'Family Circle', to:'Self'}, {from:'Cold Call', to:'Self'},
+      {from:'Website', to:'Company'}, {from:'Social Media', to:'Company'}, {from:'Seminar', to:'Company'},
+      {from:'Walk-in', to:'Company'}, {from:'Employee Referral', to:'Company'}, {from:'Imported', to:'Company'},
+      {from:'Other', to:'Company'}, {from:'Existing Client', to:'Company'},
+      {from:'Partner', to:'Leads of company recruited partners'},
+      {from:'Sub Distributor', to:'Leads of company recruited partners'},
+    ],
+    /* A client created straight in CMS has no lead source. Empty means
+       such a line is left for HR to choose, red until they do. */
+    sourceWhenNone: '',
+    meetingMap: [
+      {from:'Individual Meeting',             to:'Independent meeting',                             summary:'Individual'},
+      {from:'Meeting along with Senior',      to:'Joint Meeting alongwith Senior',                  summary:'Joint Meeting alongwith Senior'},
+      {from:'Meeting along with Branch Head', to:'Joint Meeting alongwith Senior',                  summary:'Joint Meeting alongwith Senior'},
+      {from:'Meeting along with Junior',      to:'Joint Meeting alongwith Colleague - Leader Role', summary:'Joint Meeting alongwith Colleague with Lead Role'},
+    ],
+    /* Business with no RMS review in the 60 days before it was done with
+       nobody else recorded in the room. */
+    meetingWhenNone: 'Independent meeting',
+    meetingLookbackDays: 60,
+    insuranceMap: [
+      {from:'Term Insurance',   cat:'Life',    sub:'Term Plan'},
+      {from:'ULIP',             cat:'Life',    sub:'ULIP'},
+      {from:'Traditional Plan', cat:'Life',    sub:'Endowment'},
+      {from:'Whole Life',       cat:'Life',    sub:'Endowment'},
+      {from:'Health',           cat:'Health',  sub:'Health'},
+      {from:'Marine',           cat:'General', sub:'General'},
+      {from:'Travel',           cat:'General', sub:'General'},
+      {from:'Business',         cat:'General', sub:'General'},
+    ],
+    acquisitionMap: [
+      {from:'Client Referral', to:'Reference by existing Client'},
+      {from:'Seminar',         to:'FWP / IAP'},
+      {from:'Social Media',    to:'Social Media'},
+      {from:'Website',         to:'Website'},
+    ],
+    callMap: [{from:'Inbound', to:'Incoming'}, {from:'Outbound', to:'Outgoing'}],
+    /* "Net" sales: a redemption that month comes off. */
+    redemptionsReduce: true,
+  };
+}
+function incFeed(){
+  const d = incFeedDefaults();
+  const saved = (DB.config.incentive || {}).feed || {};
+  const f = Object.assign({}, d, saved);
+  Object.keys(d).forEach(k=>{ if(Array.isArray(d[k]) && !Array.isArray(f[k])) f[k] = d[k]; });
+  return f;
+}
+function incMapFind(list, value){
+  const k = incKey(value);
+  return k ? (list || []).find(r=>incKey(r.from) === k) || null : null;
+}
+const incDay = v => String(v || '').slice(0, 10);
+function incClientOf(id){ return id ? (DB.clients || []).find(c=>c && c.id === id) || null : null; }
+/* The client's lead source, as LMS recorded it, in the workbook's words. */
+function incSourceFor(feed, client){
+  const raw = client ? (client.lmsSource || client.source || '') : '';
+  if(!raw) return {value: feed.sourceWhenNone || '', raw: '', why: 'the client has no lead source in CMS'};
+  const m = incMapFind(feed.sourceMap, raw);
+  return {value: m ? m.to : raw, raw, why: m ? '' : '“' + raw + '” is not in the lead-source table'};
+}
+/* Who was in the room: the client's RMS review on or before the day the
+   business was done, within the look-back. */
+function incReviewBefore(feed, clientId, day){
+  if(!clientId) return null;
+  const from = new Date(new Date(day + 'T00:00:00').getTime() - incNum(feed.meetingLookbackDays || 60) * 86400000)
+    .toISOString().slice(0, 10);
+  return (DB.reviews || []).filter(r=>r && !r.deletedAt && r.clientId === clientId
+      && incDay(r.meetingDate) && incDay(r.meetingDate) <= day && incDay(r.meetingDate) >= from)
+    .sort((a, b)=>incDay(b.meetingDate).localeCompare(incDay(a.meetingDate)))[0] || null;
+}
+function incMeetingFor(feed, clientId, day){
+  const r = incReviewBefore(feed, clientId, day);
+  if(!r) return {value: feed.meetingWhenNone || '', raw: '', ref: '', why: 'no RMS review in the '
+    + incNum(feed.meetingLookbackDays || 60) + ' days before'};
+  const mode = r.meetingWithNone ? 'Individual Meeting' : (r.meetingMode || '');
+  const m = incMapFind(feed.meetingMap, mode);
+  return {value: m ? m.to : (mode || feed.meetingWhenNone || ''), raw: mode, ref: r.id,
+          why: m ? '' : (mode ? '“' + mode + '” is not in the meeting table' : 'the review does not say who was there')};
+}
+function incTxnDay(t){ return incDay(t.completedDate || t.allottedOn || t.allottedAt || t.initiatedDate || t.createdAt); }
+/* The investment lines: completed transactions this person owns, that month. */
+function incInvestmentFromBoss(feed, userId, month){
+  const done = incKey(txnDoneStatus());
+  const net = [], sip = [];
+  (DB.transactions || []).forEach(t=>{
+    if(!t || t.deletedAt || t.txnRollup) return;
+    if(incKey(t.status) !== done) return;
+    const day = incTxnDay(t);
+    if(day.slice(0, 7) !== month) return;
+    if(listOwnerOf(t, ['rmName','createdBy']) !== userId) return;
+    const type = String(t.transactionType || '');
+    if(/switch|stp|swp|insurance/i.test(type)) return;
+    const redemption = /redeem|redemption|withdraw/i.test(type);
+    if(redemption && !feed.redemptionsReduce) return;
+    const rec = t.recommendationId ? (DB.recommendations || []).find(r=>r && r.id === t.recommendationId) : null;
+    const dbt = (t.businessEntryId && (DB.businessEntries || []).find(e=>e && e.id === t.businessEntryId))
+      || (rec ? dbtEntryOf(rec) : null);
+    const line = rec && t.allocLineId ? (rec.schemes || []).find(l=>l && l.id === t.allocLineId) : null;
+    const scheme = t.schemeId ? schemeById(t.schemeId) : null;
+    const bossCat = (dbt && dbt.productCategory) || t.productCategory || (line && line.productCategory)
+      || (rec && rec.productCategory) || '';
+    const pm = incMapFind(feed.productMap, bossCat);
+    const cat = pm ? pm.cat : bossCat;
+    const fund = (line && line.fundCategory) || (scheme && scheme.fundCategory) || '';
+    const subsOfCat = incentiveConfig().productCredit.filter(p=>incKey(p.cat) === incKey(cat)).map(p=>p.sub || '');
+    let sub = pm && pm.sub ? pm.sub : '';
+    if(!sub){
+      const sm = incMapFind(feed.subMap, fund);
+      sub = sm ? sm.to : fund;
+      if(subsOfCat.length === 1) sub = subsOfCat[0];
+      else if(sub && subsOfCat.length && !subsOfCat.some(s=>incKey(s) === incKey(sub)) && incKey(cat) === 'pms')
+        sub = /debt/i.test(sub) ? 'Debt' : 'Equity';
+    }
+    const client = incClientOf(t.clientId);
+    const src = incSourceFor(feed, client);
+    const mtg = incMeetingFor(feed, t.clientId, day);
+    const amount = Math.abs(numVal(t.amount)) * (redemption ? -1 : 1);
+    const notes = [src.why, mtg.why, !bossCat ? 'no product category on the DBT entry or transaction' : '',
+      !pm && bossCat ? '“' + bossCat + '” is not in the product table' : '',
+      !sub && subsOfCat.length > 1 ? 'no fund category on the allocation line or scheme' : '']
+      .filter(Boolean);
+    const row = {cat, sub, source: src.value, meeting: mtg.value, amount, auto: true, ref: t.id,
+      from: [t.id, dbt && dbt.id, rec && rec.id, mtg.ref].filter(Boolean).join(' · '),
+      client: client ? client.cmsName || '' : '', day, redemption, notes};
+    (isSipRecord(t) && !redemption ? sip : net).push(row);
+  });
+  const byDay = (a, b)=>String(a.day).localeCompare(String(b.day));
+  return {net: net.sort(byDay), sip: sip.sort(byDay)};
+}
+function incAnnualPremium(p){
+  const prem = numVal(p.insUwExtraPremium) || numVal(p.insPremium);
+  const months = INS_FREQUENCY_MONTHS[p.insPremiumFrequency];
+  return months > 0 ? prem * 12 / months : prem;
+}
+/* The insurance lines: policies on this person's clients, started that month. */
+function incInsuranceFromBoss(feed, userId, month){
+  return (DB.insPolicies || []).filter(p=>p && !p.deletedAt).map(p=>{
+    const day = incDay(p.insCommencementDate || p.createdAt);
+    if(day.slice(0, 7) !== month) return null;
+    const client = incClientOf(p.clientId);
+    const owner = (client && client.rmName) || p.createdBy;
+    if(owner !== userId) return null;
+    const life = /life/i.test(String(p.insCategory || '')) || p.module === 'inslife';
+    const kind = life ? (p.insLifeType || '') : (/health/i.test(String(p.insGeneralCategory || '')) || p.module === 'inshealth'
+      ? 'Health' : (p.insGeneralCategory || 'General'));
+    const m = incMapFind(feed.insuranceMap, kind);
+    const src = incSourceFor(feed, client);
+    const mtg = incMeetingFor(feed, p.clientId, day);
+    return {cat: m ? m.cat : (life ? 'Life' : 'General'), sub: m ? m.sub : kind,
+      source: src.value, meeting: mtg.value, amount: Math.round(incAnnualPremium(p) * 100) / 100,
+      auto: true, ref: p.id, from: [p.id, mtg.ref].filter(Boolean).join(' · '),
+      client: client ? client.cmsName || '' : '', day,
+      notes: [src.why, mtg.why, !m ? '“' + (kind || 'no plan type') + '” is not in the insurance table' : '']
+        .filter(Boolean)};
+  }).filter(Boolean).sort((a, b)=>String(a.day).localeCompare(String(b.day)));
+}
+/* Group records into the sheet's count rows, in the order the table lists them. */
+function incCountRows(list, labelOf, order){
+  const counts = new Map();
+  list.forEach(x=>{ const l = labelOf(x) || 'Other'; counts.set(l, (counts.get(l) || 0) + 1); });
+  const ordered = (order || []).filter((l, i, a)=>a.indexOf(l) === i && counts.has(l));
+  Array.from(counts.keys()).forEach(l=>{ if(ordered.indexOf(l) < 0) ordered.push(l); });
+  return ordered.map(l=>({label: l, n: counts.get(l), auto: true}));
+}
+function incCountsFromBoss(feed, userId, month){
+  const reviews = (DB.reviews || []).filter(r=>r && !r.deletedAt
+    && incDay(r.meetingDate).slice(0, 7) === month
+    && (r.assignTo || r.createdBy) === userId
+    && !/cancel|not required/i.test(String(r.status || '')));
+  const meetingRows = incCountRows(reviews, r=>{
+    const mode = r.meetingWithNone ? 'Individual Meeting' : (r.meetingMode || 'Individual Meeting');
+    const m = incMapFind(feed.meetingMap, mode);
+    return m ? (m.summary || m.to) : mode;
+  }, feed.meetingMap.map(m=>m.summary || m.to));
+  const clients = (DB.clients || []).filter(c=>c && !c.deletedAt
+    && incDay(c.convertedFromLeadAt).slice(0, 7) === month
+    && (c.lmsOwner || c.rmName) === userId);
+  const clientRows = incCountRows(clients, c=>{
+    const raw = c.lmsSource || c.source || '';
+    const m = incMapFind(feed.acquisitionMap, raw);
+    return m ? m.to : (raw || 'Source not recorded');
+  }, feed.acquisitionMap.map(m=>m.to));
+  const calls = (DB.callEntries || []).filter(c=>c && !c.deletedAt
+    && incDay(c.callDate || c.createdAt).slice(0, 7) === month
+    && (c.loggedBy || c.createdBy) === userId
+    && !/schedul/i.test(String(c.status || '')));
+  const callRows = incCountRows(calls, c=>{
+    const m = incMapFind(feed.callMap, c.callType);
+    return m ? m.to : (c.callType || 'Other');
+  }, feed.callMap.map(m=>m.to));
+  return {meetingRows, clientRows, callRows};
+}
+/* Fill a sheet from BOSS: every auto line replaced, every hand-added line kept. */
+function incFillFromBoss(sheet){
+  const feed = incFeed();
+  const inv = incInvestmentFromBoss(feed, sheet.userId, sheet.month);
+  const counts = incCountsFromBoss(feed, sheet.userId, sheet.month);
+  const fresh = {netSalesRows: inv.net, sipRows: inv.sip,
+    insuranceRows: incInsuranceFromBoss(feed, sheet.userId, sheet.month),
+    meetingRows: counts.meetingRows, clientRows: counts.clientRows, callRows: counts.callRows};
+  let lines = 0;
+  Object.keys(fresh).forEach(k=>{
+    const kept = (sheet[k] || []).filter(r=>r && (!r.auto || r.edited));
+    const keyOf = r => r.ref ? 'ref:' + r.ref : 'label:' + incKey(r.label);
+    const held = new Set(kept.filter(r=>r.auto).map(keyOf));
+    const add = fresh[k].filter(r=>!held.has(keyOf(r)));
+    sheet[k] = add.concat(kept);
+    lines += add.length;
+  });
+  sheet.filledAt = new Date().toISOString();
+  return {lines};
+}
+
 /* What a sheet is worth right now, or what it was worth when it was
    signed off. One function, so nothing on any screen can read the
    other one by accident. */
@@ -93477,7 +93747,7 @@ async function incOpenSheet(userId, month){
   if(!sheet){
     if(!incMayAdminister()){ alert('There is no form for that month yet. HR opens one.'); return; }
     sheet = incBlankSheet(userId, month);
-    incPrefillCounts(sheet);
+    incFillFromBoss(sheet);
     DB.hrIncentives = DB.hrIncentives || [];
     DB.hrIncentives.push(sheet);
     await save('hrIncentives');
@@ -93516,6 +93786,9 @@ async function incSetCell(sheetId, section, i, key, value){
   const no = incGuardEdit(sheet); if(no){ alert(no); render(); return; }
   const row = (sheet[section] || [])[i]; if(!row) return;
   row[key] = (key === 'amount' || key === 'n') ? incNum(value) : value;
+  /* A line read from BOSS and then corrected by hand keeps the
+     correction: filling again leaves it, and does not add it twice. */
+  if(row.auto) row.edited = true;
   sheet.updatedAt = new Date().toISOString();
   await save('hrIncentives'); render();
 }
@@ -93529,14 +93802,13 @@ async function incSetHeader(sheetId, key, value){
 async function incRefillCounts(sheetId){
   const sheet = (DB.hrIncentives || []).find(r=>r.id === sheetId);
   const no = incGuardEdit(sheet); if(no){ alert(no); return; }
-  const missing = incPrefillCounts(sheet);
+  const got = incFillFromBoss(sheet);
   sheet.updatedAt = new Date().toISOString();
   await save('hrIncentives');
-  await logAudit('HR', sheet.id, 'Incentive counts re-read from BOSS', [
-    {field:'Month', oldValue:'', newValue: sheet.month}]);
+  await logAudit('HR', sheet.id, 'Incentive sheet filled from BOSS', [
+    {field:'Month', oldValue:'', newValue: sheet.month},
+    {field:'Lines read', oldValue:'', newValue: String(got.lines)}]);
   render();
-  if(missing.length) alert('Read what BOSS has.\n\n' + missing.join('\n')
-    + '\n\nMap those sources to Incentive in HR Setup and read them again.');
 }
 /* Finalising freezes the arithmetic onto the record. Everything the
    payout was worked out from is kept with it — the credits, the slab,
@@ -93652,6 +93924,7 @@ function incSectionHtml(sheet, result, section, title, amountLabel, listKind){
   const sel = (i, key, value, opts) => `<select onchange="incSetCell('${sheet.id}','${section}',${i},'${key}',this.value)"
       ${may ? '' : 'disabled'} style="min-width:120px">
       <option value="">—</option>
+      ${value && !opts.some(o=>incKey(o) === incKey(value)) ? `<option value="${esc(value)}" selected>${esc(value)} (not on the list)</option>` : ''}
       ${opts.map(o=>`<option value="${esc(o)}" ${incKey(o) === incKey(value) ? 'selected' : ''}>${esc(o || '(none)')}</option>`).join('')}
     </select>`;
   const rows = (sheet[section] || []);
@@ -93669,7 +93942,9 @@ function incSectionHtml(sheet, result, section, title, amountLabel, listKind){
         const p = priced[i] || {};
         const subs = prods.filter(x=>incKey(x.cat) === incKey(r.cat)).map(x=>x.sub);
         return `<tr${p.ok === false ? ' style="background:rgba(185,28,28,.05)"' : ''}>
-          <td>${sel(i, 'cat', r.cat, cats)}</td>
+          <td>${sel(i, 'cat', r.cat, cats)}${r.auto ? `<div class="small-note inc-from" style="margin:2px 0 0"
+            title="${esc(r.from || '')}">${esc([r.client, r.day ? fmtDate(r.day) : '', r.redemption ? 'redemption' : ''].filter(Boolean).join(' · '))}${
+            (r.notes || []).length ? `<br><span style="color:var(--warn,#b45309)">${esc(r.notes.join('; '))}</span>` : ''}</div>` : ''}</td>
           <td>${sel(i, 'sub', r.sub, subs.length ? subs : prods.map(x=>x.sub))}</td>
           <td>${sel(i, 'source', r.source, cfg.sourceCredit.map(x=>x.label))}</td>
           <td>${sel(i, 'meeting', r.meeting, cfg.meetingCredit.map(x=>x.label))}</td>
@@ -93916,6 +94191,7 @@ function viewHrIncentive(){
     </div>
     ${!sheet ? (cat === 'sales' ? '' : incTaskHtml(null, who, month)) : (cat === 'sales' ? `
       ${incQualifierHtml(sheet, result)}
+      ${incFeedBarHtml(sheet, may)}
       ${incSectionHtml(sheet, result, 'netSalesRows', '1. Investment Business Summary · Net Sales', 'Net Sales', 'investment')}
       ${incSectionHtml(sheet, result, 'sipRows', '2. Investment Business Summary · Fresh SIP', 'SIP Amount', 'investment')}
       <div class="row" style="gap:14px;align-items:flex-start;flex-wrap:wrap">
@@ -93923,15 +94199,28 @@ function viewHrIncentive(){
         <div style="flex:1 1 280px">${incCountSectionHtml(sheet, 'clientRows', '4. New Client Acquisition', 'Source')}</div>
         <div style="flex:1 1 280px">${incCountSectionHtml(sheet, 'callRows', '5. Call Log Summary', 'Type of Call')}</div>
       </div>
-      ${may ? `<div class="small-note"><button class="btn sm ghost" onclick="incRefillCounts('${sheet.id}')">Re-read
-        the three counts from BOSS</button> Meetings, new clients and call logs are records BOSS already keeps.
-        The money sections are not pre-filled: a business line needs a lead source and a meeting type to be
-        credited, and no transaction or business entry in BOSS carries either — inventing a mapping for them
-        would quietly change what people are paid.</div>` : ''}
+      ${may ? `<div class="small-note">Meetings come from RMS, new clients from LMS and calls from Call Logs.</div>` : ''}
       ${incSectionHtml(sheet, result, 'insuranceRows', '6. Insurance Business Summary · Fresh Policies', 'Annual Premium', 'insurance')}
       ${incResultHtml(sheet, result)}
     ` : incTaskHtml(sheet, who, month))}
     ${hrIsStaff() ? incPeopleTableHtml(month) : ''}`;
+}
+/* Where the lines came from, and the button that reads them again. */
+function incFeedBarHtml(sheet, may){
+  return `<div class="card" style="margin-top:14px">
+    <div class="between" style="gap:10px;flex-wrap:wrap">
+      <div style="flex:1 1 420px"><div class="section-title" style="margin:0">Filled from BOSS</div>
+        <div class="small-note" style="margin:4px 0 0">Each investment line is a completed transaction
+          (Transaction Tracker). Its <b>product category</b> comes from the DBT entry, its <b>sub category</b> from
+          the Asset Allocation line, the <b>lead / client source</b> from the client in CMS, the <b>type of
+          meeting</b> from the client's RMS review, and the <b>amount</b> from the transaction. Insurance lines are
+          the policies in the Insurance modules, with the annual premium. Lines in red need a choice the records
+          could not make. Lines you add by hand are kept when the sheet is filled again.
+          ${sheet.filledAt ? 'Last filled ' + esc(fmtDate(sheet.filledAt)) + '.' : ''}
+          The translation tables are in <a href="javascript:void(0)" class="cell-link" onclick="openSetupScreen('incentivegrid')">Setup › Incentive Grid</a>.</div></div>
+      ${may ? `<button class="btn primary sm" onclick="incRefillCounts('${sheet.id}')">↻ Fill from BOSS again</button>` : ''}
+    </div>
+  </div>`;
 }
 /* The qualifier strip off the top of REIS: what has to be beaten
    before any of it pays. */
@@ -94217,7 +94506,100 @@ function renderSettingsIncentiveGrid(){
       <div class="small-note">The same figure the user record carries, under Setup › Users &amp; Access —
         set it in either place. The annual beside it is twelve times it, worked out rather than stored. A sheet
         already opened keeps the CTC it was opened with, so changing this never restates a month.</div>
+    </div>
+    ${incFeedSetupHtml(cfg, may)}`;
+}
+
+/* Setup: how each BOSS list is read into the workbook's words. */
+const INC_FEED_TABLES = [
+  {key:'productMap', title:'Product Category — from the DBT entry', from:'DBT Investment Category', two:true,
+   fromOpts:()=>cfgLabels('business.productCategories'), toOpts:cfg=>Array.from(new Set(cfg.productCredit.map(p=>p.cat)))},
+  {key:'subMap', title:'Sub Category — from the Asset Allocation line', from:'Fund Category',
+   fromOpts:()=>cfgLabels('alloc.fundCategories'), toOpts:cfg=>Array.from(new Set(cfg.productCredit.map(p=>p.sub).filter(Boolean)))},
+  {key:'sourceMap', title:'Lead / Client Source — from the client in CMS', from:'Lead Source',
+   fromOpts:()=>cfgLabels('lms.sources'), toOpts:cfg=>cfg.sourceCredit.map(x=>x.label)},
+  {key:'meetingMap', title:'Type of Meeting — from the RMS review', from:'RMS Meeting Mode',
+   fromOpts:()=>cfgLabels('rms.meetingModes'), toOpts:cfg=>cfg.meetingCredit.map(x=>x.label)},
+  {key:'insuranceMap', title:'Insurance Category and Sub Category — from the policy', from:'Policy plan type', two:true,
+   fromOpts:()=>INS_LIFE_TYPES.concat(INS_GENERAL_CATEGORIES), toOpts:cfg=>Array.from(new Set(cfg.insuranceCredit.map(p=>p.cat))),
+   subOpts:cfg=>Array.from(new Set(cfg.insuranceCredit.map(p=>p.sub)))},
+  {key:'acquisitionMap', title:'New Client Acquisition — from LMS', from:'Lead Source',
+   fromOpts:()=>cfgLabels('lms.sources'), toOpts:()=>['Reference by existing Client','FWP / IAP','Social Media','Website']},
+  {key:'callMap', title:'Call Log — from Call Logs', from:'Call Type',
+   fromOpts:()=>cfgLabels('calls.types'), toOpts:()=>['Incoming','Outgoing']},
+];
+function incFeedSetupHtml(cfg, may){
+  const feed = incFeed();
+  const dis = may ? '' : 'disabled';
+  const pick = (opts, value, on) => `<select ${dis} onchange="${on}"><option value="">—</option>
+    ${value && opts.indexOf(value) < 0 ? `<option selected>${esc(value)}</option>` : ''}
+    ${opts.map(o=>`<option ${o === value ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
+  const table = t => {
+    const rows = feed[t.key] || [];
+    const unmapped = t.fromOpts().filter(o=>!incMapFind(rows, o));
+    const subs = t.key === 'productMap' ? Array.from(new Set(cfg.productCredit.map(p=>p.sub).filter(Boolean)))
+      : t.subOpts ? t.subOpts(cfg) : null;
+    return `<div style="flex:1 1 360px">
+      <div class="section-title" style="font-size:13px">${esc(t.title)}</div>
+      <div class="table-wrap"><table><thead><tr><th>${esc(t.from)} (BOSS)</th><th>On the sheet</th>
+        ${subs ? '<th>Sub Category</th>' : ''}${may ? '<th></th>' : ''}</tr></thead><tbody>
+        ${rows.map((r, i)=>`<tr><td>${esc(r.from)}</td>
+          <td>${pick(t.toOpts(cfg), t.two ? r.cat : r.to, `incFeedSet('${t.key}',${i},'${t.two ? 'cat' : 'to'}',this.value)`)}</td>
+          ${subs ? `<td>${pick(subs, r.sub || '', `incFeedSet('${t.key}',${i},'sub',this.value)`)}</td>` : ''}
+          ${may ? `<td><button class="btn ghost sm" onclick="incFeedDrop('${t.key}',${i})">✕</button></td>` : ''}</tr>`).join('')}
+      </tbody></table></div>
+      ${may && unmapped.length ? `<div class="small-note">Not mapped: ${unmapped.map(o=>`<a href="javascript:void(0)"
+        class="cell-link" onclick="incFeedAdd('${t.key}', ${esc(JSON.stringify(o))})">+ ${esc(o)}</a>`).join(' · ')}</div>` : ''}
     </div>`;
+  };
+  return `<div class="card" style="margin-top:14px">
+    <div class="section-title" style="margin-top:0">Where each column comes from</div>
+    <p class="small-note" style="margin-top:0">An incentive sheet fills itself from BOSS. Investment lines are
+      completed transactions: product category from the DBT entry, sub category from the Asset Allocation line,
+      source from the client in CMS, meeting type from the client's RMS review, amount from the Transaction
+      Tracker. Insurance lines are the policies, at their annual premium. BOSS's lists use their own words,
+      so each is translated here into the workbook's. A value with no row keeps its BOSS word and shows red on
+      the sheet until it is mapped or chosen.</p>
+    <div class="field-grid">
+      <div class="field"><label>Source when the client has none</label>
+        ${pick(cfg.sourceCredit.map(x=>x.label), feed.sourceWhenNone || '', `incFeedSetValue('sourceWhenNone', this.value)`)}</div>
+      <div class="field"><label>Meeting type when there is no RMS review</label>
+        ${pick(cfg.meetingCredit.map(x=>x.label), feed.meetingWhenNone || '', `incFeedSetValue('meetingWhenNone', this.value)`)}</div>
+      <div class="field"><label>Look back for the RMS review (days)</label>
+        <input type="number" ${dis} value="${esc(feed.meetingLookbackDays)}" onchange="incFeedSetValue('meetingLookbackDays', Number(this.value) || 60)"></div>
+      <div class="field"><label>Redemptions reduce Net Sales</label>
+        <select ${dis} onchange="incFeedSetValue('redemptionsReduce', this.value === 'yes')">
+          <option value="yes" ${feed.redemptionsReduce ? 'selected' : ''}>Yes</option>
+          <option value="no" ${feed.redemptionsReduce ? '' : 'selected'}>No</option></select></div>
+    </div>
+    <div class="row" style="gap:18px;flex-wrap:wrap;align-items:flex-start">${INC_FEED_TABLES.map(table).join('')}</div>
+  </div>`;
+}
+async function incFeedSave(feed, what){
+  if(!incMayAdminister()){ alert('The incentive grid is HR’s to set.'); return; }
+  await incCfgSet('feed', feed);
+  await logAudit('Settings', 'incentive', 'Incentive source mapping changed', [{field: what, oldValue:'', newValue:'changed'}]);
+}
+async function incFeedSet(key, i, field, value){
+  const feed = JSON.parse(JSON.stringify(incFeed()));
+  if(!feed[key] || !feed[key][i]) return;
+  feed[key][i][field] = value;
+  await incFeedSave(feed, key + ' · ' + feed[key][i].from);
+}
+async function incFeedAdd(key, from){
+  const feed = JSON.parse(JSON.stringify(incFeed()));
+  feed[key] = (feed[key] || []).concat([{from, to:'', cat:'', sub:''}]);
+  await incFeedSave(feed, key + ' · ' + from);
+}
+async function incFeedDrop(key, i){
+  const feed = JSON.parse(JSON.stringify(incFeed()));
+  const gone = (feed[key] || []).splice(i, 1)[0];
+  await incFeedSave(feed, key + ' · ' + ((gone || {}).from || ''));
+}
+async function incFeedSetValue(key, value){
+  const feed = JSON.parse(JSON.stringify(incFeed()));
+  feed[key] = value;
+  await incFeedSave(feed, key);
 }
 
 /* =====================================================================
