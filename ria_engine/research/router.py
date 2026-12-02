@@ -27,11 +27,20 @@ NOT_RESEARCH = re.compile(r'\b(portfolio analysis|portfolio ka|branch|allocation
 SPLIT = re.compile(r'\s+(?:vs\.?|versus|v/s|or|ya|aur|and|with|se|against)\s+|\s*,\s*', re.I)
 
 
+# technical-indicator words are never part of a stock's name: "50/200 DMA" must never find DMART, "RSI" never a ticker
+INDICATORS = re.compile(r'\b[0-9]+\s*/\s*[0-9]+\s*(?:dma|ema|sma|day)?\b|\b[0-9]+\s*-?\s*(?:dma|ema|sma|days?)\b|'
+                        r'\b(?:rsi|macd|adx|dma|ema|sma|moving averages?|technicals?|chart|support|resistance|momentum|trend|p\s*/\s*e|p\s*/\s*b|pe|pb|eps|roe|roce|'
+                        r'52[- ]?weeks?(?:\s+(?:high|low))?|levels?)\b', re.I)
+
+
 def _clean_frag(s):
-    s = FILLER.sub(' ', str(s or ''))
+    s = INDICATORS.sub(' ', str(s or ''))
+    s = FILLER.sub(' ', s)
     s = re.sub(r'[?!.]+$', '', s)
     s = re.sub(r'\b(compare|comparison|between|better|behtar|kaun|muqabla|mukabla)\b', ' ', s, flags=re.I)
-    return re.sub(r'\s+', ' ', s).strip(' -:')
+    s = re.sub(r'[,;/]+', ' ', s)
+    s = re.sub(r'\s+', ' ', s).strip(' -:')
+    return re.sub(r'^(?:aur|and|or|ya|bhi)\s+|\s+(?:aur|and|or|ya|bhi)$', '', s, flags=re.I).strip()
 
 
 def _entity(frag, sheet):

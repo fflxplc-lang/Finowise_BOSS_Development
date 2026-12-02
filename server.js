@@ -2423,7 +2423,7 @@ function marketTechnicals(C, H, L, V, price, rsi, sma50, sma200) {
   const ups = checks.filter((c) => c.up).length;
   if (checks.length >= 4) {
     const share = ups / checks.length;
-    t.checklist = { positive: ups, of: checks.length, bias: share >= 0.75 ? 'bullish' : share <= 0.25 ? 'bearish' : share >= 0.55 ? 'leaning bullish' : share <= 0.45 ? 'leaning bearish' : 'neutral',
+    t.checklist = { positive: ups, of: checks.length, bias: share >= 0.75 ? 'bullish' : share <= 0.25 ? 'bearish' : share >= 0.55 ? 'mildly bullish' : share <= 0.45 ? 'mildly bearish' : 'neutral',
       againstTheLean: checks.filter((c) => c.up !== (share >= 0.5)).map((c) => c.label) };
   }
   if (rsi != null) t.rsiReading = rsi >= 70 ? 'overbought: stretched, prone to a pause' : rsi <= 30 ? 'oversold: stretched down, prone to a bounce' : rsi >= 55 ? 'firm' : rsi <= 45 ? 'weak' : 'neutral';

@@ -46,7 +46,7 @@ function chart(symbol, name, from, prev, last){
     regularMarketDayHigh: last + 5, regularMarketDayLow: last - 9, fiftyTwoWeekHigh: Math.max(from, last) + 20, fiftyTwoWeekLow: Math.min(from, last) - 20},
     timestamp: t, indicators: {quote: [{close: c, high: c.map(x => x + 4), low: c.map(x => x - 4), open: c.map(x => x - 1.5), volume: c.map((_, i) => 100000 + i * 37)}]}}], error: null}};
 }
-const CHARTS = {'TCS.NS': chart('TCS.NS', 'Tata Consultancy Services Limited', 3000, 3400, 3422), 'INFY.NS': chart('INFY.NS', 'Infosys Limited', 1900, 1500, 1490),
+const CHARTS = {'RELIANCE.NS': chart('RELIANCE.NS', 'Reliance Industries Limited', 1200, 1400, 1412), 'DMART.NS': chart('DMART.NS', 'Avenue Supermarts Limited', 4000, 3800, 3810), 'TCS.NS': chart('TCS.NS', 'Tata Consultancy Services Limited', 3000, 3400, 3422), 'INFY.NS': chart('INFY.NS', 'Infosys Limited', 1900, 1500, 1490),
   'HDFCBANK.NS': chart('HDFCBANK.NS', 'HDFC Bank Limited', 1500, 1700, 1707), 'ICICIBANK.NS': chart('ICICIBANK.NS', 'ICICI Bank Limited', 1000, 1290, 1300),
   'HCLTECH.NS': chart('HCLTECH.NS', 'HCL Technologies Limited', 1300, 1600, 1610)};
 const hits = [];
@@ -54,13 +54,15 @@ const feed = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
   hits.push(decodeURIComponent(u.pathname + u.search));
   res.setHeader('Content-Type', 'application/json');
-  if(u.pathname === '/v1/finance/search') return res.end(JSON.stringify({quotes: [], news: []}));
+  /* the search answers "DMA" with DMART, as the real feed does — so a stray indicator word would show up */
+  if(u.pathname === '/v1/finance/search') return res.end(JSON.stringify({quotes: /\bdma/i.test(u.searchParams.get('q') || '') ? [{symbol: 'DMART.NS', shortname: 'Avenue Supermarts Limited', exchange: 'NSI', quoteType: 'EQUITY'}] : [], news: []}));
   const m = u.pathname.match(/^\/v8\/finance\/chart\/(.+)$/);
   const ch = m && CHARTS[decodeURIComponent(m[1])];
   if(!ch){ res.statusCode = 404; return res.end('{"chart":{"result":null}}'); }
   res.end(JSON.stringify(ch));
 });
 const TL = ['Stock Name,NSE Code,ISIN,Sector Name,Industry Name,Durability Score,Valuation Score,Momentum Score,ROE Annual %,ROA Annual %,PE TTM Price to Earnings,Price to Book Value,Piotroski Score,Total Debt to Total Equity Annual,Market Capitalization,Promoter Holding Latest %,FII Holding Change QoQ %,Net Profit Qtr Growth YoY %,Status',
+  'Reliance Industries Ltd,RELIANCE,INE002A01018,Energy,Oil & Gas Refining,80,45,60,9,4.5,27,2.2,6,0.4,1900000,50.3,0.1,4.0,',
   'Tata Consultancy Services Ltd,TCS,INE467B01029,Software & Services,IT Services,90,35,50,48,30,30,15,7,0,1300000,71.8,-0.6,8.2,',
   'Infosys Ltd,INFY,INE009A01021,Software & Services,IT Services,85,50,60,31,20,24,7.5,8,0.1,600000,14.6,0.4,5.1,',
   'HCL Technologies Ltd,HCLTECH,INE860A01027,Software & Services,IT Services,80,55,70,24,17,22,5.5,7,0.1,420000,60.8,0.2,9.0,',
@@ -93,8 +95,8 @@ suite(async t => {
       for(let i = 0; i < 50 && !up; i++){ up = (await getJson('/health')).status === 200; if(!up) await t.wait(200); }
       if(!up) throw new Error('engine did not start: ' + err.slice(-300));
       const r = await t.eval(async (csv) => { const j = await riaTlUpload(new File([csv], 'ZZ Trendlyne.csv', {type: 'text/csv'})); riaEng.up = null; const ok = await riaEngStatus(true); return {rows: j && j.meta && j.meta.rows, cols: j && j.meta && j.meta.columns, ok}; }, TL);
-      if(!r.ok || r.rows !== 6 || !r.cols.includes('promoter') || !r.cols.includes('patGrowth') || !r.cols.includes('fiiChg')) throw new Error(JSON.stringify(r));
-      return 'engine on ' + ENGINE_PORT + '; sheet: 6 stocks, columns ' + r.cols.join(', ');
+      if(!r.ok || r.rows !== 7 || !r.cols.includes('promoter') || !r.cols.includes('patGrowth') || !r.cols.includes('fiiChg')) throw new Error(JSON.stringify(r));
+      return 'engine on ' + ENGINE_PORT + '; sheet: 7 stocks, columns ' + r.cols.join(', ');
     });
 
     await t.step('2. "TCS kaisa hai?": the deep-dive, its sources, only TCS read; its peer pill compares', async () => {
@@ -167,6 +169,24 @@ suite(async t => {
       if(BAD.test(bad) || bad.includes(PAN)) throw new Error('order word / PAN: ' + (bad.match(new RegExp('.{80}(' + BAD.source + '|' + PAN + ').{80}')) || [])[0]);
       await t.eval(async (id) => { DB.clients = DB.clients.filter(c => c.id !== id); await save('clients'); }, cid);
       return 'unknown name → usual answer; client name answered by the CRM card, not research, and not searched (server: ' + (direct.handled ? 'answered' : 'declined') + '); "live dikhao" stays with the price answer; no order words, no PAN';
+    });
+    await t.step('7. "Reliance Industries ka price, RSI, 50/200 DMA aur valuation batao" with a client open and active: one Reliance deep-dive from research — no DMART, no SOP, no client card', async () => {
+      await fresh(); hits.length = 0;
+      const cid = await t.eval(async () => {
+        const c = {id: uid('CMS'), cmsName: 'Prince Kumar Maurya', rmName: '', branch: 'Pune', createdAt: new Date().toISOString(), clientCode: 'ZZPKM1'}; initState('CMS', c); DB.clients.push(c); await save('clients');
+        navigate('cms', c.id); aiTogglePanel(); riaSetActiveClient(c); return c.id; });
+      const a = await ask('Reliance Industries ka price, RSI, 50/200 DMA aur valuation batao');
+      const turn = await t.eval(() => { const x = ai.turns[ai.turns.length - 1] || {}; return {clients: x.clients || null, sops: (x.sops || []).length, market: (x.market || []).length, opened: x.opened || null}; });
+      const c = a.content;
+      if(a.engine !== 'research' || !/^\*\*🔎 Reliance Industries Ltd( \(RELIANCE\))?\*\* — Energy/.test(c) || ((a.research || {}).entities || []).map(e => e.key).join() !== 'RELIANCE'
+        || /DMART|Avenue Supermarts/.test(c) || /policy-valuation-matrix/i.test(c) || /Prince|ZZPKM1|KYC|nominee|compliance/i.test(c)
+        || turn.clients || turn.sops || turn.market || turn.opened) throw new Error(JSON.stringify({engine: a.engine, turn, research: a.research, content: c.slice(0, 1200)}));
+      if(hits.join() !== '/v8/finance/chart/RELIANCE.NS?range=1y&interval=1d' || hits.some(h => /DMART|q=dma/i.test(h))) throw new Error('feed reads: ' + JSON.stringify(hits));
+      /* a question about the firm's valuation policy keeps the SOP / usual route */
+      const pol = await ask('valuation matrix policy kya hai');
+      if(pol.engine === 'research') throw new Error('a policy question was taken by research: ' + pol.content.slice(0, 300));
+      await t.eval(async (id) => { DB.clients = DB.clients.filter(x => x.id !== id); await save('clients'); }, cid);
+      return 'research deep-dive of Reliance only (feed read: RELIANCE.NS chart, never "DMA"); no DMART, no SOP, no client card or Prince; a valuation-policy question stays off research';
     });
   } finally {
     if(engine){ engine.kill('SIGTERM'); for(let i = 0; i < 25; i++){ if((await getJson('/health')).status === 0) break; await t.wait(200); } }

@@ -61373,13 +61373,20 @@ async function aiSend(){
     const onboarding = !awaiting && riaDetectClientOnboarding(q);
     /* RIA AI's Python engine, when it is running: model portfolios, rebalancing, the book report, a client's portfolio analysis */
     const eng = upQ || diagC || awaiting || onboarding ? null : await riaEngIntent(q);
+    /* a plain stock / fund / market question ("Reliance ka price, RSI, 50/200 DMA aur valuation") goes to research first —
+       ahead of SOP words like "valuation" and of any client on screen; when the engine finds no stock or fund in it, every
+       other route answers as before. A question about the firm's process or policy keeps the SOP route first. */
+    const resEarly = eng || upQ || diagC || awaiting || onboarding || !RIA_MKT_SIGNAL.test(q) || RIA_PROCESS_WORDS.test(q) ? null : await riaResIntent(q);
+    const early = resEarly ? await riaResRun(resEarly, q, true) : null;
+    if(early){ out = early; }
+    else {
     let sopDoc = eng || upQ || diagC || awaiting || onboarding || q.length > 200 || !RIA_SOP_ASK.test(q) ? null : riaSopFor(q, await riaSopLoad());
     /* a guide whose PDF was added since the list was read (another tab, another admin): read the list again before answering */
     if(sopDoc && !sopDoc.available){ const alts = sopDoc.__alts; await riaSopLoad(true); sopDoc = riaSopById(sopDoc.id) || sopDoc; if(alts) sopDoc.__alts = alts; }
     const nav = eng || upQ || diagC || sopDoc || awaiting || onboarding ? null : bossPageOpenIntent(q);
     const desk = eng || nav || upQ || diagC || sopDoc ? null : await riaDeskHandle(q);
     /* stock / fund research by the engine (deep-dive, comparison, screener) — only once every existing route has passed */
-    const resQ = eng || nav || upQ || diagC || sopDoc || desk || awaiting || onboarding ? null : await riaResIntent(q);
+    const resQ = eng || nav || upQ || diagC || sopDoc || desk || awaiting || onboarding || resEarly ? null : await riaResIntent(q);
     out = eng ? await riaEngRun(eng, q)
         : upQ ? riaUpAnswer(q)
         : diagC ? riaDiagClientAnswer(diagC, q)
@@ -61389,6 +61396,7 @@ async function aiSend(){
         : resQ ? await riaResRun(resQ, q)
         : riaTotalAumIntent(q) && !ai.forceClient ? await riaTotalAumTurn()
         : aiLooksLikeReport(q) ? await aiRunReport(q) : await bossRunChat(q);
+    }
   }catch(e){ aiIgnoreStale(e); return; }
   if(conv !== (ai.conv || 0)) return;            // cleared meanwhile: the new conversation is not touched
   ai.busy = false; ai.phase = '';
@@ -62179,7 +62187,7 @@ async function bossRunChat(q){
      who was asked about by name. */
   if(!forced) bossClientsNamedIn(q).forEach(c=>{ if(!people.includes(c)) people.push(c); });
   if(!forced && !people.length){ const prev = riaFollowUpClient(q); if(prev) people.push(prev); }
-  if(!people.length && ctx.module==='CMS' && ctx.recordId){
+  if(!people.length && ctx.module==='CMS' && ctx.recordId && !riaMarketOnly(q)){   // the record open on screen, unless this is a stock question
     const c = DB.clients.find(x=>x.id===ctx.recordId);
     if(c && bossCanSeeClient(c)) people.push(c);
   } else if(ctx.module==='LMS' && ctx.recordId){
@@ -62988,13 +62996,15 @@ const LEXI_MKT_STOP = new Set(('ka ki ke ko kya kaisa kaisi kaise hai hain hoga 
   'lakh lakhs crore rs rupees inr nse bse level levels target targets analyse analyze status update latest view outlook compare comparison vs versus ' +
   'balance balances account accounts amount paas pas mere mera meri apne apna uske uska iske iska unke unka kisi kisika kisiki client clients customer ' +
   'rupaye rupaiye rupya rupee paisa paise cash available bacha bachat savings capital budget with have has there wallet deposit jama rakha rakhe ' +
-  'ye yeh is wo woh isme usme isko usko ek do teen paanch das liye hona hone hota hoti ho cr lac lacs thousand hazaar hazar week weeks wk high low year years month months chal raha rahi rahe aayenge aayega aaye milega milenge jayega').split(' '));
+  'ye yeh is wo woh isme usme isko usko ek do teen paanch das liye hona hone hota hoti ho cr lac lacs thousand hazaar hazar week weeks wk high low year years month months chal raha rahi rahe aayenge aayega aaye milega milenge jayega ' +
+  'rsi macd adx dma dmas ema sma moving average averages pe pb eps roe roce support resistance momentum fundamentals fundamental technicals chart batao bataiye aur').split(' '));
 const LEXI_MKT_VERB = /^(kharid|khareed|bech|le|lo|lu|lun|loon|lena|lein|lenge|kar|kr|dikh|bata|bta|samjha|chahi|invest|lag(a|au))\w*$/i;
 function lexiMarketNames(q, people){
   /* A client named in the question is not a company to look up. */
   let text = String(q||'');
   (people || []).forEach(c => String((c && c.cmsName) || '').split(/\s+/).filter(w => w.length > 2)
     .forEach(w => { text = text.replace(new RegExp('\\b' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'ig'), ' '); }));
+  text = text.replace(/\b[0-9]+\s*\/\s*[0-9]+\s*(?:dma|ema|sma|day)?\b/gi, ' ').replace(/\b[0-9]+\s*-?\s*(?:dma|ema|sma|day|days)\b/gi, ' ');   // "50/200 DMA", "20 EMA"
   return [...new Set(text.replace(/[?!.;:()"“”‘’]/g, ' ')
     .split(/\s*,\s*|\s*\/\s*|\s+(?:aur|and|or|ya|vs\.?|versus|v\/s|compared?\s+(?:to|with)|ke\s+saath|se\s+compare)\s+/i)
     .map(part => part.split(/\s+/).filter(w => w && !LEXI_MKT_STOP.has(w.toLowerCase().replace(/'s$/, '')) && !LEXI_MKT_VERB.test(w) && !/^[₹\d.,%]+(?:k|l|lacs?|lakhs?|cr|crores?|rs|hazaar|hazar|thousand)?$/i.test(w)).join(' ').trim())
@@ -67192,7 +67202,9 @@ async function riaResIntent(q){
   const named = typeof bossClientsNamedIn === 'function' ? bossClientsNamedIn(t) : [];
   if(named.length && !/\b(weak|overvalued|kamzor|mehenge|expensive)\b/i.test(t)) return null;
   if(!(await riaEngStatus())) return null;
-  return {client: named.length === 1 ? named[0] : riaEngClient(t)};
+  /* what a stock means for a client only when one is named or the question asks about a client's / the portfolio's holdings */
+  const forClient = /\b(client|clients|portfolio|holdings?|iske|inke|uske|unke|iska|inka|uska|unka)\b/i.test(t);
+  return {client: named.length === 1 ? named[0] : forClient ? riaEngClient(t) : null};
 }
 /* The uploaded statement in focus, for "what it means for this client": names, ISINs and amounts only. */
 function riaResUpload(){
@@ -67201,19 +67213,19 @@ function riaResUpload(){
     : (u.up.rows || []).filter(r=>!r.noName).map(r=>({name: r.name, isin: r.isin || '', value: r.cur != null ? r.cur : r.current, pnl: r.pnl, pnl_pct: r.pnlPct}));
   return {who: (u.up.meta && u.up.meta.client) || u.up.name, holdings: rows.filter(r=>r.value > 0).slice(0, 500)};
 }
-async function riaResRun(e, q){
+async function riaResRun(e, q, firstTry){
   ai.phase = 'RIA AI is researching'; aiDrawPanel();
   try {
     const upload = riaResUpload();
     const j = await riaEngPost('research', {q, client_id: !upload && e.client ? e.client.id : null, upload});
-    if(!j || !j.handled) return await bossRunChat(q);        // no stock or fund in it: the usual answer
+    if(!j || !j.handled) return firstTry ? null : await bossRunChat(q);        // no stock or fund in it: the usual answer (first try: the other routes)
     if(e.client && !upload) riaSetActiveClient(e.client);
     const actions = (j.actions || []).map(a=>({label: a.label, act: {t: 'say', text: a.q}}));
     actions.push({label: '☰ Main Menu', act: {t: 'menu'}});
     riaPushBot({content: riaActionWords(j.answer || ''), actions, engine: 'research', research: {mode: j.mode, entities: j.entities || [], signal: j.signal || null},
       clients: e.client && !upload ? [{id: e.client.id, name: clientDisplayName(e.client)}] : undefined});
   } catch(err){
-    if(err.status === 503){ riaEng.up = false; return await bossRunChat(q); }   // the engine stopped meanwhile
+    if(err.status === 503){ riaEng.up = false; return firstTry ? null : await bossRunChat(q); }   // the engine stopped meanwhile
     riaPushBot({content: '⚠ ' + (err.message || 'Research could not be completed.')});
   }
   return {};
@@ -67739,8 +67751,18 @@ const RIA_FOLLOW_PRONOUN = /\b(iska|iski|iske|inka|inki|inke|inhe|inko|unhe|unko
    ("give me suggestion of bucket strategy"): without a pronoun they do not make a follow-up. */
 const RIA_CLIENT_ATTR = /\b(portfolio|holdings?|aum|sips?|kyc|nominee|pan|dob|date of birth|age|address|bank|details?|mandate|transactions?|mobile|email)\b/i;
 function riaSetActiveClient(c){ if(c && c.id){ ai.activeClient = c.id; ai.subject = 'client'; } }
+/* A stock / fund / market research question (02-12-2026): price, technicals, valuation, a comparison, the market. Such a
+   question is about the security, not about a client — no client is pulled in unless one is named, or a pronoun / the
+   words client / portfolio / holdings point at one. Firm process words (policy, SOP, steps …) keep the SOP route first. */
+const RIA_MKT_SIGNAL = /\b(price|prices|rsi|macd|adx|[0-9]+\s*(?:\/\s*[0-9]+\s*)?(?:dma|ema|sma)|dma|ema|sma|moving averages?|technicals?|chart|fundamentals?|valuation|p\/?e|p\/?b|share|shares|stock|stocks|kaisa\s+(?:hai|h|he|rahega)|kaisi\s+(?:hai|h|he)|vs\.?|versus|compare|comparison|fii|dii|fpi|market\s+(?:update|pulse|today|aaj)|screener|nifty|sensex|52[- ]?week|cagr|drawdown|returns?\s+of|nav\s+of)\b/i;
+const RIA_PROCESS_WORDS = /\b(sop|sops|process|procedure|policy|policies|steps?|kaise\s+(?:kare|karein|karte|hota)|form|documents?|checklist|guideline|rules?|matrix|onboarding|kyc|nominee|mandate)\b/i;
+function riaMarketOnly(q){
+  const t = String(q || '');
+  return RIA_MKT_SIGNAL.test(t) && !RIA_FOLLOW_PRONOUN.test(t) && !/\b(client|clients|portfolio|holdings?|investor)\b/i.test(t);
+}
 function riaFollowUpClient(q){
   if(!ai.activeClient) return null;
+  if(riaMarketOnly(q)) return null;                      // a stock question never pulls in the last client
   const c = typeof riaPersonById==='function' ? riaPersonById(ai.activeClient) : null;
   if(!c || !bossCanSeeClient(c)) return null;
   const t = String(q || '');

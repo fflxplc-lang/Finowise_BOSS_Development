@@ -110,6 +110,20 @@ class ResearchTest(unittest.TestCase):
         self.assertIsNone(BAD.search(json.dumps(a)))
         self.assertTrue(any(x['label'].startswith('⚖️ Compare with top peer') for x in a['actions']))
 
+    def test_indicator_words_are_never_a_stock(self):
+        # "price, RSI, 50/200 DMA aur valuation" around a name: one deep-dive of that stock, and "DMA" is never looked up
+        a, need = self.ask('TCS ka price, RSI, 50/200 DMA aur valuation batao')
+        self.assertEqual(need, [{'key': 'TCS', 'symbol': 'TCS.NS', 'query': None}])
+        self.assertTrue(a['handled'])
+        self.assertEqual(a['mode'], 'deepdive')
+        self.assertEqual([e['key'] for e in a['entities']], ['TCS'])
+        self.assertIn('**🔎 Tata Consultancy Services Ltd (TCS)**', a['answer'])
+        self.assertNotRegex(a['answer'], r'DMART|Avenue Supermarts')
+        a2, need2 = self.ask('HDFC Bank ka 20 EMA, MACD aur P/E batao')
+        self.assertEqual([n['key'] for n in need2], ['HDFCBANK'])
+        for q in ('Infosys ka 50 DMA', 'ICICI Bank ka 200 DMA aur RSI kya hai'):
+            self.assertNotIn('DMA', router._clean_frag(q).upper().split())
+
     def test_scores_match_the_demat_rule(self):
         sheet = D.Sheet(SHEET)
         s = D.scores(sheet.by_nse['HDFCBANK'])
