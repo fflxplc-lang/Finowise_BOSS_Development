@@ -932,6 +932,65 @@ html.dark .stage-filter-note{background:rgba(30,107,133,.13);border-color:rgba(3
 .md-sec-head h2{margin:0;font-size:16px;font-weight:700;color:var(--navy-ink)}
 .md-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:16px;margin-bottom:16px;align-items:start}
 .md-card{margin:0}
+/* Incentive Management */
+.inc-top{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.inc-h1{font-size:20px;font-weight:700;color:var(--navy-ink)}
+.inc-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:14px}
+.inc-kpi{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;box-shadow:var(--shadow-soft)}
+.inc-kpi-lbl{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.inc-kpi-num{font-size:22px;font-weight:700;color:var(--navy-ink);font-variant-numeric:tabular-nums;margin-top:4px}
+.inc-table-card{padding:0;overflow:hidden}
+.inc-people th{white-space:nowrap}
+.inc-people tr.row-clickable:hover td{background:var(--gold-light)}
+.inc-th-sub{font-size:11px;font-weight:400;color:var(--muted)}
+.inc-fy{color:var(--ok)}
+.inc-person{display:flex;align-items:center;gap:10px}
+.inc-avatar{width:34px;height:34px;border-radius:50%;background:var(--grad);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;flex:none}
+.inc-avatar.lg{width:56px;height:56px;font-size:20px}
+.inc-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--muted);margin-right:5px;vertical-align:middle}
+.inc-dot.ok{background:var(--ok)} .inc-dot.warn{background:var(--warn)}
+.inc-method{display:inline-block;padding:3px 10px;border-radius:var(--pill);font-size:12px;font-weight:600;background:var(--line);color:var(--muted)}
+.inc-method.sales{background:rgba(30,107,133,.12);color:var(--info)}
+.inc-pill{display:inline-block;padding:3px 10px;border-radius:var(--pill);font-size:12px;font-weight:600;background:var(--line);color:var(--muted)}
+.inc-pill.ok{background:rgba(4,120,87,.12);color:var(--ok)} .inc-pill.no{background:rgba(185,28,28,.10);color:var(--danger)}
+.inc-pill.warn{background:rgba(180,83,9,.12);color:var(--warn)}
+.inc-hero{display:flex;justify-content:space-between;align-items:center;gap:18px;flex-wrap:wrap;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:18px 20px;box-shadow:var(--shadow-soft)}
+.inc-hero-figs{display:flex;gap:28px}
+.inc-result-band{margin:18px 0 10px;background:linear-gradient(90deg,#FFC000,#F5A300);color:#3a2a00;font-weight:800;letter-spacing:.12em;text-align:center;padding:8px;border-radius:var(--radius-sm)}
+.inc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+.inc-stream{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px;box-shadow:var(--shadow-soft);display:flex;flex-direction:column;gap:6px;transition:transform var(--nav-t) var(--ease)}
+.inc-stream:hover{transform:translateY(-2px);box-shadow:var(--shadow-lift)}
+.inc-stream.paid{border-top:3px solid var(--ok)}
+.inc-stream-head{display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px solid var(--line);padding-bottom:6px;margin-bottom:2px}
+.inc-stream-no{font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.inc-stream-name{font-weight:700;color:var(--navy-ink)}
+.inc-kv{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px}
+.inc-kv>span:first-child{color:var(--muted)}
+.inc-kv b{font-variant-numeric:tabular-nums}
+.inc-note{font-size:10.5px;color:var(--muted);text-align:right;margin-top:-4px}
+.inc-pay{margin-top:auto;padding-top:8px;border-top:1px dashed var(--line)}
+.inc-pay b{font-size:16px;color:var(--ok)}
+.inc-slab{padding:2px 9px;border-radius:var(--pill);font-size:12px;font-weight:600;background:var(--line);color:var(--muted)}
+.inc-slab.silver{background:linear-gradient(135deg,#eef1f4,#cfd6dd);color:#3b4652}
+.inc-slab.gold{background:linear-gradient(135deg,#fff3c4,#f3c84b);color:#6b4b00}
+.inc-slab.diamond{background:linear-gradient(135deg,#e0f2fe,#a5d8f3);color:#0b4a6f}
+.inc-congrats{grid-column:span 1;display:flex;flex-direction:column;gap:12px}
+.inc-congrats-msg{flex:1;display:flex;align-items:center;justify-content:center;text-align:center;font-weight:800;font-size:17px;line-height:1.4;color:var(--navy-ink);background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px;box-shadow:var(--shadow-soft)}
+.inc-total{display:flex;align-items:center;justify-content:center;font-size:28px;font-weight:800;color:#fff;background:linear-gradient(135deg,#047857,#10b981);border-radius:var(--radius);padding:18px;box-shadow:var(--shadow-lift);font-variant-numeric:tabular-nums}
+.inc-calc-title{margin:24px 0 4px;font-size:16px;font-weight:700;color:var(--navy-ink)}
+.inc-fold{margin-top:14px;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow-soft)}
+.inc-fold>summary{cursor:pointer;padding:12px 16px;font-weight:700;color:var(--navy-ink);list-style:none}
+.inc-fold>summary::before{content:'▸ ';color:var(--gold)}
+.inc-fold[open]>summary::before{content:'▾ '}
+.inc-fold-body{padding:0 16px 14px}
+.inc-fold-body>.card{box-shadow:none;border:0;padding:0;margin-top:0}
+.inc-matrix td,.inc-matrix th{white-space:nowrap}
+.inc-matrix td.inc-hit{outline:2px solid var(--ok);outline-offset:-2px;font-weight:700}
+.inc-matrix td.inc-hit.silver{background:#eef1f4} .inc-matrix td.inc-hit.gold{background:#fff3c4} .inc-matrix td.inc-hit.diamond{background:#e0f2fe}
+.inc-three{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.inc-method-pick{min-width:130px}
+html.dark .inc-matrix td.inc-hit{background:transparent}
+html.dark .inc-result-band{color:#2a1f00}
 .md-total{font-size:19px;font-weight:700;color:var(--navy-ink);white-space:nowrap}
 .md-pills{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 12px}
 .md-pill{all:unset;cursor:pointer;padding:4px 11px;border:1px solid var(--line);border-radius:20px;
@@ -38103,7 +38162,7 @@ function render(){
     inshealth:['Health Insurance','Health policies after delivery — renewals and their history'],
     insgeneral:['General Insurance','Motor, home and other general policies after delivery — renewals and their history'],
     hrattendance:['Attendance Management','Punch in and out, your own history, and — for HR — everybody’s'],
-    hrincentive:['Incentive Management','The existing records a future incentive rule will be read from'],
+    hrincentive:['Incentive Management','Every employee’s incentive, this month and this financial year'],
     hrappraisal:['Appraisal Management','Ratings, company growth and the increment, year by year']};
   // Modules that draw their own header (and every profile) own the page title, so the
   // topbar one would just repeat it.
@@ -80873,7 +80932,7 @@ function renderSettingsUserManagement(){
       whole history of the record.</p>
     <div class="table-wrap">
       <table><thead><tr><th>Name</th><th>Role</th><th>Sees</th><th>Modules</th>
-        <th>Capabilities</th><th>Restricted to</th><th style="width:220px"></th></tr></thead>
+        <th>Capabilities</th><th>Restricted to</th><th title="Which incentive method pays this person">Incentive</th><th style="width:220px"></th></tr></thead>
       <tbody>
         ${team.map(t=>{
           const mods = MODULES.filter(m=>t.perms && t.perms[m] && t.perms[m].view).length;
@@ -80893,13 +80952,14 @@ function renderSettingsUserManagement(){
                  ? [pages? pages + ' page(s)' : '', stages? stages + ' workflow(s) by stage' : '']
                      .filter(Boolean).join(', ')
                  : '<span class="small-note">nothing narrower</span>'}</td>
+            <td>${incMethodPickHtml(t)}</td>
             <td><div class="row" style="gap:6px;justify-content:flex-end">
               <button class="btn sm ghost" title="Give this account’s access to somebody else"
                 onclick="openAccessCopy('${esc(t.id)}')">Copy access</button>
               <button class="btn sm" onclick="openUserProfile('${esc(t.id)}')">Open</button>
             </div></td>
           </tr>`;
-        }).join('') || `<tr><td colspan="7" class="empty">Nobody yet.</td></tr>`}
+        }).join('') || `<tr><td colspan="8" class="empty">Nobody yet.</td></tr>`}
       </tbody></table>
     </div>
     ${peopleHiddenNote(team.length, all.length)}
@@ -93739,7 +93799,6 @@ function incWho(){
   return w;
 }
 function incSetMonth(v){ window._incMonth = v || incMonthKey(); render(); }
-function incSetWho(id){ window._incWho = id; render(); }
 async function incOpenSheet(userId, month){
   if(!incMaySee(userId)){ alert('You may only see your own incentive.'); return; }
   if(!incMayAdminister() && userId !== currentUser){ alert('You do not have permission.'); return; }
@@ -93755,13 +93814,14 @@ async function incOpenSheet(userId, month){
       {field:'Person', oldValue:'', newValue: teamName(userId)},
       {field:'Month', oldValue:'', newValue: month}]);
   }
-  window._incWho = userId; window._incMonth = month;
+  window._incWho = userId; window._incMonth = month; window._incPerson = true;
   render();
 }
 function incGuardEdit(sheet){
   if(!sheet) return 'There is no form.';
   if(!incMayAdminister()) return 'Only HR may change an incentive form.';
   if(sheet.status === 'Finalised') return 'This month is finalised. Reopen it first.';
+  if(sheet.status === 'Preview') return 'Open the month first.';
   return '';
 }
 async function incAddRow(sheetId, section){
@@ -93788,7 +93848,7 @@ async function incSetCell(sheetId, section, i, key, value){
   row[key] = (key === 'amount' || key === 'n') ? incNum(value) : value;
   /* A line read from BOSS and then corrected by hand keeps the
      correction: filling again leaves it, and does not add it twice. */
-  if(row.auto) row.edited = true;
+  if(row.auto){ row.edited = true; row.notes = []; }
   sheet.updatedAt = new Date().toISOString();
   await save('hrIncentives'); render();
 }
@@ -94093,84 +94153,215 @@ function incTaskHtml(sheet, userId, month){
           <div class="md-total">${money(pts.payable)}</div></div>`}
   </div>`;
 }
-function incPeopleTableHtml(month){
-  const people = hrPeople().filter(p=>incMaySee(p.id));
-  return `<div class="card" style="margin-top:14px">
-    <div class="section-title" style="margin-top:0">Everybody, ${esc(month)}</div>
-    <div class="table-wrap"><table><thead><tr><th>Person</th><th>Method</th><th>Why</th>
-      <th>Status</th><th class="se-r">Incentive</th><th></th></tr></thead><tbody>
-      ${people.map(p=>{
-        const sheet = incSheetFor(p.id, month);
-        const cat = incCategoryOf(p);
-        const res = sheet ? incResultOf(sheet) : null;
-        const amount = sheet
-          ? (res ? res.total : 0)
-          : (cat === 'sales' ? null : (incTaskPoints(p.id, month).payable));
-        return `<tr class="row-clickable" onclick="incSetWho('${esc(p.id)}')">
-          <td><b>${esc(p.name || p.id)}</b></td>
-          <td><span class="badge ${cat === 'sales' ? 'info' : 'muted'}">${incCategoryLabel(cat)}</span></td>
-          <td class="small-note" style="margin:0">${esc(incCategoryWhy(p))}</td>
-          <td>${sheet ? (sheet.status === 'Finalised'
-            ? '<span class="badge ok">Finalised</span>' : '<span class="badge warn">Draft</span>')
-            : '<span class="badge muted">Not opened</span>'}</td>
-          <td class="se-r">${amount === null || amount === undefined ? '—' : money(amount)}</td>
-          <td>${incMayAdminister() ? `<button class="btn ghost sm"
-            onclick="event.stopPropagation(); incOpenSheet('${esc(p.id)}','${esc(month)}')">${
-              sheet ? 'Open' : 'Open the month'}</button>` : ''}</td>
-        </tr>`;
-      }).join('') || `<tr><td colspan="6" class="empty">Nobody to show.</td></tr>`}
-    </tbody></table></div>
-    <div class="small-note">A person is on one method or the other, never both. Which one is decided centrally by
-      role or department in Setup, and can be settled on the account itself.</div>
-  </div>`;
+/* ---- the dashboard and a person's page ------------------------------
+   HR lands on everybody: one row a person, with this month's incentive
+   and the financial year's. A click opens that person's page — the
+   seven streams as cards, the total, and under them every table and
+   matrix the figure was worked out from. Anybody who is not HR goes
+   straight to their own page. */
+function incFyMonths(month){
+  const y = Number(String(month).slice(0, 4)), m = Number(String(month).slice(5, 7));
+  const startY = m >= 4 ? y : y - 1;
+  const out = [];
+  for(let i = 0; i < 12; i++){
+    const d = new Date(startY, 3 + i, 1);
+    const k = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+    out.push(k);
+    if(k === month) break;
+  }
+  return out;
 }
-function viewHrIncentive(){
-  const month = incMonth();
-  const who = incWho();
-  const u = (DB.team || []).find(t=>t.id === who) || {};
-  const sheet = incSheetFor(who, month);
-  const cat = sheet ? incSheetKind(sheet) : incCategoryOf(u);
-  const result = sheet && cat === 'sales' ? incResultOf(sheet) : null;
-  const may = sheet ? !incGuardEdit(sheet) : false;
+function incFyLabel(month){
+  const y = Number(String(month).slice(0, 4)), m = Number(String(month).slice(5, 7));
+  const s = m >= 4 ? y : y - 1;
+  return 'FY ' + s + '-' + String(s + 1).slice(2);
+}
+/* A month that has not been opened is still worth something: the same
+   sheet, filled from BOSS but not saved. Status Preview, so nothing on
+   it can be edited until HR opens the month. */
+function incPreviewSheet(userId, month){
+  const s = incBlankSheet(userId, month);
+  s.status = 'Preview';
+  incFillFromBoss(s);
+  return s;
+}
+/* What one person earned in one month: the saved sheet if there is one,
+   otherwise a preview off the records. */
+function incMonthAmount(p, month){
+  const sheet = incSheetFor(p.id, month);
+  if(sheet){ const r = incResultOf(sheet); return {amount: r ? incNum(r.total) : 0, sheet, preview: false}; }
+  if(incCategoryOf(p) === 'sales'){
+    const r = incCalculate(incPreviewSheet(p.id, month));
+    return {amount: incNum(r.total), sheet: null, preview: true};
+  }
+  const pts = incTaskPoints(p.id, month);
+  return {amount: pts.payable === null ? null : pts.payable, sheet: null, preview: true};
+}
+function incInitials(name){
+  return String(name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(w=>w[0].toUpperCase()).join('') || '?';
+}
+function incMonthOptions(month){
   const months = [];
   for(let i = 0; i < 13; i++){
     const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - i);
-    months.push(d.toISOString().slice(0, 7));
+    months.push(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'));
   }
   if(months.indexOf(month) < 0) months.unshift(month);
+  return months.map(m=>`<option value="${esc(m)}" ${m === month ? 'selected' : ''}>${esc(incMonthLabel(m))}</option>`).join('');
+}
+function incBackToList(){ window._incWho = ''; window._incPerson = false; render(); }
+function incSetWho(id){ window._incWho = id; window._incPerson = true; render(); }
+
+function viewHrIncentive(){
+  const month = incMonth();
+  const staff = hrIsStaff() || isAdmin();
+  if(staff && !window._incPerson) return incDashboardHtml(month);
+  return incPersonHtml(incWho(), month, staff);
+}
+function incDashboardHtml(month){
+  const people = hrPeople().filter(p=>incMaySee(p.id));
+  const fy = incFyMonths(month);
+  const rows = people.map(p=>{
+    const now = incMonthAmount(p, month);
+    const year = fy.reduce((s, m)=>{ const a = m === month ? now : incMonthAmount(p, m); return s + incNum(a.amount); }, 0);
+    return {p, cat: incCategoryOf(p), now, year};
+  });
+  const sumNow = rows.reduce((s, r)=>s + incNum(r.now.amount), 0);
+  const sumYear = rows.reduce((s, r)=>s + r.year, 0);
+  const paid = rows.filter(r=>incNum(r.now.amount) > 0).length;
   return `
-    <div class="between" style="margin-bottom:10px">
-      <div><div class="section-title" style="margin:0">\u{1F4B0} Incentive Management</div>
-        <div class="small-note" style="margin:2px 0 0">The firm’s own grid, ${esc(INCENTIVE_WORKBOOK)},
-          for sales people; the task bank for everybody else.</div></div>
-      <div class="row" style="gap:8px">
-        <select class="list-sort" onchange="incSetMonth(this.value)">
-          ${months.map(m=>`<option value="${esc(m)}" ${m === month ? 'selected' : ''}>${esc(m)}</option>`).join('')}
-        </select>
+    <div class="inc-top">
+      <div class="small-note" style="margin:0">${esc(incMonthLabel(month))} · ${esc(incFyLabel(month))} · click a person for their result</div>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <select class="list-sort" onchange="incSetMonth(this.value)">${incMonthOptions(month)}</select>
         ${incMayAdminister() ? `<button class="btn" onclick="navigate('settings','incentivegrid')">⚙ Incentive Grid</button>` : ''}
         ${hrSetupLinkHtml()}
       </div>
     </div>
-    ${incQueryBannerHtml()}
-    <div class="card" style="margin-top:14px">
-      <div class="between" style="align-items:flex-start">
-        <div>
-          <div class="section-title" style="margin:0">${esc(u.name || who)}
-            <span class="badge ${cat === 'sales' ? 'info' : 'muted'}">${incCategoryLabel(cat)}</span>
-            ${sheet ? (sheet.status === 'Finalised' ? '<span class="badge ok">Finalised</span>'
-              : '<span class="badge warn">Draft</span>') : ''}</div>
-          <div class="small-note" style="margin:2px 0 0">${esc(month)} · on this method because
-            ${esc(incCategoryWhy(u))}.</div>
-        </div>
-        <div class="row" style="gap:8px">
-          ${sheet && incMayAdminister() ? (sheet.status === 'Finalised'
-            ? `<button class="btn" onclick="incReopen('${sheet.id}')">Reopen</button>`
-            : `<button class="btn primary" onclick="incFinalise('${sheet.id}')">Finalise the month</button>`) : ''}
-          ${!sheet && incMayAdminister() ? `<button class="btn primary"
-            onclick="incOpenSheet('${esc(who)}','${esc(month)}')">Open the month</button>` : ''}
-        </div>
+    <div class="inc-kpis">
+      <div class="inc-kpi"><div class="inc-kpi-lbl">Incentive, ${esc(incMonthLabel(month))}</div><div class="inc-kpi-num">${money(sumNow)}</div></div>
+      <div class="inc-kpi"><div class="inc-kpi-lbl">Total, ${esc(incFyLabel(month))}</div><div class="inc-kpi-num">${money(sumYear)}</div></div>
+      <div class="inc-kpi"><div class="inc-kpi-lbl">People earning this month</div><div class="inc-kpi-num">${paid} <span class="small-note">of ${rows.length}</span></div></div>
+    </div>
+    <div class="card inc-table-card">
+      <div class="table-wrap"><table class="inc-people"><thead><tr>
+        <th>Person</th><th>Method</th><th>Designation</th><th>Department</th>
+        <th class="se-r">Incentive Amount<div class="inc-th-sub">${esc(incMonthLabel(month))}</div></th>
+        <th class="se-r">Total Incentive<div class="inc-th-sub">${esc(incFyLabel(month))}</div></th>
+      </tr></thead><tbody>
+        ${rows.map(r=>`<tr class="row-clickable" onclick="incSetWho('${esc(r.p.id)}')">
+          <td><div class="inc-person"><span class="inc-avatar">${esc(incInitials(r.p.name))}</span>
+            <div><b>${esc(r.p.name || r.p.id)}</b><div class="small-note" style="margin:0">${
+              r.now.sheet ? (r.now.sheet.status === 'Finalised' ? '<span class="inc-dot ok"></span>Finalised' : '<span class="inc-dot warn"></span>Draft')
+              : '<span class="inc-dot"></span>Not opened'}</div></div></div></td>
+          <td><span class="inc-method ${r.cat === 'sales' ? 'sales' : ''}">${incCategoryLabel(r.cat)}</span></td>
+          <td>${esc(r.p.designation || roleOf(r.p) || '—')}</td>
+          <td>${esc((userDepartmentNames(r.p) || []).join(', ') || '—')}</td>
+          <td class="se-r"><b>${r.now.amount === null || r.now.amount === undefined ? '—' : money(r.now.amount)}</b>${
+            r.now.preview && r.now.amount ? '<div class="inc-th-sub">from records, not opened</div>' : ''}</td>
+          <td class="se-r"><b class="inc-fy">${money(r.year)}</b></td>
+        </tr>`).join('') || `<tr><td colspan="6" class="empty">Nobody to show.</td></tr>`}
+      </tbody></table></div>
+    </div>
+    <div class="small-note">Sales or non-sales is set on each person in Setup › Users &amp; Access. A month not yet
+      opened shows what the records come to; opening it saves the sheet and lets HR finalise it. Sales people
+      are paid on the firm’s grid, ${esc(INCENTIVE_WORKBOOK)}; everybody else on the task bank.</div>`;
+}
+const INC_SLAB_CLASS = s => /diamond/i.test(s) ? 'diamond' : /gold/i.test(s) ? 'gold' : /silver/i.test(s) ? 'silver' : 'none';
+function incStreamCardHtml(r, i){
+  const fmt = v => r.kind === 'money' ? money(v) : String(Math.round(v));
+  const resultPill = r.qualified ? '<span class="inc-pill ok">Qualified</span>' : '<span class="inc-pill no">Not Qualified</span>';
+  const slab = !r.qualified ? '—' : r.belowLowest ? 'Below lowest slab' : r.slab;
+  const rate = !r.qualified || r.belowLowest ? '—'
+    : r.payout === 'pctOfCredit' ? (Math.round(r.rate * 10000) / 100) + '%' : '₹' + r.rate;
+  return `<div class="inc-stream ${r.incentive > 0 ? 'paid' : ''}">
+    <div class="inc-stream-head"><span class="inc-stream-no">Stream ${i + 1}</span><span class="inc-stream-name">${esc(r.label)}</span></div>
+    <div class="inc-kv"><span>Baseline</span><b>${fmt(r.baseline)}</b></div>
+    ${r.baselineNote ? `<div class="inc-note">${esc(r.baselineNote)}</div>` : ''}
+    <div class="inc-kv"><span>Net Credit</span><b>${fmt(r.credit)}</b></div>
+    <div class="inc-kv"><span>Result</span>${resultPill}</div>
+    <div class="inc-kv"><span>Applicable Slab</span><span class="inc-slab ${INC_SLAB_CLASS(slab)}">${esc(slab)}</span></div>
+    <div class="inc-kv"><span>Applicable Rate</span><b>${esc(rate)}</b></div>
+    ${r.rateNote && r.qualified && !r.belowLowest ? `<div class="inc-note">${esc(r.rateNote)}</div>` : ''}
+    <div class="inc-kv inc-pay"><span>Incentive</span><b>${money(r.incentive)}</b></div>
+  </div>`;
+}
+function incResultCardsHtml(sheet, result){
+  return `<div class="inc-result-band">RESULT</div>
+    <div class="inc-grid">
+      ${result.streams.map(incStreamCardHtml).join('')}
+      <div class="inc-congrats">
+        <div class="inc-congrats-msg">${result.total > 0 ? 'Congratulations!' : 'Keep going!'}<br>Your incentive for<br>${esc(incMonthLabel(sheet.month))}</div>
+        <div class="inc-total">${money(result.total)}</div>
       </div>
-      ${sheet ? `<div class="field-grid" style="margin-top:12px">
+    </div>`;
+}
+/* The Slabs sheet, as a matrix: every stream's three bands, with the
+   one this person landed in marked. */
+function incSlabMatrixHtml(result){
+  const cfg = incentiveConfig();
+  const basis = result.basis;
+  const edge = e => incEdge(e, basis);
+  return `<div class="table-wrap"><table class="inc-matrix"><thead><tr><th>Stream</th><th>Baseline</th>
+      <th>Silver</th><th>Gold</th><th>Diamond</th></tr></thead><tbody>
+    ${(cfg.streams || []).slice().sort((a, b)=>incNum(a.order) - incNum(b.order)).map(st=>{
+      const r = result.streams.find(x=>x.key === st.key) || {};
+      const fmt = v => v === null || v === undefined ? '' : (st.kind === 'money' ? money(v) : String(Math.round(v)));
+      const cell = (b, nextB) => {
+        if(!b) return '<td>—</td>';
+        const to = nextB ? edge(nextB.from) : null;
+        const rate = st.payout === 'pctOfCredit' ? (Math.round(incNum(b.rate) * 10000) / 100) + '% of credit'
+          : '₹' + b.rate + (st.payout === 'perThousandExcess' ? ' / ₹1000 excess' : ' / excess unit');
+        const hit = r.slab === b.slab;
+        return `<td class="${hit ? 'inc-hit ' + INC_SLAB_CLASS(b.slab) : ''}"><div>${fmt(edge(b.from))}${to !== null && to < 9999990 ? ' – ' + fmt(to) : '+'}</div>
+          <div class="inc-note" style="margin:0">${esc(rate)}</div></td>`;
+      };
+      const bands = st.bands || [];
+      return `<tr><td><b>${esc(st.label)}</b></td><td>${fmt(r.baseline)}<div class="inc-note" style="margin:0">${esc((st.baseline || {}).note || '')}</div></td>
+        ${cell(bands[0], bands[1])}${cell(bands[1], bands[2])}${cell(bands[2], null)}</tr>`;
+    }).join('')}
+  </tbody></table></div>`;
+}
+function incFold(title, body, open){
+  return `<details class="inc-fold" ${open === false ? '' : 'open'}><summary>${title}</summary><div class="inc-fold-body">${body}</div></details>`;
+}
+function incPersonHtml(who, month, staff){
+  const u = (DB.team || []).find(t=>t.id === who) || {};
+  let sheet = incSheetFor(who, month);
+  const cat = sheet ? incSheetKind(sheet) : incCategoryOf(u);
+  const preview = !sheet && cat === 'sales' ? incPreviewSheet(who, month) : null;
+  const shown = sheet || preview;
+  const result = shown && cat === 'sales' ? incResultOf(shown) : null;
+  const may = sheet ? !incGuardEdit(sheet) : false;
+  const fyTotal = incFyMonths(month).reduce((s, m)=>s + incNum(incMonthAmount(u, m).amount), 0);
+  const status = sheet ? (sheet.status === 'Finalised' ? '<span class="inc-pill ok">Finalised</span>' : '<span class="inc-pill warn">Draft</span>')
+    : '<span class="inc-pill">Not opened</span>';
+  return `
+    ${staff ? `<button class="btn ghost sm" style="margin-bottom:10px" onclick="incBackToList()">← All employees</button>` : ''}
+    <div class="inc-hero">
+      <div class="inc-person"><span class="inc-avatar lg">${esc(incInitials(u.name))}</span>
+        <div><div class="inc-h1">${esc(u.name || who)}</div>
+          <div class="small-note" style="margin:2px 0 0">${esc([u.designation || roleOf(u), (userDepartmentNames(u) || []).join(', '), u.branch].filter(Boolean).join(' · ') || '—')}</div>
+          <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap">
+            <span class="inc-method ${cat === 'sales' ? 'sales' : ''}">${incCategoryLabel(cat)}</span>${status}</div></div></div>
+      <div class="inc-hero-figs">
+        <div><div class="inc-kpi-lbl">${esc(incMonthLabel(month))}</div><div class="inc-kpi-num">${money(result ? result.total : (incMonthAmount(u, month).amount || 0))}</div></div>
+        <div><div class="inc-kpi-lbl">${esc(incFyLabel(month))}</div><div class="inc-kpi-num">${money(fyTotal)}</div></div>
+      </div>
+      <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">
+        <select class="list-sort" onchange="incSetMonth(this.value)">${incMonthOptions(month)}</select>
+        ${sheet && incMayAdminister() ? (sheet.status === 'Finalised'
+          ? `<button class="btn" onclick="incReopen('${sheet.id}')">Reopen</button>`
+          : `<button class="btn primary" onclick="incFinalise('${sheet.id}')">Finalise the month</button>`) : ''}
+        ${!sheet && incMayAdminister() ? `<button class="btn primary" onclick="incOpenSheet('${esc(who)}','${esc(month)}')">Open the month</button>` : ''}
+      </div>
+    </div>
+    ${preview ? `<div class="small-note">Worked out from the records as they stand. ${incMayAdminister()
+      ? 'Open the month to save it, correct a line or finalise it.' : 'HR opens the month to finalise it.'}</div>` : ''}
+    ${cat !== 'sales' ? incTaskHtml(sheet, who, month) : `
+      ${incResultCardsHtml(shown, result)}
+      <div class="inc-calc-title">Matrix &amp; calculation</div>
+      ${sheet ? incFold('Pay figures', `<div class="field-grid">
         <div class="field"><label>Annual CTC</label>
           <input type="number" value="${esc(sheet.annualCtc)}" ${may ? '' : 'disabled'}
             onchange="incSetHeader('${sheet.id}','annualCtc',this.value)"></div>
@@ -94182,29 +94373,23 @@ function viewHrIncentive(){
         <div class="field"><label>Branch</label>
           <input type="text" value="${esc(sheet.branch || '')}" ${may ? '' : 'disabled'}
             onchange="incSetHeader('${sheet.id}','branch',this.value)"></div>
+      </div>${sheet.status === 'Finalised' ? `<div class="small-note">Finalised ${fmtDate(sheet.finalisedAt)} by
+        ${esc(teamName(sheet.finalisedBy))} at ${money(sheet.finalTotal)}. A later change to a rate or band does not restate it.</div>` : ''}`, false) : ''}
+      ${incFold('Slab matrix', incSlabMatrixHtml(result))}
+      ${incQualifierHtml(shown, result)}
+      ${sheet ? incFeedBarHtml(sheet, may) : ''}
+      ${incSectionHtml(shown, result, 'netSalesRows', 'Investment Business Summary · Net Sales', 'Net Sales', 'investment')}
+      ${incSectionHtml(shown, result, 'sipRows', 'Investment Business Summary · New SIP', 'SIP Amount', 'investment')}
+      <div class="inc-three">
+        <div>${incCountSectionHtml(shown, 'meetingRows', 'Meetings Summary · RMS', 'Type of Meeting')}</div>
+        <div>${incCountSectionHtml(shown, 'clientRows', 'New Client Acquisition · LMS', 'Source')}</div>
+        <div>${incCountSectionHtml(shown, 'callRows', 'Call Log Summary · Call Logs', 'Type of Call')}</div>
       </div>
-      ${sheet.status === 'Finalised' ? `<div class="small-note">Finalised ${fmtDate(sheet.finalisedAt)} by
-        ${esc(teamName(sheet.finalisedBy))} at ${money(sheet.finalTotal)}. Changing a rate or a band in Setup from
-        here on will not restate it.</div>` : ''}`
-      : `<div class="empty" style="padding:18px">No sheet for ${esc(month)}.${incMayAdminister()
-          ? ' Open one and the counted streams are read straight out of BOSS.' : ' HR opens one.'}</div>`}
-    </div>
-    ${!sheet ? (cat === 'sales' ? '' : incTaskHtml(null, who, month)) : (cat === 'sales' ? `
-      ${incQualifierHtml(sheet, result)}
-      ${incFeedBarHtml(sheet, may)}
-      ${incSectionHtml(sheet, result, 'netSalesRows', '1. Investment Business Summary · Net Sales', 'Net Sales', 'investment')}
-      ${incSectionHtml(sheet, result, 'sipRows', '2. Investment Business Summary · Fresh SIP', 'SIP Amount', 'investment')}
-      <div class="row" style="gap:14px;align-items:flex-start;flex-wrap:wrap">
-        <div style="flex:1 1 280px">${incCountSectionHtml(sheet, 'meetingRows', '3. Meetings Summary', 'Type of Meeting')}</div>
-        <div style="flex:1 1 280px">${incCountSectionHtml(sheet, 'clientRows', '4. New Client Acquisition', 'Source')}</div>
-        <div style="flex:1 1 280px">${incCountSectionHtml(sheet, 'callRows', '5. Call Log Summary', 'Type of Call')}</div>
-      </div>
-      ${may ? `<div class="small-note">Meetings come from RMS, new clients from LMS and calls from Call Logs.</div>` : ''}
-      ${incSectionHtml(sheet, result, 'insuranceRows', '6. Insurance Business Summary · Fresh Policies', 'Annual Premium', 'insurance')}
-      ${incResultHtml(sheet, result)}
-    ` : incTaskHtml(sheet, who, month))}
-    ${hrIsStaff() ? incPeopleTableHtml(month) : ''}`;
+      ${incSectionHtml(shown, result, 'insuranceRows', 'Insurance Business Summary · New Policies', 'Annual Premium', 'insurance')}
+      ${incFold('Calculation trail', incResultHtml(shown, result), false)}
+    `}`;
 }
+
 /* Where the lines came from, and the button that reads them again. */
 function incFeedBarHtml(sheet, may){
   return `<div class="card" style="margin-top:14px">
@@ -94226,7 +94411,7 @@ function incFeedBarHtml(sheet, may){
    before any of it pays. */
 function incQualifierHtml(sheet, result){
   return `<div class="card" style="margin-top:14px">
-    <div class="section-title" style="margin-top:0">Your incentive qualifier baseline for ${esc(sheet.month)}</div>
+    <div class="section-title" style="margin-top:0">Your incentive qualifier baseline for ${esc(incMonthLabel(sheet.month))}</div>
     <div class="md-figs">
       ${result.streams.map(r=>`<div class="md-fig">
         <div class="md-fig-num" style="font-size:17px">${r.kind === 'money'
@@ -94279,8 +94464,20 @@ async function incCfgBandSet(streamKey, bi, key, value){
     {field: st.label + ' · ' + band.slab + ' · ' + key,
      oldValue: String(before && before.times ? '(formula)' : before), newValue: String(band[key])}]);
 }
+/* Sales or not, set on the account in Setup › Users & Access. */
+function incMethodPickHtml(t){
+  const may = incMayAdminister() || maySetSalary();
+  const v = t.incentiveCategory || '';
+  const ruled = incCategoryLabel(incCategoryOf(Object.assign({}, t, {incentiveCategory: ''})));
+  return `<select class="inc-method-pick" ${may ? '' : 'disabled'} title="${esc('Now: ' + incCategoryLabel(incCategoryOf(t)) + ' — ' + incCategoryWhy(t))}"
+      onchange="incSetPersonCategory('${esc(t.id)}', this.value)">
+    <option value="sales" ${v === 'sales' ? 'selected' : ''}>Sales</option>
+    <option value="nonSales" ${v === 'nonSales' ? 'selected' : ''}>Non-sales</option>
+    <option value="" ${!v ? 'selected' : ''}>By rule (${esc(ruled)})</option>
+  </select>`;
+}
 async function incSetPersonCategory(userId, value){
-  if(!incMayAdminister()){ alert('The incentive grid is HR’s to set.'); return; }
+  if(!incMayAdminister() && !maySetSalary()){ alert('The incentive grid is HR’s to set.'); return; }
   const u = (DB.team || []).find(t=>t.id === userId); if(!u) return;
   const before = u.incentiveCategory || '(central rule)';
   if(value) u.incentiveCategory = value; else delete u.incentiveCategory;

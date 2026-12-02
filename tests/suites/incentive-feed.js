@@ -113,7 +113,7 @@ suite(async t => {
 
   await t.step('the page draws the sheet and the Setup tables', async () => {
     const r = await t.eval(async (U) => {
-      window._incWho = U; window._incMonth = incMonthKey();
+      window._incWho = U; window._incPerson = true; window._incMonth = incMonthKey();
       navigate('hrincentive'); await new Promise(r => setTimeout(r, 200));
       const txt = document.getElementById('root').innerText;
       let setup = ''; try { setup = renderSettingsIncentiveGrid(); } catch(e){ setup = 'ERR ' + e.message; }
@@ -122,6 +122,41 @@ suite(async t => {
     }, U);
     if(!r.filled || !r.client || !r.setup) throw new Error(JSON.stringify(r));
     return 'sheet shows where each line came from; Setup lists the translation tables';
+  });
+
+  await t.step('the dashboard lists everybody, and a click opens the result cards and the calculation', async () => {
+    const r = await t.eval(async (U) => {
+      incBackToList(); navigate('hrincentive'); await new Promise(r => setTimeout(r, 200));
+      const root = document.getElementById('root');
+      const head = [...root.querySelectorAll('.inc-people th')].map(th => th.childNodes[0].textContent.trim());
+      const row = [...root.querySelectorAll('.inc-people tbody tr')].find(tr => /ZZ Feed/.test(tr.textContent));
+      const banner = /does not settle/.test(root.innerText);
+      row.click(); await new Promise(r => setTimeout(r, 200));
+      return {head, banner, cards: root.querySelectorAll('.inc-stream').length, total: !!root.querySelector('.inc-total'),
+        matrix: !!root.querySelector('.inc-matrix'), back: /All employees/.test(root.innerText),
+        nets: /Net Sales/.test(root.innerText)};
+    }, U);
+    const want = ['Person','Method','Designation','Department','Incentive Amount','Total Incentive'];
+    if(r.head.join('|') !== want.join('|')) throw new Error('columns: ' + r.head.join('|'));
+    if(r.banner) throw new Error('the open questions are still on the dashboard');
+    if(r.cards !== 7 || !r.total || !r.matrix || !r.back || !r.nets) throw new Error(JSON.stringify(r));
+    return want.join(' · ') + '; a click → 7 stream cards, the total, the slab matrix and the business tables';
+  });
+
+  await t.step('sales or not is set on the account in Users & Access', async () => {
+    const r = await t.eval(async (U) => {
+      openSetupScreen('usermanagement'); await new Promise(r => setTimeout(r, 200));
+      const sel = [...document.querySelectorAll('.inc-method-pick')];
+      const row = [...document.querySelectorAll('tr')].find(tr => /ZZ Feed/.test(tr.textContent) && tr.querySelector('.inc-method-pick'));
+      const pick = row && row.querySelector('.inc-method-pick');
+      const before = pick && pick.value;
+      await incSetPersonCategory(U, 'nonSales');
+      const after = DB.team.find(x => x.id === U).incentiveCategory;
+      await incSetPersonCategory(U, 'sales');
+      return {n: sel.length, before, after};
+    }, U);
+    if(!r.n || r.before !== 'sales' || r.after !== 'nonSales') throw new Error(JSON.stringify(r));
+    return r.n + ' accounts with an Incentive picker; ZZ Feed set to Non-sales and back';
   });
 
   await t.step('nothing went wrong on the page', async () => { if(t.errors.length) throw new Error(t.errors.join(' | ')); return 'no page errors'; });
