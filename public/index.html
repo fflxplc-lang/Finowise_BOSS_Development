@@ -92892,7 +92892,33 @@ function hrSourceTableHtml(){
       floor, no deduction and no multiplier over the total — the
       workbook has none, so neither does this.
    ===================================================================== */
-const INCENTIVE_WORKBOOK = 'RE Incentive Template - Ver 2';
+const INCENTIVE_WORKBOOK = 'RE Incentive Template (02-12-2026)';
+
+/* The streams as "RE Incentive Template - Ver 2" had them. Kept only so
+   incentiveConfig can tell a stream a firm saved untouched from Ver 2
+   (and move it to the current workbook) from one somebody changed on
+   purpose (which it leaves alone). */
+const INCENTIVE_STREAMS_VER2 = {
+  netSales:{baseline:{of:'ctc', times:5}, bands:[[{of:'slabCtc', times:5},{of:'slabCtc', times:7}],[{of:'slabCtc', times:7, plus:1},{of:'slabCtc', times:10}],[{of:'slabCtc', times:10, plus:1},99999999]], rates:[0.0015,0.002,0.0025]},
+  freshSip:{baseline:{of:'monthly', times:2}, bands:[[{of:'slabMonthly', times:2},{of:'slabMonthly', times:4}],[{of:'slabMonthly', times:4, plus:1},{of:'slabMonthly', times:6}],[{of:'slabMonthly', times:6, plus:1},9999999]], rates:[40,50,60]},
+  meetings:{baseline:{of:'fixed', value:25}, bands:[[25,40],[41,75],[76,9999]], rates:[100,110,120]},
+  newClients:{baseline:{of:'fixed', value:5}, bands:[[6,10],[11,15],[16,9999]], rates:[400,500,600]},
+  callLogs:{baseline:{of:'fixed', value:250}, bands:[[251,500],[501,750],[751,9999]], rates:[5,6,7]},
+  lifeInsurance:{baseline:{of:'fixed', value:10000}, bands:[[10000,50000],[50001,100000],[100001,9999999]], rates:[100,110,120]},
+  healthInsurance:{baseline:{of:'fixed', value:10000}, bands:[[10000,30000],[30001,100000],[100001,9999999]], rates:[50,60,70]},
+};
+/* True when a saved stream still carries exactly Ver 2's qualifier,
+   bands and rates — nobody has edited it, it just predates 02-12-2026. */
+function incIsVer2Stream(st){
+  const v = st && INCENTIVE_STREAMS_VER2[st.key];
+  if(!v || !Array.isArray(st.bands) || st.bands.length !== v.bands.length) return false;
+  const edge = e => typeof e === 'number' ? e : JSON.stringify({of:e && e.of, times:e && e.times, plus:(e && e.plus) || 0});
+  const b = st.baseline || {};
+  const vb = v.baseline;
+  if(b.of !== vb.of || (vb.of === 'fixed' ? Number(b.value) !== vb.value : Number(b.times) !== vb.times)) return false;
+  return st.bands.every((x, i)=>edge(x.from) === edge(v.bands[i][0]) && edge(x.to) === edge(v.bands[i][1])
+    && Number(x.rate) === v.rates[i]);
+}
 
 /* The three lookup tables off the Lists sheet, the slab matrix off
    Slabs, and the seven streams off REIS. All of it is configuration: a
@@ -92904,7 +92930,7 @@ function defaultIncentiveConfig(){
     source: INCENTIVE_WORKBOOK,
     /* Slabs!C6 — the CTC the slab matrix's own bands are built from.
        It is NOT the person's CTC, and in the workbook the two differ
-       (REIS!M8 is 360000, Slabs!C6 is 400000). See INCENTIVE_QUERIES. */
+       (Sheet1!M8 is 360000, Sheet3!C6 is 400000). See INCENTIVE_QUERIES. */
     slabCtc: 400000,
     slabBase: 'matrix',
     /* Rupees per point for the task bank. The workbook says nothing
@@ -92960,6 +92986,8 @@ function defaultIncentiveConfig(){
     /* The seven streams of the RESULT block, in the workbook's order.
        `baseline` is how the qualifier is worked out, `bands` are the
        slab matrix rows, `payout` is which of the three shapes applies.
+       Each band starts AT its From figure (the workbook's approximate
+       VLOOKUP), so a credit of exactly 7 x CTC is Gold, 300 calls Gold.
        A band edge given as {times, plus} is read off whichever CTC
        `slabBase` names; a plain number is a plain number. */
     streams: [
@@ -92968,51 +92996,51 @@ function defaultIncentiveConfig(){
        payout:'pctOfCredit', rateNote:'% of Net Credit',
        bands:[
          {from:{of:'slabCtc', times:5},             to:{of:'slabCtc', times:7},  slab:'Silver Slab',  rate:0.0015},
-         {from:{of:'slabCtc', times:7, plus:1},     to:{of:'slabCtc', times:10}, slab:'Gold Slab',    rate:0.002},
-         {from:{of:'slabCtc', times:10, plus:1},    to:99999999,                 slab:'Diamond Slab', rate:0.0025}]},
+         {from:{of:'slabCtc', times:7},             to:{of:'slabCtc', times:10}, slab:'Gold Slab',    rate:0.002},
+         {from:{of:'slabCtc', times:10},            to:99999999,                 slab:'Diamond Slab', rate:0.0025}]},
 
       {key:'freshSip', label:'Fresh SIP', kind:'money', order:2,
        baseline:{of:'monthly', times:2, note:'2 Times Monthly Salary'},
        payout:'perThousandExcess', rateNote:'Per Rs 1000 excess SIP',
        bands:[
          {from:{of:'slabMonthly', times:2},         to:{of:'slabMonthly', times:4}, slab:'Silver Slab',  rate:40},
-         {from:{of:'slabMonthly', times:4, plus:1}, to:{of:'slabMonthly', times:6}, slab:'Gold Slab',    rate:50},
-         {from:{of:'slabMonthly', times:6, plus:1}, to:9999999,                     slab:'Diamond Slab', rate:60}]},
+         {from:{of:'slabMonthly', times:4},         to:{of:'slabMonthly', times:6}, slab:'Gold Slab',    rate:50},
+         {from:{of:'slabMonthly', times:6},         to:9999999,                     slab:'Diamond Slab', rate:60}]},
 
       {key:'meetings', label:'Meetings', kind:'count', order:3,
        baseline:{of:'fixed', value:25, note:'Daily One Meeting'},
        payout:'perExcessUnit', rateNote:'Per excess meeting',
        bands:[{from:25, to:40, slab:'Silver Slab', rate:100},
-              {from:41, to:75, slab:'Gold Slab', rate:110},
-              {from:76, to:9999, slab:'Diamond Slab', rate:120}]},
+              {from:40, to:75, slab:'Gold Slab', rate:110},
+              {from:75, to:9999, slab:'Diamond Slab', rate:120}]},
 
       {key:'newClients', label:'New Clients', kind:'count', order:4,
        baseline:{of:'fixed', value:5, note:'Monthly Target'},
        payout:'perExcessUnit', rateNote:'Per excess client',
-       bands:[{from:6, to:10, slab:'Silver Slab', rate:400},
+       bands:[{from:5, to:10, slab:'Silver Slab', rate:400},
               {from:11, to:15, slab:'Gold Slab', rate:500},
-              {from:16, to:9999, slab:'Diamond Slab', rate:600}]},
+              {from:15, to:9999, slab:'Diamond Slab', rate:600}]},
 
       {key:'callLogs', label:'Call Logs', kind:'count', order:5,
-       baseline:{of:'fixed', value:250, note:'10 Calls a Day'},
+       baseline:{of:'fixed', value:150, note:'5 Calls a Day'},
        payout:'perExcessUnit', rateNote:'Per excess call',
-       bands:[{from:251, to:500, slab:'Silver Slab', rate:5},
-              {from:501, to:750, slab:'Gold Slab', rate:6},
-              {from:751, to:9999, slab:'Diamond Slab', rate:7}]},
+       bands:[{from:150, to:300, slab:'Silver Slab', rate:5},
+              {from:300, to:500, slab:'Gold Slab', rate:6},
+              {from:500, to:9999, slab:'Diamond Slab', rate:7}]},
 
       {key:'lifeInsurance', label:'Life insurance', kind:'money', order:6,
        baseline:{of:'fixed', value:10000, note:'Fresh LIP'},
        payout:'perThousandExcess', rateNote:'Per Rs 1000 excess premium',
        bands:[{from:10000, to:50000, slab:'Silver Slab', rate:100},
-              {from:50001, to:100000, slab:'Gold Slab', rate:110},
-              {from:100001, to:9999999, slab:'Diamond Slab', rate:120}]},
+              {from:50000, to:100000, slab:'Gold Slab', rate:110},
+              {from:100000, to:9999999, slab:'Diamond Slab', rate:120}]},
 
       {key:'healthInsurance', label:'Health insurance', kind:'money', order:7,
        baseline:{of:'fixed', value:10000, note:'Fresh GIP/HIP'},
        payout:'perThousandExcess', rateNote:'Per Rs 1000 excess premium',
        bands:[{from:10000, to:30000, slab:'Silver Slab', rate:50},
-              {from:30001, to:100000, slab:'Gold Slab', rate:60},
-              {from:100001, to:9999999, slab:'Diamond Slab', rate:70}]},
+              {from:30000, to:100000, slab:'Gold Slab', rate:60},
+              {from:100000, to:9999999, slab:'Diamond Slab', rate:70}]},
     ],
     /* Which sub-categories of the insurance section feed streams 6 and
        7. The workbook does this with SUMIF on the Sub Category column
@@ -93040,8 +93068,8 @@ const INCENTIVE_QUERIES = [
    detail:'REIS works the Net Sales and Fresh SIP qualifiers out from the person’s own pay '
      + '(M8 = 3,60,000). The Slabs sheet builds its bands from a CTC of its own (C6 = 4,00,000). '
      + 'So on the sample sheet somebody qualifies at 18,00,000 of net credit but the lowest slab '
-     + 'does not start until 20,00,000 — and the workbook’s own example sheet lands at '
-     + '19,00,000, inside that gap. Kept as the workbook has it; switchable to the person’s '
+     + 'does not start until 20,00,000: anything from 18,00,001 to 19,99,999 qualifies and pays '
+     + 'nothing. Kept as the workbook has it; switchable to the person’s '
      + 'own CTC in Setup.'},
   {id:'deadBand', title:'Qualified but below the lowest slab pays nothing',
    detail:'A stream whose credit clears the baseline but falls under the first band has no slab '
@@ -93055,8 +93083,8 @@ const INCENTIVE_QUERIES = [
      + 'its line and then counted by nothing. Kept as the workbook has it; the sub-categories each '
      + 'stream counts are configurable in Setup.'},
   {id:'premiumTotal', title:'The insurance TOTAL cell over-counts',
-   detail:'REIS!M90 is SUM(M66:M88), which reaches up past the premium column into the New Client '
-     + 'Acquisition block and adds its counts to the premium total — 107,008 where the premiums '
+   detail:'Sheet1!M82 is SUM(M58:M80), which reaches up past the premium column into the New Client '
+     + 'Acquisition block and adds its counts to the premium total — 107,013 where the premiums '
      + 'are 107,000. Nothing downstream reads that cell, so no payout was ever affected. BOSS totals '
      + 'the premiums only.'},
   {id:'pointValue', title:'Nothing says what a non-sales point is worth',
@@ -93077,6 +93105,12 @@ function incentiveConfig(){
   ['productCredit','insuranceCredit','sourceCredit','meetingCredit','streams','lifeSubs','healthSubs']
     .forEach(k=>{ if(!Array.isArray(c[k]) || !c[k].length) c[k] = d[k]; });
   if(!Array.isArray(c.tasks)) c.tasks = [];
+  /* A grid saved under Ver 2 keeps every stream somebody edited and
+     moves the rest to the current workbook's bands and rates. */
+  if(c.streams !== d.streams && c.source !== d.source){
+    c.streams = c.streams.map(st=>incIsVer2Stream(st) ? (d.streams.find(x=>x.key === st.key) || st) : st);
+  }
+  c.source = d.source;
   return c;
 }
 
@@ -93715,13 +93749,20 @@ function incResultHtml(sheet, result){
         <td class="small-note" style="margin:0">${esc(incWorkingText(r))}</td>
         <td class="se-r"><b>${money(r.incentive)}</b></td>
       </tr>`).join('')}
-      <tr><td colspan="6" style="text-align:right"><b>Total incentive for ${esc(sheet.month)}</b></td>
+      <tr><td colspan="6" style="text-align:right"><b>${result.total > 0 ? 'Congratulations! Your incentive for ' : 'Total incentive for '}${esc(incMonthLabel(sheet.month))}</b></td>
         <td class="se-r"><b style="font-size:15px">${money(result.total)}</b></td></tr>
     </tbody></table></div>
     <div class="small-note">Slab bands are built from ${result.slabBase === 'individual'
       ? 'this person’s own CTC' : 'the grid’s CTC of ' + money(result.slabCtc)}, which is how the
       workbook does it. ${result.slabBase === 'individual' ? '' : 'Switchable in Setup › Incentive Grid.'}</div>
   </div>`;
+}
+
+/* "2026-11" → "Nov-2026", the way the workbook's TEXT(T5,"mmm-yyyy") prints it. */
+function incMonthLabel(m){
+  const x = /^(\d{4})-(\d{2})$/.exec(String(m || ''));
+  if(!x) return String(m || '');
+  return ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][Number(x[2]) - 1] + '-' + x[1];
 }
 
 /* The non-sales half of the screen: the tasks that applied, what each

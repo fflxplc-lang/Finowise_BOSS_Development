@@ -3,17 +3,18 @@
    The Incentive module held the wiring and said so in as many words:
    "No formula, payout rule, target, slab or eligibility condition has
    been created, because none has been supplied." One has now been
-   supplied — "RE Incentive Template - Ver 2", three sheets of it — and
-   this is the proof that what BOSS computes is what that workbook
-   computes, not something near it.
+   supplied — "RE Incentive Template", 02-12-2026, three sheets of it
+   (it replaced Ver 2: calls now start at 150, and every band starts AT
+   its From figure) — and this is the proof that what BOSS computes is
+   what that workbook computes, not something near it.
 
    The sample below is the workbook's own filled-in month, line for
    line: three investment lines, two SIP lines, three insurance lines,
-   the three counted summaries, a CTC of 3,60,000 and an August month.
-   Every figure asserted here was read off a cell of REIS — the three
+   the three counted summaries, a CTC of 3,60,000 and November 2026.
+   Every figure asserted here was read off a cell of Sheet1 — the three
    multipliers on each line, the two totals under each section, the
    seven net credits, the seven slabs, the seven rates, the seven
-   payouts, and the 36,000 at the bottom.
+   payouts, and the 20,092.50 at the bottom (R114).
 
    Then the edges, because a payout argument is always about an edge:
    the exact baseline, the exact band floors, a stream that qualifies
@@ -21,20 +22,21 @@
    the firm's list. */
 const {suite} = require('../lib/harness');
 
-/* REIS, filled in exactly as the workbook ships it. */
+/* Sheet1, filled in exactly as the workbook ships it. */
 const SAMPLE = {
-  id:'INC-SAMPLE', userId:'', month:'2026-08', kind:'sales',
+  id:'INC-SAMPLE', userId:'', month:'2026-11', kind:'sales',
   annualCtc:360000, branch:'', designation:'', status:'Draft',
   netSalesRows:[
-    {cat:'Mutual Fund',   sub:'Equity',          source:'Self',    meeting:'Independent meeting ', amount:4500000},
+    {cat:'Mutual Fund',   sub:'Equity',          source:'Self',    meeting:'Independent meeting ', amount:400000},
     {cat:'Mutual Fund',   sub:'Hybrid',          source:'Company', meeting:'Independent meeting ', amount:875000},
     {cat:'Direct Equity', sub:'Stocks Advisory', source:'Self',    meeting:'Independent meeting ', amount:600000}],
   sipRows:[
     {cat:'Mutual Fund', sub:'Equity', source:'Self',    meeting:'Independent meeting ', amount:124000},
-    {cat:'Mutual Fund', sub:'Equity', source:'Company', meeting:'Independent meeting ', amount:100000}],
+    {cat:'Mutual Fund', sub:'Equity', source:'Company', meeting:'Joint Meeting alongwith Senior', amount:100000}],
   meetingRows:[{label:'Individual', n:13}, {label:'Joint Meeting alongwith Senior', n:18},
                {label:'Joint Meeting alongwith Colleague with Support Role', n:3}],
-  clientRows:[{label:'Reference by existing Client', n:4}],
+  clientRows:[{label:'Reference by existing Client', n:4}, {label:'FWP / IAP', n:3},
+              {label:'Social Media', n:5}, {label:'Website', n:1}],
   callRows:[{label:'Incoming', n:180}, {label:'Outgoing', n:200}],
   insuranceRows:[
     {cat:'Life',   sub:'Term Plan', source:'Company', meeting:'Independent meeting ',          amount:38000},
@@ -55,10 +57,10 @@ suite(async t => {
               ins: out.sections.insurance.map(say),
               bad: out.problems.length};
     }, SAMPLE);
-    /* REIS O/R/T/V/X on rows 25, 27, 29 — 54, 56 — 80, 82, 84. */
+    /* Sheet1 O/R/T/V/X on rows 17, 19, 21 — 46, 48 — 72, 74, 76. */
     const want = {
-      inv: ['1/1.25/1/1.25/5625000', '1/1/1/1/875000', '1/1.25/1/1.25/750000'],
-      sip: ['1/1.25/1/1.25/155000', '1/1/1/1/100000'],
+      inv: ['1/1.25/1/1.25/500000', '1/1/1/1/875000', '1/1.25/1/1.25/750000'],
+      sip: ['1/1.25/1/1.25/155000', '1/1/0.25/0.25/25000'],
       ins: ['1/1/1/1/38000', '1/1/0.25/0.25/11250', '1/1/1/1/24000'],
     };
     ['inv','sip','ins'].forEach(k=>{
@@ -66,7 +68,7 @@ suite(async t => {
         throw new Error(k + ' reads ' + r[k].join(' | ') + '\n  want ' + want[k].join(' | '));
     });
     if(r.bad) throw new Error(r.bad + ' line(s) failed to look up');
-    return 'eight lines, every PCW, LSW, MW, multiplier and credit matching REIS';
+    return 'eight lines, every PCW, LSW, MW, multiplier and credit matching Sheet1';
   });
 
   await t.step('the TOTAL under each section', async () => {
@@ -77,21 +79,21 @@ suite(async t => {
               premium:o.premiumTotal,
               life:o.credits.lifeInsurance, health:o.credits.healthInsurance};
     }, SAMPLE);
-    const want = {invA:5975000, invC:7250000, sipA:224000, sipC:255000,
+    const want = {invA:1875000, invC:2125000, sipA:224000, sipC:180000,
                   premium:107000, life:49250, health:24000};
     Object.keys(want).forEach(k=>{
       if(Math.round(r[k]) !== want[k])
         throw new Error(k + ' is ' + r[k] + ', the workbook says ' + want[k]);
     });
-    return 'M47 5,975,000 · X47 7,250,000 · M62 224,000 · X62 255,000 · X90 49,250 · X92 24,000';
+    return 'M39 18,75,000 · X39 21,25,000 · M54 2,24,000 · X54 1,80,000 · X82 49,250 · X84 24,000';
   });
 
-  await t.step('and the premium total leaves out what REIS!M90 wrongly adds', async () => {
+  await t.step('and the premium total leaves out what Sheet1!M82 wrongly adds', async () => {
     const r = await t.eval((sheet)=>({p: incCalculate(sheet).premiumTotal}), SAMPLE);
     if(r.p !== 107000) throw new Error('the premium total is ' + r.p);
-    /* M90 is SUM(M66:M88), which reaches up into the New Client block
-       and makes it 107,008. Nothing downstream reads it. */
-    return '107,000, not the 107,008 the workbook’s own cell prints';
+    /* M82 is SUM(M58:M80), which reaches up into the New Client block
+       and makes it 107,013. Nothing downstream reads it. */
+    return '107,000, not the 107,013 the workbook’s own cell prints';
   });
 
   t.section('the seven streams');
@@ -101,11 +103,11 @@ suite(async t => {
       [s.key, Math.round(s.baseline), Math.round(s.credit), s.slab, s.rate,
        Math.round(s.incentive)].join('|')), SAMPLE);
     const want = [
-      'netSales|1800000|7250000|Diamond Slab|0.0025|18125',
-      'freshSip|60000|255000|Diamond Slab|60|11700',
+      'netSales|1800000|2125000|Silver Slab|0.0015|3188',
+      'freshSip|60000|180000|Gold Slab|50|6000',
       'meetings|25|34|Silver Slab|100|900',
-      'newClients|5|4|Not Qualified|0|0',
-      'callLogs|250|380|Silver Slab|5|650',
+      'newClients|5|13|Gold Slab|500|4000',
+      'callLogs|150|380|Gold Slab|6|1380',
       'lifeInsurance|10000|49250|Silver Slab|100|3925',
       'healthInsurance|10000|24000|Silver Slab|50|700'];
     r.forEach((got, i)=>{ if(got !== want[i])
@@ -113,11 +115,47 @@ suite(async t => {
     return r.length + ' streams, every slab and rate off the Slabs sheet';
   });
 
-  await t.step('and they add up to the 36,000 the workbook prints', async () => {
+  await t.step('and they add up to the 20,092.50 the workbook prints', async () => {
     const r = await t.eval((sheet)=>({total: incCalculate(sheet).total}), SAMPLE);
-    if(Math.round(r.total) !== 36000)
-      throw new Error('BOSS makes it ' + r.total + '; REIS!R123 says 36,000');
-    return '₹36,000 — REIS!R123 to the rupee';
+    if(Math.abs(r.total - 20092.5) > 0.001)
+      throw new Error('BOSS makes it ' + r.total + '; Sheet1!R114 says 20,092.50');
+    return '₹20,092.50 — Sheet1!R114 to the paisa';
+  });
+
+  await t.step('each band starts at its own figure: 300 calls, 40 meetings, 15 clients', async () => {
+    const r = await t.eval((sheet)=>{
+      const at = (key, rows) => { const s = JSON.parse(JSON.stringify(sheet)); s[key] = rows;
+        const k = {callRows:'callLogs', meetingRows:'meetings', clientRows:'newClients'}[key];
+        return incCalculate(s).streams.find(x=>x.key === k).slab; };
+      return [at('callRows', [{n:299}]), at('callRows', [{n:300}]), at('callRows', [{n:500}]),
+              at('meetingRows', [{n:39}]), at('meetingRows', [{n:40}]), at('meetingRows', [{n:75}]),
+              at('clientRows', [{n:10}]), at('clientRows', [{n:11}]), at('clientRows', [{n:15}])];
+    }, SAMPLE);
+    const want = ['Silver Slab','Gold Slab','Diamond Slab','Silver Slab','Gold Slab','Diamond Slab',
+                  'Silver Slab','Gold Slab','Diamond Slab'];
+    if(r.join(' | ') !== want.join(' | ')) throw new Error(r.join(' | '));
+    return '299 Silver · 300 Gold · 500 Diamond calls; 40 / 75 meetings; 11 / 15 clients';
+  });
+
+  await t.step('a grid saved under Ver 2 moves to 02-12-2026, and an edited stream stays as edited', async () => {
+    const r = await t.eval(()=>{
+      const was = DB.config.incentive;
+      const d = defaultIncentiveConfig();
+      const ver2 = JSON.parse(JSON.stringify(d.streams)).map(st=>{
+        const v = INCENTIVE_STREAMS_VER2[st.key];
+        st.baseline = Object.assign({}, st.baseline, v.baseline);
+        st.bands = st.bands.map((b, i)=>Object.assign({}, b, {from:v.bands[i][0], to:v.bands[i][1], rate:v.rates[i]}));
+        return st; });
+      ver2.find(x=>x.key === 'meetings').bands[0].rate = 999;   /* somebody's own edit */
+      DB.config.incentive = Object.assign({}, was, {source:'RE Incentive Template - Ver 2', streams:ver2});
+      const c = incentiveConfig();
+      DB.config.incentive = was;
+      const calls = c.streams.find(x=>x.key === 'callLogs'), meet = c.streams.find(x=>x.key === 'meetings');
+      return {calls: calls.baseline.value, callFloor: calls.bands[1].from, meetRate: meet.bands[0].rate, src: c.source};
+    });
+    if(r.calls !== 150 || r.callFloor !== 300) throw new Error('Ver 2 calls not moved: ' + JSON.stringify(r));
+    if(r.meetRate !== 999) throw new Error('an edited stream was overwritten: ' + JSON.stringify(r));
+    return 'calls now 150 / 300; the edited Meetings rate kept at 999';
   });
 
   t.section('the edges a payout gets argued over');
@@ -146,20 +184,19 @@ suite(async t => {
           meeting:'Independent meeting ', amount:n}];
         const row = incCalculate(s).streams.find(x=>x.key === 'netSales');
         return row.slab + '@' + Math.round(row.rate * 10000) / 10000; };
-      return [1999999, 2000000, 2800000, 2800001, 4000000, 4000001].map(at);
+      return [1999999, 2000000, 2799999, 2800000, 3999999, 4000000].map(at);
     }, SAMPLE);
     const want = ['No Slab@0', 'Silver Slab@0.0015', 'Silver Slab@0.0015',
                   'Gold Slab@0.002', 'Gold Slab@0.002', 'Diamond Slab@0.0025'];
     if(r.join(' ') !== want.join(' '))
       throw new Error('the bands read ' + r.join(' ') + '\n            want ' + want.join(' '));
-    return '2,000,000 → Silver · 2,800,001 → Gold · 4,000,001 → Diamond, and nothing below the floor';
+    return '2,000,000 → Silver · 2,800,000 → Gold · 4,000,000 → Diamond, and nothing below the floor';
   });
 
   await t.step('qualified but under the lowest slab is said plainly, and pays nothing', async () => {
-    /* The workbook's own Sheet1 example lands here: net credit
-       19,00,000 clears a baseline of 18,00,000 but the first band does
-       not start until 20,00,000. REIS returns the header row and then
-       #N/A. BOSS says what happened. */
+    /* Net credit 19,00,000 clears a baseline of 18,00,000 but the
+       first band does not start until 20,00,000. The workbook returns
+       the header row and then #N/A. BOSS says what happened. */
     const r = await t.eval((sheet)=>{
       const s = JSON.parse(JSON.stringify(sheet));
       s.netSalesRows = [{cat:'Mutual Fund', sub:'Equity', source:'Company',
@@ -201,7 +238,7 @@ suite(async t => {
       return {credit: o.totals.investment.credit, dropped: o.totals.investment.dropped,
               problems: o.problems.length, why: (o.problems[0] || {}).why || []};
     }, SAMPLE);
-    if(Math.round(r.credit) !== 7250000)
+    if(Math.round(r.credit) !== 2125000)
       throw new Error('the unknown line reached the total: ' + r.credit);
     if(r.dropped !== 1 || r.problems !== 1) throw new Error('it was not reported');
     if(!/Crypto/.test(r.why.join(' '))) throw new Error('and the reason does not name it: ' + r.why.join('; '));
