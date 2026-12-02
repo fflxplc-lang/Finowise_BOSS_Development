@@ -343,11 +343,16 @@ def compare(ents, quotes, sheet, ctx, lang):
             if not f:
                 return '—'
             rec = f['rec']
-            return {'cat': f['cat'] or '—', 'rec': rec['text'], 'good': '%d of 5' % rec['good5'], 'bottom': '%d of 3' % rec['bottom3'],
+            cn = rec.get('counts') or {}
+            return {'cat': f['cat'] or '—', 'rec': rec.get('text_full') or rec['text'], 'good': '%d of 5' % rec['good5'], 'bottom': '%d of 3' % rec['bottom3'],
+                    'all': ('Top %d · Upper Mid %d · Lower Mid %d · Bottom %d (of %d)' % (cn.get('Top', 0), cn.get('Upper Mid', 0), cn.get('Lower Mid', 0), cn.get('Bottom', 0), rec['ranked'])) if cn else '—',
+                    'group': ('%d schemes' % rec['peers']) if rec.get('peers') else '—',
                     'aum': '₹%s Cr' % '{:,.0f}'.format(f['row']['aum']) if f['row'].get('aum') else '—',
                     'verdict': verdict_of(e)[0], 'peer': (f['peer'][0]['name'] if f['peer'] else '—'),
                     'suits': '; '.join(D.in_basket(f['row']['name'])[:3]) or 'not in the firm’s basket'}[k]
-        for lab, k in (('Category', 'cat'), ('Quartile record (last 5)', 'rec'), ('Top / Upper Mid', 'good'), ('Bottom quartile (last 3)', 'bottom'),
+        span = next((e['fund']['rec'].get('span') for e in funds if e.get('fund') and e['fund']['rec'].get('span')), '')
+        for lab, k in (('Category', 'cat'), ('Peer group', 'group'), ('Quartile record (last 5)', 'rec'), ('Top / Upper Mid', 'good'), ('Bottom quartile (last 3)', 'bottom'),
+                       ('All ranked years (%s)' % span if span else 'All ranked years', 'all'),
                        ('AUM', 'aum'), ('Firm verdict', 'verdict'), ('Best peer in category', 'peer'), ('In the firm’s basket for', 'suits')):
             out.append('| %s | %s |' % (lab, ' | '.join(fx(e, k) for e in funds)))
         mets = {e['key']: MF.metrics((quotes.get(e['key']) or {}).get('history')) for e in funds}
@@ -406,7 +411,13 @@ def fund_deepdive(ent, fd, peer, peer_fd, ctx, sheet, lang):
         out += ['', 'NAV and returns could not be fetched just now%s.' % ((' (' + fd['error'] + ')') if fd and fd.get('error') else '')]
     act, why = verdict_of(ent)
     basket = D.in_basket(r['name'])
-    out += ['', '**Quartile record (last 5 years):** %s — Top / Upper Mid in %d of 5, Bottom in %d of the last 3.' % (rec['text'], rec['good5'], rec['bottom3']),
+    cn = rec.get('counts') or {}
+    out += ['', '**Quartile record (last 5 years):** %s — Top / Upper Mid in %d of 5, Bottom in %d of the last 3.' % (rec.get('text_full') or rec['text'], rec['good5'], rec['bottom3'])]
+    if rec.get('history'):
+        out += ['**Full record (%s):** %s — Top %d · Upper Mid %d · Lower Mid %d · Bottom %d of %d ranked year(s).'
+                % (rec['span'], rec['history'], cn.get('Top', 0), cn.get('Upper Mid', 0), cn.get('Lower Mid', 0), cn.get('Bottom', 0), rec['ranked']),
+                '**Peer group:** %s — %d schemes in the firm’s sheet, %d ranked in %s.' % (f['cat'] or 'its section', rec['peers'], rec['peers_latest'], rec['years'][-1])]
+    out += [
             '**Firm verdict: %s** — %s' % (act, why),
             '**In the firm’s basket for:** %s' % ('; '.join(basket[:4]) if basket else 'none — not one of the firm’s basket funds'),
             '_%s_' % f['source']]

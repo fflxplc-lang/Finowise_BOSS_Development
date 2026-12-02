@@ -110,6 +110,40 @@ class ResearchTest(unittest.TestCase):
         self.assertIsNone(BAD.search(json.dumps(a)))
         self.assertTrue(any(x['label'].startswith('⚖️ Compare with top peer') for x in a['actions']))
 
+    def test_indicator_words_are_never_a_stock(self):
+        # "price, RSI, 50/200 DMA aur valuation" around a name: one deep-dive of that stock, and "DMA" is never looked up
+        a, need = self.ask('TCS ka price, RSI, 50/200 DMA aur valuation batao')
+        self.assertEqual(need, [{'key': 'TCS', 'symbol': 'TCS.NS', 'query': None}])
+        self.assertTrue(a['handled'])
+        self.assertEqual(a['mode'], 'deepdive')
+        self.assertEqual([e['key'] for e in a['entities']], ['TCS'])
+        self.assertIn('**🔎 Tata Consultancy Services Ltd (TCS)**', a['answer'])
+        self.assertNotRegex(a['answer'], r'DMART|Avenue Supermarts')
+        a2, need2 = self.ask('HDFC Bank ka 20 EMA, MACD aur P/E batao')
+        self.assertEqual([n['key'] for n in need2], ['HDFCBANK'])
+        for q in ('Infosys ka 50 DMA', 'ICICI Bank ka 200 DMA aur RSI kya hai'):
+            self.assertNotIn('DMA', router._clean_frag(q).upper().split())
+
+    def test_quartile_sheet_is_intact(self):
+        from ria_engine import reference
+        q = reference.quartiles()
+        self.assertEqual(len(q.rows), 1968)
+        self.assertEqual(len(q.by_sec), 67)
+        self.assertEqual((q.years[0], q.years[-1], q.latest), (2013, 2023, '2023 YTD'))
+        self.assertIn('1,968 schemes in 67 peer groups', q.source)
+
+    def test_fund_research_shows_the_full_quartile_record(self):
+        a, _ = self.ask('Parag Parikh Flexi Cap Fund kaisa hai', quotes={})
+        t = a['answer']
+        self.assertIn('**Quartile record (last 5 years):** 2019 Top · 2020 Top · 2021 Top · 2022 Bottom · 2023 YTD Bottom', t)
+        self.assertIn('**Full record (2013 – 2023 YTD):** 2013 — · 2014 Lower Mid · 2015 Top · 2016 Lower Mid · 2017 Bottom · 2018 Top · 2019 Top · 2020 Top · 2021 Top · 2022 Bottom · 2023 YTD Bottom'
+                      ' — Top 5 · Upper Mid 0 · Lower Mid 2 · Bottom 3 of 10 ranked year(s).', t)
+        self.assertRegex(t, r'\*\*Peer group:\*\* Flexi cap — \d+ schemes in the firm’s sheet, \d+ ranked in 2023 YTD\.')
+        b, _ = self.ask('Parag Parikh Flexi Cap vs HDFC Flexi Cap', quotes={})
+        self.assertIn('| All ranked years (2013 – 2023 YTD) | Top 5 · Upper Mid 0 · Lower Mid 2 · Bottom 3 (of 10) | Top 1 · Upper Mid 4 · Lower Mid 2 · Bottom 3 (of 10) |', b['answer'])
+        self.assertIn('2021 Upper Mid', b['answer'])                       # the sheet's words, not "UM"
+        self.assertNotRegex(b['answer'], r'\b(UM|LM)\b')
+
     def test_scores_match_the_demat_rule(self):
         sheet = D.Sheet(SHEET)
         s = D.scores(sheet.by_nse['HDFCBANK'])
