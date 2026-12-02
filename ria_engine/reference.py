@@ -27,6 +27,7 @@ Q_EXPAND = [(r'\badvtg\b|\badvg\b', 'advantage'), (r'\bcorp\b', 'corporate'), (r
             (r'\binfra\b', 'infrastructure'), (r'\bbluechip\b|\bblue chip\b', 'large cap'), (r'\bsav\b', 'savings'), (r'\bst\b', 'short term'),
             (r'\bmidcap\b', 'mid cap'), (r'\bsmallcap\b', 'small cap'), (r'\blargecap\b', 'large cap')]
 Q_SHORT = ['—', 'Top', 'UM', 'LM', 'Bottom']
+Q_FULL = ['not ranked', 'Top', 'Upper Mid', 'Lower Mid', 'Bottom']          # the sheet's own words, for research answers
 
 
 def lexi_tokens(name):
@@ -118,7 +119,13 @@ class Quartiles:
         yrs = [self.year(n - 5 + i) for i in range(len(last5))]
         return {'last5': last5, 'last3': last3, 'ranked': len([x for x in r['ranks'] if x]), 'latest': r['ranks'][n - 1] if r['ranks'] else 0,
                 'good5': len([x for x in last5 if x in (1, 2)]), 'bottom3': len([x for x in last3 if x == 4]), 'weak3': len([x for x in last3 if x in (3, 4)]),
-                'text': ' · '.join(yrs[i] + ' ' + Q_SHORT[x] for i, x in enumerate(last5)), 'years': yrs}
+                'text': ' · '.join(yrs[i] + ' ' + Q_SHORT[x] for i, x in enumerate(last5)), 'years': yrs,
+                'text_full': ' · '.join(yrs[i] + ' ' + Q_FULL[x] for i, x in enumerate(last5)),
+                # every year of the sheet (2013 – 2023 YTD), in the sheet's words, and how often each quartile came up
+                'history': ' · '.join(self.year(i) + ' ' + (Q_FULL[x] if x else '—') for i, x in enumerate(r['ranks'])),
+                'counts': {Q_FULL[k]: len([x for x in r['ranks'] if x == k]) for k in (1, 2, 3, 4)},
+                'span': '%s – %s' % (self.year(0), self.year(n - 1)) if n else '',
+                'peers': len(self.by_sec.get(r['sec'], [])), 'peers_latest': len([x for x in self.by_sec.get(r['sec'], []) if x['ranks'] and x['ranks'][-1]])}
 
     def best_of(self, sec, except_name=None):
         lst = []
