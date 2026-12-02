@@ -31912,7 +31912,7 @@ function openQueryForm(id, clientId){
   const q = id ? DB.queries.find(x=>x.id===id)
               : {status:queryStatuses()[0], priority:'Medium', raisedBy:'Team', clientId: clientId||''};
   const sel = (fid, list, cur) => `<select id="${fid}">${list.map(o=>`<option value="${esc(o)}" ${o===cur?'selected':''}>${esc(o)}</option>`).join('')}</select>`;
-  const clients = visibleRecords(DB.clients.filter(c=>!c.deletedAt), c=>c.rmName, c=>c.branch);
+  const clients = visibleRecords(DB.clients.filter(c=>!c.deletedAt), clientOwners, c=>c.branch);
   openModal(id? 'Edit Ticket' : 'Raise a Ticket', `
     <div class="field"><label>Client</label>
       ${pickFieldHtml('f_qClient', clients.map(c=>({value:c.id, label: clientName(c.id)}))
@@ -36414,20 +36414,35 @@ function sortRows(rows, tableKey, cols){
     return sx.localeCompare(sy, undefined, {numeric:true, sensitivity:'base'}) * st.dir;
   });
 }
+/* A record can be mapped to more than one person — a client has an RM,
+   and may also name a Relationship Member and an Operations Member — so
+   an owner function may hand back a list. Anybody on it is an owner. */
+function ownersOf(ownerFn, r){
+  const o = ownerFn(r);
+  return Array.isArray(o) ? o.filter(Boolean) : (o ? [o] : []);
+}
+/* Everybody a client is mapped to. */
+function clientOwners(c){
+  if(!c) return [];
+  return [c.rmName, c.relationshipMember, c.operationsMember].filter(Boolean);
+}
 function visibleRecords(list, ownerFn, branchFn){
   const u = me();
   if(!u) return [];
   const notDeleted = list.filter(r=>!r.deletedAt);
   if(isAdmin(u) || u.scope==='all') return notDeleted;
-  if(u.scope==='branch') return notDeleted.filter(r=>branchFn(r)===u.branch);
+  /* Branch scope widens what somebody sees; it never takes away what is
+     theirs. A client mapped to them sitting in another branch, or in no
+     branch, is still theirs. */
+  if(u.scope==='branch') return notDeleted.filter(r=>branchFn(r)===u.branch || ownersOf(ownerFn, r).indexOf(u.id) >= 0);
   if(u.scope==='team') {
     // Real ID-based reporting chain (parentUserId), not name-matching — this is what makes an
     // arbitrary-depth chain actually work for visibility: a manager sees their reports' records
     // AND their reports' reports', not just direct reports.
     const teamIds = new Set([u.id, ...userDescendants(u.id).map(t=>t.id)]);
-    return notDeleted.filter(r=>teamIds.has(ownerFn(r)));
+    return notDeleted.filter(r=>ownersOf(ownerFn, r).some(id=>teamIds.has(id)));
   }
-  return notDeleted.filter(r=>ownerFn(r)===u.id); // 'own' (default)
+  return notDeleted.filter(r=>ownersOf(ownerFn, r).indexOf(u.id) >= 0); // 'own' (default)
 }
 /* =====================================================================
    THE RECORD DOOR — the same rule, in front of a record opened by id
@@ -36458,9 +36473,9 @@ const RECORD_DOORS = {
   LMS: {perm:'LMS', noun:'lead', back:'lms', find:id=>DB.leads.find(x=>x.id===id),
         owner:l=>l.assignedTo, branch:l=>l.branch},
   CMS: {perm:'CMS', noun:'client', back:'cms', find:id=>DB.clients.find(x=>x.id===id),
-        owner:c=>c.rmName, branch:c=>c.branch},
+        owner:c=>clientOwners(c), branch:c=>c.branch},
   RMS: {perm:'RMS', noun:'review', back:'rms', find:id=>DB.reviews.find(x=>x.id===id),
-        owner:r=>r.assignTo || doorClient(r.clientId).rmName,
+        owner:r=>[r.assignTo].concat(clientOwners(doorClient(r.clientId))),
         branch:r=>r.branch || doorClient(r.clientId).branch},
   DST: {perm:'DST', noun:'task', back:'dst', find:id=>DB.tasks.find(x=>x.id===id),
         owner:t=>listOwnerOf(t, TASK_OWNER_FIELDS), branch:t=>listBranchOf(t, TASK_OWNER_FIELDS)},
@@ -39885,7 +39900,7 @@ function mdTxns(){
                               t=>(DB.clients.find(c=>c.id===t.clientId)||{}).branch);
 }
 function mdClients(){
-  return visibleRecords(DB.clients.filter(c=>!c.deletedAt), c=>c.rmName, c=>c.branch);
+  return visibleRecords(DB.clients.filter(c=>!c.deletedAt), clientOwners, c=>c.branch);
 }
 function mdSigned(t){ return BookAum.signed(t); }   /* public/book-aum.js */
 
@@ -44662,10 +44677,10 @@ async function saveLead(id){
    CMS
    ===================================================================== */
 function viewCMS(){
-  const all = visibleRecords(DB.clients, c=>c.rmName, c=>c.branch);
+  const all = visibleRecords(DB.clients, clientOwners, c=>c.branch);
   window._cmsChip = window._cmsChip || '';
   let rows = applyBranchTab(all, '_cmsBranch', c=>c.branch, '_cmsTeam', c=>c.rmName);
-  if(window._cmsChip==='mine') rows = rows.filter(c=>c.rmName===currentUser);
+  if(window._cmsChip==='mine') rows = rows.filter(c=>clientOwners(c).indexOf(currentUser) >= 0);
   if(window._cmsChip==='unassigned') rows = rows.filter(c=>!c.rmName);
   rows = applyStageFilter('CMS', rows).filter(c=>matchesSearch(window._cmsSearch, c, {
     category:c=>c.clientCategory, rm:c=>teamName(c.rmName), branch:c=>c.branch,
@@ -46622,7 +46637,7 @@ function viewRMS(){
   // A review belongs to a client, so its owner and branch are the client's —
   // that is what the visibility scope and the branch tabs read.
   const clientOf = r => DB.clients.find(c=>c.id===r.clientId) || {};
-  const all = visibleRecords(DB.reviews, r=>r.assignTo || clientOf(r).rmName, r=>clientOf(r).branch);
+  const all = visibleRecords(DB.reviews, r=>[r.assignTo].concat(clientOwners(clientOf(r))), r=>clientOf(r).branch);
   window._rmsChip = window._rmsChip || '';
   window._rmsSort = window._rmsSort || 'due';
   let rows = applyBranchTab(all, '_rmsBranch', r=>clientOf(r).branch, '_rmsTeam', r=>r.assignTo || clientOf(r).rmName);
@@ -50726,7 +50741,7 @@ function openCallForm(id){
                   status: callScheduledStatus(),
                   callDate:new Date().toISOString().slice(0,10)};
   window._callWho = c ? (c.clientId? 'client:'+c.clientId : c.leadId? 'lead:'+c.leadId : '') : (window._callPrefill||'');
-  const clients = visibleRecords(DB.clients, x=>x.rmName, x=>x.branch);
+  const clients = visibleRecords(DB.clients, clientOwners, x=>x.branch);
   const leads = visibleRecords(DB.leads, x=>x.assignedTo, x=>x.branch);
   openModal(id? 'Edit Call' : 'Log a Call', `
     <div class="field"><label>Subject <span class="req">*</span></label>
@@ -51698,7 +51713,7 @@ function arcMonthView(rows){
   `;
 }
 function openArcPickClient(){
-  const clients = visibleRecords(DB.clients, c=>c.rmName, c=>c.branch);
+  const clients = visibleRecords(DB.clients, clientOwners, c=>c.branch);
   openModal('Schedule a Review', `
     <div class="field"><label>Client <span class="req">*</span></label>
       ${pickFieldHtml('f_arcClient', clients.map(c=>({value:c.id,
@@ -57247,7 +57262,7 @@ function addClientPool(projectId, branch){
   const p = DB.projects.find(x=>x.id===projectId) || {};
   const already = new Set(DB.projectClients.filter(r=>r.projectId===projectId && !r.deletedAt).map(r=>r.clientId));
   const scope = branch || p.branch || '';
-  return visibleRecords(DB.clients, c=>c.rmName, c=>c.branch)
+  return visibleRecords(DB.clients, clientOwners, c=>c.branch)
     .filter(c=>!already.has(c.id))
     .filter(c=>!scope || (c.branch||'')===scope);
 }
@@ -61908,7 +61923,7 @@ function bossAskAbout(clientId){
 /* Whose client it is, as every CMS screen and the record door read it: the RM.
    RIA AI used assignedTo here, which imported clients leave blank, so an RM on
    "own" or "team" scope could open a client's page and RIA AI could not see it. */
-const CMS_CLIENT_OWNER = c => c.rmName;
+const CMS_CLIENT_OWNER = c => clientOwners(c);
 function bossCanSeeClient(c){
   if(!c || c.deletedAt || !can('CMS','view')) return false;
   return visibleRecords([c], CMS_CLIENT_OWNER, r=>r.branch).length === 1;
@@ -69738,7 +69753,7 @@ function iseqCoverageHtml(){
   // "Every client" meant every client in the firm, on a panel an executive
   // could open. It is the CMS list in another shape, so it reads through the
   // same rule the CMS list reads through, and says whose book it is counting.
-  const clients = visibleRecords(DB.clients.filter(c=>!c.deletedAt), c=>c.rmName, c=>c.branch);
+  const clients = visibleRecords(DB.clients.filter(c=>!c.deletedAt), clientOwners, c=>c.branch);
   const whole = isAdmin() || (me()||{}).scope==='all';
   const hasProfile = c=>c.iseqScore!==undefined && c.iseqScore!==null;
   const branches = DB.config.branches.filter(b=>clients.some(c=>c.branch===b));
@@ -70037,7 +70052,7 @@ const REPORT_SECTIONS = [
 
 /* ---- the clients a report works over, with their money on them ----- */
 function repClients(branch){
-  let list = visibleRecords(DB.clients.filter(c=>!c.deletedAt), c=>c.rmName, c=>c.branch);
+  let list = visibleRecords(DB.clients.filter(c=>!c.deletedAt), clientOwners, c=>c.branch);
   if(branch) list = list.filter(c=>(c.branch||'')===branch);
   /* The book, not the ledger: a client whose holdings came in on a
      platform report is as big as that report says, or every report here
@@ -70256,7 +70271,7 @@ function repServicingWorklist(){
    own scope rule: a branch manager's leaderboard is their branch's. */
 
 function repRmLeads(){
-  const clients = visibleRecords(DB.clients.filter(c=>!c.deletedAt), c=>c.rmName, c=>c.branch);
+  const clients = visibleRecords(DB.clients.filter(c=>!c.deletedAt), clientOwners, c=>c.branch);
   const pipeline = visibleRecords(pipelineRecords(), l=>l.owner, l=>l.branch);
   const today = new Date().toISOString().slice(0,10);
   const rows = peopleOpenToMe(activeTeam()).map(t=>{
@@ -70292,7 +70307,7 @@ function repRmLeads(){
 }
 
 function repBranchComparison(){
-  const clients = visibleRecords(DB.clients.filter(c=>!c.deletedAt), c=>c.rmName, c=>c.branch);
+  const clients = visibleRecords(DB.clients.filter(c=>!c.deletedAt), clientOwners, c=>c.branch);
   const pipeline = visibleRecords(pipelineRecords(), l=>l.owner, l=>l.branch);
   const rows = (DB.config.branches||[]).map(b=>{
     const own = clients.filter(c=>c.branch===b);
@@ -87371,7 +87386,7 @@ function viewMailbox(){
     const r = mailRecordOf(m);
     if(!r) return isAdmin();
     return r.kind==='client'
-      ? visibleRecords(DB.clients.filter(c=>c.id===r.id), c=>c.rmName, c=>c.branch).length > 0
+      ? visibleRecords(DB.clients.filter(c=>c.id===r.id), clientOwners, c=>c.branch).length > 0
       : visibleRecords(DB.leads.filter(l=>l.id===r.id), l=>l.assignedTo, l=>l.branch).length > 0;
   });
   const f = window._mailFilters = window._mailFilters || {q:'', status:'', by:'', module:'', from:'', to:''};
@@ -87543,7 +87558,7 @@ function pfPerformanceNote(){
 }
 function viewPortfolioReview(){
   if(!can('CMS','view')) return permissionWall('CMS');
-  const clients = visibleRecords(DB.clients, c=>c.rmName, c=>c.branch);
+  const clients = visibleRecords(DB.clients, clientOwners, c=>c.branch);
   const f = window._pfFilters = window._pfFilters || {q:'', branch:'', rm:''};
   const open = window._pfClient && clients.some(c=>c.id===window._pfClient) ? window._pfClient : '';
   const rows = clients.filter(c=>{
