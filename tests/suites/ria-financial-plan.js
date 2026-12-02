@@ -80,14 +80,17 @@ suite(async t => {
         || a.plan.sections.join() !== '0,1,2,3,4,5,6,7,8,9,10,11,12,13,14') throw new Error(JSON.stringify({engine: a.engine, plan: a.plan && {m: a.plan.members, g: a.plan.goals, s: a.plan.sections}, c: c.slice(0, 600)}));
       const want = [/^\*\*📘 Financial Plan — ZZ Ravi Plan & ZZ Meera Plan\*\* \(DRAFT for advisor review\)/, /\| Goal \| Year \| Future cost \/ corpus \| Starting SIP \(10% step-up\) \| Flat SIP \|/,
         /\| Aarav Higher Education \| 2033 \| ₹[\d,]+ \|/, /\| Retirement \| 2045 \|/, /\*\*Plan A:\*\* ₹[\d,]+ a month/, /Missing \/ bounced instalments — ZZ Meera Plan, Parag Parikh Flexi Cap Fund Regular Growth/,
-        /Stopped SIP — ZZ Ravi Plan, Tata Flexi Cap Reg Gr/, /\*\*Assumed — please confirm:\*\* ZZ Meera Plan: risk profile Moderate/, /\*\*Information still needed:\*\*.*Annual income of ZZ Meera Plan/, /Status: DRAFT for advisor review/];
+        /Stopped SIP — ZZ Ravi Plan, Tata Flexi Cap Reg Gr/, /\*\*Assumed — please confirm:\*\* ZZ Meera Plan: risk profile Moderate/, /\*\*Information still needed:\*\*.*Annual income of ZZ Meera Plan/, /Status: DRAFT for advisor review/,
+        /\n1\. The present ₹9,500 a month is about \d+% of what the goals need .*On the current course \(flat SIPs\): .*lifts these to /, /Retirement must be planned for ZZ Meera Plan’s lifespan/,
+        /₹1\.25 lakh yearly equity LTCG exemption \(₹2,50,000 across 2 PANs\)/, /\*\*Priority actions before the next SIP date \(\d{4}-\d\d-\d\d\):\*\*\n1\. Confirm /, /\n5\. /,
+        /\| \*\*Total\*\* \|/, /roughly double the starting amount/, /Contributions about \d+% equity, \d+% hybrid, \d+% debt, \d+% gold/, /\*\*14 · Risks & Disclosures\*\*/];
       const miss = want.filter(r => !r.test(c));
       if(miss.length) throw new Error('missing ' + miss.join(' ') + '\n' + c.slice(0, 2500));
       if(/Monthly household expenses ₹50,000/.test(a.plan.json)) throw new Error('the 80k expenses were not used');
       if(BAD.test(c) || BAD.test(a.plan.json)) throw new Error('Buy / Sell: ' + ((c + a.plan.json).match(new RegExp('.{50}' + BAD.source + '.{50}')) || [])[0]);
       if([PAN1, PAN2, MOBILE].some(v => (c + a.plan.json).includes(v))) throw new Error('PII came back');
       if(!a.actions.includes('📄 Download Financial Plan (PDF)')) throw new Error('no PDF button: ' + a.actions);
-      return c.split('\n').find(l => /^\*\*Plan A/.test(l)) + ' · ' + (c.match(/\n\| [^\n]+/g) || []).length + ' table rows';
+      return (c.split('\n').find(l => /\*\*Plan A:\*\*/.test(l)) || '').replace(/^\*\*12 · [^*]+\*\* — /, '') + ' · ' + (c.match(/\n\d\. /g) || []).length + ' numbered findings / actions';
     });
 
     await t.step('3. the PDF: the 14 sections, no Buy / Sell, no PAN', async () => {
@@ -96,7 +99,10 @@ suite(async t => {
       const d = await dl, buf = fs.readFileSync(await d.path()), raw = buf.toString('latin1').replace(/\\([0-7]{3})/g, (m, o) => String.fromCharCode(parseInt(o, 8))).replace(/\\([()\\])/g, '$1');
       const words = ['INVESTMENT ANALYSIS & FINANCIAL PLAN', 'DRAFT for advisor review', '1 · Executive Summary', '2 · Family Profile & Planning Assumptions', '3 · Household Snapshot', '4 · SIP & Cash-Flow Review',
         '5 · Performance Review', '6 · Portfolio Analysis', '7 · Advisory Action Playbook', '8 · Tax Planning', '9 · Financial Foundation', '10 · Child / Milestone Goals Plan', '11 · Retirement Plan',
-        '12 · Funding Scenarios', '13 · Action Plan', '14 · Risks & Disclosures', 'Information still needed', 'Assumed'];
+        '12 · Funding Scenarios', '13 · Action Plan', '14 · Risks & Disclosures', 'Information still needed', 'Assumed',
+        'Main findings', 'Priority actions before the next SIP date', 'Seed split', 'Reading the numbers', 'LARGEST HOUSEHOLD POSITIONS', 'Basket additions', 'Combined family capacity',
+        'Clubbing, dividends and the CAS', 'Life insurance (indicative', 'Health insurance (indicative)', 'Estate basics', 'If cash flow is tight', 'Glide path and 3-bucket SWP',
+        'recommended SIPs', 'subtotal', 'Household total', 'emergency fund'];
       const miss = words.filter(w => raw.indexOf(w) < 0);
       if(raw.slice(0, 4) !== '%PDF' || miss.length || !/^Financial_Plan_ZZ_Ravi_Plan_ZZ_Meera_Plan_.*\.pdf$/.test(d.suggestedFilename())) throw new Error('PDF: ' + d.suggestedFilename() + ' missing ' + miss.join(', '));
       const text = raw.replace(/\/[A-Za-z]+/g, ' ');

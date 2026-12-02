@@ -153,6 +153,129 @@ class PlanTest(unittest.TestCase):
         self.assertTrue(acts <= {'Hold', 'Reduce', 'Switch', 'Review'}, acts)
         self.assertEqual(fp.clean('Do not sell or buy now'), 'Do not Redeem or Add now')
 
+    # ---- the advisory depth of the firm's 14-section standard ----
+    def test_summary_findings_are_numbered_and_quantified(self):
+        f, sc = self.p['summary_findings'], self.p['scenarios']
+        self.assertGreaterEqual(len(f), 6)
+        gn = [g['name'] for g in self.p['goals']]
+        flat = ', '.join('%s about %.0f%%' % (n, min(100, v)) for n, v in zip(gn, sc[0]['funded']))
+        step = ', '.join('%s about %.0f%%' % (n, min(100, v)) for n, v in zip(gn, sc[1]['funded']))
+        self.assertIn('On the current course (flat SIPs): ' + flat, f[0])
+        self.assertIn('lifts these to ' + step, f[0])
+        self.assertIn('no extra money on day one', f[0])
+        blob = ' '.join(f)
+        self.assertIn('Retirement must be planned for ZZ Meera Plan’s lifespan: 3 years younger, so the retirement phase runs to 2088 — 43 years, not 40.', blob)
+        self.assertRegex(blob, r'₹1\.25 lakh yearly equity LTCG exemption \(₹2,50,000 across 2 PANs\), and the family’s total unrealised gain is ₹1,48,600')
+        self.assertRegex(blob, r'\d funds have lagged: .*Tata Flexi Cap \(about [\d.]+%\).*below a typical bank FD \(about 7%\)')
+        self.assertIn('Report errors: 1 record inconsistency', blob)
+        self.assertIn('more aggressive than a Moderate profile', blob)
+        sec1 = next(s for s in self.p['sections'] if s['n'] == 1)
+        mf = next(i for i in sec1['items'] if i.get('title') == 'Main findings')
+        self.assertTrue(all(l.startswith('%d. ' % (k + 1)) for k, l in enumerate(mf['lines'])))
+        need = next(i for i in sec1['items'] if i.get('title') == 'What the goals need')
+        self.assertEqual(need['rows'][-1][0], 'Total')
+        self.assertIn('roughly double', json.dumps(sec1, ensure_ascii=False))
+
+    def test_scenario_funded_percentages_by_hand(self):
+        H, goals, need = self.p['household'], self.p['goals'], self.p['need_total']
+        for k, (amount, stepup) in enumerate([(H['sip'], 0), (H['sip'], 10)]):
+            for g, got in zip(goals, self.p['scenarios'][k]['funded']):
+                fv = fp.fv_stepup_sip(amount * g['sip_step'] / need, g['ret_rate'], g['years'], stepup)
+                self.assertAlmostEqual(got, (g['seed_fv'] + fv) / g['future_total'] * 100, delta=0.05)
+        b = self.p['scenarios'][2]
+        self.assertEqual(b['monthly'], round((H['sip'] + self.p['plan_a_total']) / 2 / 100) * 100)
+
+    def test_five_priority_actions_and_seven_step_timeline(self):
+        pr = self.p['priorities']
+        self.assertEqual(len(pr), 5)
+        self.assertIn('₹4,80,000 emergency fund', pr[1])
+        self.assertIn('move towards %s now and %s over time' % (fp.rupees(self.p['plan_b_total']), fp.rupees(self.p['plan_a_total'])), pr[2])
+        self.assertRegex(pr[4], r'Switch Tata Flexi Cap → Quant Flexi Cap.*Stop SIP in Parag Parikh Flexi Cap \(hold the units\)')
+        self.assertEqual([w.split(' (')[0] for w, _ in self.p['timeline']],
+                         ['Within 2 weeks', 'Before the next SIP date', 'Within 1 month', 'By FY end', 'Every April', 'After 12 months', 'Glide-path trigger year'])
+        self.assertIn('05 Dec 2026', self.p['timeline'][1][0])
+        self.assertIn('Check the missing instalments: ZZ Meera Plan, Parag Parikh', self.p['timeline'][1][1])
+
+    def test_orphan_sip_is_flagged_but_a_round_lump_is_not(self):
+        st = stores()
+        st['platformHoldings'].append({'id': 'h6', 'clientId': 'c2', 'schemeName': 'ICICI Pru Passive Multi-Asset FoF Reg Gr', 'invested': 13500, 'current': 14000, 'purchaseDate': '2025-06-05'})
+        p = fp.build(REQ, st)
+        f = ' '.join(p['sip_findings'])
+        self.assertIn('Orphan SIP — ZZ Meera Plan, ICICI Pru Passive Multi-Asset FoF Reg Gr: ₹13,500 invested (about 3 instalments of ₹4,500)', f)
+        self.assertNotIn('ICICI Pru Corp Bond', f)                       # ₹1,00,000 in one go is a lump sum
+        self.assertNotIn('Orphan', ' '.join(self.p['sip_findings']))
+
+    def test_plan_a_scheme_by_scheme(self):
+        rows, H = self.p['plan_a'], self.p['household']
+        quant = next(r for r in rows if r['fund'] == 'Quant Flexi Cap Gr Reg Plan')
+        self.assertEqual((quant['kind'], quant['now'], quant['plan_a']), ('kept', 5000, 5000))     # being trimmed, so its SIP stays flat
+        pp = next(r for r in rows if r['fund'].startswith('Parag Parikh'))
+        self.assertEqual((pp['kind'], pp['plan_a']), ('stop', 0))
+        self.assertTrue(any(r['kind'] == 'new' and r['fund'].endswith('(new — Add from basket)') and r['cls'] == 'Debt' for r in rows))
+        self.assertAlmostEqual(sum(r['now'] for r in rows), H['sip'], delta=1)
+        self.assertGreaterEqual(self.p['plan_a_total'], self.p['need_total'] - 1)
+        self.assertAlmostEqual(sum(s['plan_a'] for s in self.p['plan_subtotals']), self.p['plan_a_total'], delta=1)
+        self.assertAlmostEqual(sum(self.p['plan_mix'].values()), 100, delta=0.5)
+        sips = {r['holding']: r['sip'] for rows in self.p['playbook'].values() for r in rows}
+        self.assertEqual(sips['Quant Flexi Cap Gr Reg Plan'], 'Keep SIP ₹5,000')
+        self.assertEqual(sips['Parag Parikh Flexi Cap Fund Regular Growth'], 'Stop SIP (redirect to the target)')
+        sec12 = json.dumps(next(s for s in self.p['sections'] if s['n'] == 12), ensure_ascii=False)
+        for w in ('ZZ Ravi Plan subtotal', 'ZZ Meera Plan subtotal', 'Household total', '% equity', 'Plan B (₹'):
+            self.assertIn(w, sec12)
+
+    def test_reading_the_numbers_lists_healthy_lagging_and_young(self):
+        r = ' '.join(self.p['reading'])
+        self.assertIn('Clearly healthy: Quant Flexi Cap', r)
+        self.assertRegex(r, r'3 funds are below about 7%.*check against benchmark and peers')
+        self.assertIn('1 holding is under 12 months old', r)
+
+    def test_tax_notes_per_member(self):
+        t = {m['member']: ' '.join(m['notes']) for m in self.p['tax']['members']}
+        self.assertIn('shields about ₹15,625 of future tax', t['ZZ Ravi Plan'])                  # ₹1,25,000 × 12.5%
+        self.assertIn('Do not redeem HDFC Balanced Advantage early: non-equity funds are taxed at slab rate before 24 months', t['ZZ Meera Plan'])
+        sec8 = json.dumps(next(s for s in self.p['sections'] if s['n'] == 8), ensure_ascii=False)
+        self.assertIn('so nothing needs to be paid this year if the lots are long-term', sec8)
+        self.assertIn('Clubbing', sec8)
+
+    def test_foundation_insurance_and_estate(self):
+        ins = self.p['insurance']
+        self.assertIn('ZZ Ravi Plan: pure term cover of about ₹3.00 Cr until age 60', ins['term'][0])   # 12 × ₹24 lakh, rounded to ₹25 lakh
+        self.assertIn('income not on record', ins['term'][1])
+        self.assertIn('₹10 lakh family floater for ZZ Ravi Plan, ZZ Meera Plan, ZZ Aarav, ZZ Anya plus a ₹50 lakh super top-up', ins['health'])
+        F = self.p['foundation']
+        self.assertLessEqual(F['from_trims'], F['gap'])
+        self.assertAlmostEqual(F['monthly_build'], (F['gap'] - F['from_trims']) / 6, delta=1)
+
+    def test_retirement_glide_buckets_and_later_retirement(self):
+        R = next(g for g in self.p['goals'] if g['kind'] == 'retirement')
+        self.assertAlmostEqual(R['bucket1'], 3 * R['annual_at_start'], delta=1)
+        self.assertEqual((R['glide_age'], R['glide_year']), (50, 1985 + 50))
+        self.assertEqual(R['later']['year'], 2047)
+        self.assertLess(R['later']['sip_step'], R['sip_step'])           # two more years of saving, two fewer to fund
+        self.assertTrue(5 < R['lower_rise_pct'] < 15, R['lower_rise_pct'])   # a 1-point lower return: about 10% more SIP
+        self.assertTrue(1.7 < R['sip_flat'] / R['sip_step'] < 2.4)
+        sec11 = json.dumps(next(s for s in self.p['sections'] if s['n'] == 11), ensure_ascii=False)
+        for w in ('reduce about 4 points a year towards 35–40%', 'three years of expenses', 'If retirement moves to 2047', 'EPF, PPF and NPS', 'of the need'):
+            self.assertIn(w, sec11)
+
+    def test_profile_flags_assumed_risk_seed_and_expenses(self):
+        sec2 = next(s for s in self.p['sections'] if s['n'] == 2)
+        tbl = sec2['items'][0]['rows']
+        self.assertIn('not stated — assumed, please confirm', tbl[1][-1])
+        self.assertNotIn('assumed', tbl[0][-1])
+        blob = json.dumps(sec2, ensure_ascii=False)
+        self.assertIn('Emergency fund carved out first: ₹4,80,000', blob)
+        self.assertIn('every retirement figure rises in proportion', blob)
+        self.assertIn('Bank savings', ' '.join(self.p['info_needed']))
+        low = fp.build(dict(REQ, monthly_expenses=30000), stores())
+        self.assertTrue(low['expenses_low'])
+
+    def test_child_goals_glide_and_fallback(self):
+        sec10 = json.dumps(next(s for s in self.p['sections'] if s['n'] == 10), ensure_ascii=False)
+        self.assertIn('Aarav UG: from 2030 move its money gradually into debt', sec10)
+        self.assertIn('If cash flow is tight, fund Aarav UG first', sec10)
+        self.assertIn('roll its SIP of about', sec10)
+
     def test_unknown_client_is_refused(self):
         with self.assertRaises(LookupError):
             fp.build(dict(REQ, client_ids=['nobody']), stores())

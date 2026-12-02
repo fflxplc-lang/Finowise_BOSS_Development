@@ -230,9 +230,9 @@ suite(async t => {
       const n1 = nums(r.chat), n2 = nums(r.pdf.seq), all = Array.from({length: 14}, (_, i) => String(i + 1)).join();
       const at = re => r.pdf.seq.findIndex(x => re.test(x));
       const inner = inOrder(r.pdf.seq, [/^B:4 · SIP/, /^h3:SIPs — ZZ Ravi Order/, /^h3:SIPs — ZZ Meera Order/, /^panel:Observations/, /^B:5 · Performance/, /^panel:Reading the numbers/,
-        /^B:7 · Advisory Action Playbook/, /^h3:Basket additions/, /^B:8 · Tax Planning/, /^panel:This financial year’s rules/, /^panel:Combined family capacity/, /^h3:ZZ Ravi Order — long-term/, /^panel:Clubbing, dividends and the CAS/,
-        /^B:9 · Financial Foundation/, /^panel:Emergency fund/, /^panel:Insurance/, /^panel:Estate basics/, /^B:10 · /, /^panel:Rollover/, /^panel:Glide path$/,
-        /^B:11 · Retirement Plan/, /^panel:Retirement \(/, /^h3:Sensitivity/, /^panel:Step-up vs flat SIP/, /^panel:Glide path and 3-bucket SWP/, /^B:12 · /, /^B:13 · Action Plan/, /^B:14 · Risks/]);
+        /^B:7 · Advisory Action Playbook/, /^h3:Basket additions/, /^B:8 · Tax Planning/, /^panel:This financial year’s rules/, /^panel:Combined family capacity/, /^panel:ZZ Ravi Order — long-term/, /^h3:Lots — ZZ Ravi Order/, /^panel:Clubbing, dividends and the CAS/,
+        /^B:9 · Financial Foundation/, /^panel:Emergency fund/, /^panel:Life insurance/, /^panel:Health insurance/, /^panel:Estate basics/, /^B:10 · /, /^panel:Rollover/, /^panel:Glide path$/,
+        /^B:11 · Retirement Plan/, /^panel:Corpus needed in/, /^h3:Sensitivity/, /^panel:Funding: step-up vs flat SIP/, /^panel:Glide path and 3-bucket SWP/, /^B:12 · /, /^B:13 · Action Plan/, /^B:14 · Risks/]);
       if(n1.join() !== all || n2.join() !== all || inner.length || !/^\*\*📘 Financial Plan/.test(r.content) || at(/DRAFT/) > at(/^B:1 · /))
         throw new Error('chat ' + n1 + ' | pdf ' + n2 + ' | inner missing ' + inner + '\n' + show(r));
       return 'chat 1→14 and PDF 1→14, no jump · ' + show(r).replace(/H:(\d+) · [^→]+/g, '$1').slice(0, 900);
