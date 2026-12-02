@@ -989,6 +989,7 @@ html.dark .stage-filter-note{background:rgba(30,107,133,.13);border-color:rgba(3
 .inc-matrix td.inc-hit.silver{background:#eef1f4} .inc-matrix td.inc-hit.gold{background:#fff3c4} .inc-matrix td.inc-hit.diamond{background:#e0f2fe}
 .inc-three{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
 .inc-method-pick{min-width:130px}
+.um-bulk{display:flex;align-items:center;gap:10px;padding:10px 14px;margin-bottom:10px;background:rgba(185,28,28,.06);border:1px solid rgba(185,28,28,.25);border-radius:var(--radius-sm)}
 html.dark .inc-matrix td.inc-hit{background:transparent}
 html.dark .inc-result-band{color:#2a1f00}
 .md-total{font-size:19px;font-weight:700;color:var(--navy-ink);white-space:nowrap}
@@ -80931,7 +80932,10 @@ function renderSettingsUserManagement(){
       role, and everything they own \u2014 tasks, meetings, leads, clients, business, documents, notes and the
       whole history of the record.</p>
     <div class="table-wrap">
-      <table><thead><tr><th>Name</th><th>Role</th><th>Sees</th><th>Modules</th>
+      ${umBulkBarHtml(team)}
+      <table><thead><tr><th style="width:30px">${umMayBulkDelete() ? `<input type="checkbox" title="Select everybody"
+          aria-label="Select everybody" onchange="umSelectAll(this.checked)" ${team.length && team.every(t=>umSelected().has(t.id)) ? 'checked' : ''}>` : ''}</th>
+        <th>Name</th><th>Role</th><th>Sees</th><th>Modules</th>
         <th>Capabilities</th><th>Restricted to</th><th title="Which incentive method pays this person">Incentive</th><th style="width:220px"></th></tr></thead>
       <tbody>
         ${team.map(t=>{
@@ -80940,6 +80944,8 @@ function renderSettingsUserManagement(){
           const pages = (t.pagePerms || []).length;
           const stages = Object.keys(t.stagePerms || {}).filter(k=>(t.stagePerms[k]||[]).length).length;
           return `<tr class="${isMemberActive(t)?'':'imp-absent'}">
+            <td>${umMayBulkDelete() && t.id !== currentUser ? `<input type="checkbox" class="um-pick" aria-label="Select ${esc(t.name || '')}"
+              ${umSelected().has(t.id) ? 'checked' : ''} onchange="umToggle('${esc(t.id)}', this.checked)">` : ''}</td>
             <td><a href="javascript:void(0)" onclick="openUserProfile('${esc(t.id)}')"
                 style="font-weight:700;text-decoration:none">${esc(t.name || '—')}</a>
               <div class="small-note" style="margin:2px 0 0">${esc(t.email || 'no sign-in address')}</div></td>
@@ -80959,7 +80965,7 @@ function renderSettingsUserManagement(){
               <button class="btn sm" onclick="openUserProfile('${esc(t.id)}')">Open</button>
             </div></td>
           </tr>`;
-        }).join('') || `<tr><td colspan="8" class="empty">Nobody yet.</td></tr>`}
+        }).join('') || `<tr><td colspan="9" class="empty">Nobody yet.</td></tr>`}
       </tbody></table>
     </div>
     ${peopleHiddenNote(team.length, all.length)}
@@ -82928,6 +82934,130 @@ function nextEmployeeId(){
   const used = DB.team.map(t=>Number(String(t.employeeId||'').replace(/\D/g,''))).filter(n=>n>0);
   const next = (used.length? Math.max(...used) : 0) + 1;
   return 'EMP' + String(next).padStart(3,'0');
+}
+/* ---- removing several people at once, and giving their work to an admin ----
+   Ticked on Users & Access, then one dialog: who is going, what each of
+   them owns, and which admin takes it. Every record that names one of
+   them as its owner — leads, clients, tasks, meetings, reviews, business,
+   transactions, policies, calls and the rest — is moved to that admin
+   before the account goes, so nothing is left pointing at somebody who
+   is no longer there. Their own HR records (attendance, leave,
+   incentive, appraisal) and the audit log are left as they were: those
+   are about the person, not work somebody has to pick up. */
+const UM_REASSIGN_STORES = ['leads','clients','reviews','tasks','recommendations','meetings','businessEntries',
+  'transactions','partners','campaigns','projects','projectTasks','projectClients','communications','clientGoals',
+  'clientDocuments','moms','callEntries','queries','supportQueries','approvals','insPolicies','platformHoldings',
+  'platformSips','docLinks','docSubmissions','clientFeedback'];
+const UM_OWNER_FIELDS = ['assignedTo','assignTo','rmName','relationshipMember','operationsMember','loggedBy',
+  'lmsOwner','followUpBy','ownerId','owner','createdBy'];
+function umSelected(){ window._umSel = window._umSel || new Set(); return window._umSel; }
+function umMayBulkDelete(){ return can('Team','delete') && (isAdmin() || canAdmin('manageUsers')); }
+function umToggle(id, on){ const s = umSelected(); if(on) s.add(id); else s.delete(id); render(); }
+function umSelectAll(on){
+  const s = umSelected(); s.clear();
+  if(on) (DB.team || []).forEach(t=>{ if(t.id !== currentUser) s.add(t.id); });
+  render();
+}
+function umBulkBarHtml(team){
+  const sel = Array.from(umSelected()).filter(id=>(DB.team || []).some(t=>t.id === id));
+  if(!umMayBulkDelete() || !sel.length) return '';
+  return `<div class="um-bulk">
+    <b>${sel.length} selected</b>
+    <button class="btn ghost sm" onclick="umSelectAll(false)">Clear</button>
+    <button class="btn sm" style="background:var(--danger);color:#fff;border-color:var(--danger)" onclick="openUmBulkDelete()">🗑 Delete selected</button>
+  </div>`;
+}
+/* Every record, store by store, that names this person as its owner. */
+function umOwnedRecords(id){
+  const out = [];
+  UM_REASSIGN_STORES.forEach(store=>{
+    (DB[store] || []).forEach(r=>{
+      if(!r || typeof r !== 'object') return;
+      const fields = UM_OWNER_FIELDS.filter(f=>r[f] === id);
+      if(fields.length) out.push({store, r, fields});
+    });
+  });
+  return out;
+}
+const UM_STORE_LABEL = {leads:'leads', clients:'clients', reviews:'reviews', tasks:'tasks', recommendations:'allocations',
+  meetings:'meetings', businessEntries:'business entries', transactions:'transactions', callEntries:'calls',
+  insPolicies:'policies', queries:'queries', projects:'projects', projectTasks:'project tasks', campaigns:'campaigns'};
+function umOwnedSummary(id){
+  const by = {};
+  umOwnedRecords(id).forEach(x=>{ if(!x.r.deletedAt) by[x.store] = (by[x.store] || 0) + 1; });
+  const parts = Object.keys(by).map(k=>by[k] + ' ' + (UM_STORE_LABEL[k] || k));
+  return parts.length ? parts.join(', ') : 'nothing assigned';
+}
+function umAdmins(excluding){
+  return (DB.team || []).filter(t=>t.role === ADMIN_ROLE && isMemberActive(t) && excluding.indexOf(t.id) < 0);
+}
+function openUmBulkDelete(){
+  if(!umMayBulkDelete()){ alert('You need Delete on Team and Manage Users to remove people.'); return; }
+  const ids = Array.from(umSelected()).filter(id=>id !== currentUser && (DB.team || []).some(t=>t.id === id));
+  if(!ids.length) return;
+  const admins = umAdmins(ids);
+  if(!admins.length){ alert('Every active Admin is in the selection. Keep at least one Admin who is not being removed — the work has to go to somebody.'); return; }
+  const def = admins.find(a=>a.id === currentUser) || admins[0];
+  openModal('Delete ' + ids.length + ' user' + (ids.length === 1 ? '' : 's'), `
+    <p style="margin-top:0">These accounts are removed, with their sign-in. Everything they own moves to the admin you pick.</p>
+    <div class="table-wrap"><table><thead><tr><th>Person</th><th>Role</th><th>What moves to the admin</th></tr></thead><tbody>
+      ${ids.map(id=>{ const t = DB.team.find(x=>x.id === id); return `<tr><td><b>${esc(t.name || id)}</b>
+        <div class="small-note" style="margin:0">${esc(t.email || '')}</div></td><td>${esc(roleOf(t))}</td>
+        <td class="small-note" style="margin:0">${esc(umOwnedSummary(id))}</td></tr>`; }).join('')}
+    </tbody></table></div>
+    <div class="field" style="margin-top:12px"><label>Move their tasks and data to</label>
+      <select id="umTarget">${admins.map(a=>`<option value="${esc(a.id)}" ${a.id === def.id ? 'selected' : ''}>${esc(a.name)} (Admin)</option>`).join('')}</select></div>
+    <div class="field"><label>Type DELETE to confirm</label><input type="text" id="umConfirm" placeholder="DELETE" autocomplete="off"></div>
+    <div class="small-note">Their attendance, leave, incentive and appraisal records and the audit history are kept as they are.</div>`,
+    `<button class="btn" onclick="closeModal()">Cancel</button>
+     <button class="btn" style="background:var(--danger);color:#fff;border-color:var(--danger)" onclick="umBulkDelete()">Delete and move their work</button>`);
+}
+/* Move one person's records to another. Returns how many records changed. */
+function umReassign(fromId, toId){
+  const touched = new Set();
+  let n = 0;
+  umOwnedRecords(fromId).forEach(x=>{
+    x.fields.forEach(f=>{ x.r[f] = toId; });
+    x.r.reassignedFrom = fromId; x.r.reassignedAt = new Date().toISOString();
+    touched.add(x.store); n++;
+  });
+  return {n, stores: Array.from(touched)};
+}
+async function umBulkDelete(){
+  if(!umMayBulkDelete()) return;
+  const confirmBox = document.getElementById('umConfirm');
+  if(!confirmBox || confirmBox.value.trim().toUpperCase() !== 'DELETE'){ alert('Type DELETE to confirm.'); return; }
+  const to = (document.getElementById('umTarget') || {}).value;
+  const target = (DB.team || []).find(t=>t.id === to);
+  const ids = Array.from(umSelected()).filter(id=>id !== currentUser && id !== to && (DB.team || []).some(t=>t.id === id));
+  if(!target || target.role !== ADMIN_ROLE){ alert('Pick the admin who takes their work.'); return; }
+  if(!umAdmins(ids).length){ alert('That would leave no active Admin.'); return; }
+  const stores = new Set(), done = [], failed = [];
+  for(const id of ids){
+    const removed = DB.team.find(t=>t.id === id);
+    const moved = umReassign(id, to);
+    moved.stores.forEach(x=>stores.add(x));
+    const dropped = await removeMemberAccount(id);
+    if(dropped && dropped.ok === false && !/not found|no account|404/i.test(String(dropped.message || ''))) failed.push(removed.name + ': sign-in not removed (' + (dropped.message || '') + ')');
+    DB.team = DB.team.filter(t=>t.id !== id);
+    DB.team.forEach(t=>{
+      if(t.parentUserId === id) t.parentUserId = removed.parentUserId || null;
+      if((t.managerIds || []).indexOf(id) >= 0) setUserManagers(t, (t.managerIds || []).map(x=>x === id ? (removed.parentUserId || '') : x).filter(Boolean));
+    });
+    done.push({removed, moved: moved.n});
+  }
+  for(const st of stores) await save(st);
+  await save('team');
+  for(const d of done){
+    await logAudit('Team', d.removed.id, 'Delete', [{field:'name', oldValue: d.removed.name || '', newValue: ''},
+      {field:'Work moved to', oldValue:'', newValue: target.name + ' (' + d.moved + ' record' + (d.moved === 1 ? '' : 's') + ')'}]);
+  }
+  umSelected().clear();
+  closeModal();
+  render();
+  alert(done.length + ' user' + (done.length === 1 ? '' : 's') + ' deleted. '
+    + done.reduce((s, d)=>s + d.moved, 0) + ' record(s) moved to ' + target.name + '.'
+    + (failed.length ? '\n\n' + failed.join('\n') : ''));
 }
 async function removeMember(id){
   if(!can('Team','delete')){ alert('You do not have permission to remove team members.'); return; }
