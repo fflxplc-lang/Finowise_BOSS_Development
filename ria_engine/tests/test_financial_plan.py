@@ -332,6 +332,37 @@ class DuplicateRecordsTest(unittest.TestCase):
         self.assertEqual(len(p['members']), 2)                                   # different names
 
 
+class UnrelatedPeopleTest(unittest.TestCase):
+    """Five different clients who share a first name are five people: the engine never folds them into one member, and it
+    builds a two-member plan only for the two ids it is given."""
+
+    @staticmethod
+    def anands():
+        names = ['ZZ ANAND WATH', 'ZZ Anand Kumar Kushwaha', 'ZZ Anand prakash maurya', 'ZZ ANAND KUMAR CHOUDHARY', 'ZZ Anand Bhimsen Kanyalkar']
+        clients = [{'id': 'a%d' % i, 'cmsName': n, 'dob': '19%d-01-01' % (70 + i)} for i, n in enumerate(names)]
+        hold = [{'id': 'ah%d' % i, 'clientId': 'a%d' % i, 'schemeName': 'Quant Flexi Cap Gr Reg Plan', 'invested': 100000, 'current': 120000, 'purchaseDate': '2022-01-05'} for i in range(5)]
+        return {'clients': clients, 'platformHoldings': hold, 'platformSips': [], 'transactions': [], 'schemes': [], 'team': []}
+
+    def test_shared_first_name_is_never_one_person(self):
+        st = self.anands()
+        people = [p for p in fp.normalize.people(st)]
+        self.assertEqual(len(fp._one_per_person(people, st)), 5)
+        for a in people:
+            for b in people:
+                if a is not b:
+                    self.assertFalse(fp._same_person(a, b), (a['name'], b['name']))
+
+    def test_two_named_clients_make_a_two_member_plan(self):
+        p = fp.build({'client_ids': ['a0', 'a1'], 'monthly_expenses': 60000, 'as_of': AS_OF}, self.anands())
+        self.assertEqual([m['name'] for m in p['members']], ['ZZ ANAND WATH', 'ZZ Anand Kumar Kushwaha'])
+        self.assertEqual(p['household']['value'], 240000)
+
+    def test_one_named_client_is_one_member(self):
+        p = fp.build({'client_ids': ['a2'], 'monthly_expenses': 60000, 'as_of': AS_OF}, self.anands())
+        self.assertEqual([m['name'] for m in p['members']], ['ZZ Anand prakash maurya'])
+        self.assertEqual(p['household']['value'], 120000)
+
+
 class EndpointTest(unittest.TestCase):
     def test_saved_as_financial_plan(self):
         store = dbmod.Store(os.path.join(tempfile.mkdtemp(), 'ria.sqlite'))

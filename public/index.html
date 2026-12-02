@@ -67071,7 +67071,7 @@ async function riaEngIntent(q){
   if(!kind || !(await riaEngStatus())) return null;
   const c = kind === 'book' ? null : riaEngClient(t);
   if((kind === 'rebalance' || kind === 'analyze') && !c) return null;   // no client to read: the usual answer path
-  if(kind === 'plan'){ const fam = riaPlanFamily(t, c); if(!fam.length) return null; return {kind, client: fam[0], family: fam, params: riaPlanParams(t)}; }
+  if(kind === 'plan'){ const r = riaPlanResolve(t, c); if(r.ask) return {kind, ask: r.ask, why: r.why}; if(!r.family.length) return null; return {kind, client: r.family[0], family: r.family, params: riaPlanParams(t)}; }
   return {kind, client: c, params: riaEngParams(t)};
 }
 async function riaEngPost(path, body){
@@ -67081,6 +67081,11 @@ async function riaEngPost(path, body){
   return j;
 }
 async function riaEngRun(e, q){
+  if(e.ask){                                            // which client? — one chip each, opening that person's own plan
+    riaPushBot({content: '**📘 Financial plan** — ' + e.why, actions: e.ask.map(p=>({label: '📘 ' + clientDisplayName(p) + (p.branch ? ' · ' + p.branch : '') + (p.clientCode ? ' · ' + p.clientCode : ''),
+      act: {t: 'eng', kind: 'plan', id: p.id}})).concat([{label: '☰ Main Menu', act: {t: 'menu'}}])});
+    return {};
+  }
   const name = e.client ? clientDisplayName(e.client) : '';
   const id = e.client ? e.client.id : null;
   ai.phase = 'RIA AI engine is working…'; aiDrawPanel();
@@ -67150,10 +67155,11 @@ function riaEngAnalysisPdf(ti){
 }
 function riaEngAct(a){
   const c = a.id && typeof riaPersonById === 'function' ? riaPersonById(a.id) : null;
-  const label = a.kind === 'rebalance' ? 'Rebalance' : a.kind === 'build' ? 'Model portfolio' : 'Analysis';
+  const label = a.kind === 'rebalance' ? 'Rebalance' : a.kind === 'build' ? 'Model portfolio' : a.kind === 'plan' ? 'Financial plan' : 'Analysis';
   riaPushUser(label + (c ? ' — ' + clientDisplayName(c) : ''));
   ai.busy = true; aiDrawPanel();
-  return riaEngRun({kind: a.kind, client: c, params: {profile: a.profile, horizon: a.horizon}}, label).then(()=>{ ai.busy = false; ai.phase = ''; riaDone(); });
+  const fam = a.kind === 'plan' && c ? riaPlanLinked(c) : null;
+  return riaEngRun({kind: a.kind, client: c, family: fam || undefined, params: a.kind === 'plan' ? {} : {profile: a.profile, horizon: a.horizon}}, label).then(()=>{ ai.busy = false; ai.phase = ''; riaDone(); });
 }
 /* =====================================================================
    RIA AI RESEARCH — STOCKS AND FUNDS (01-12-2026)
@@ -67249,16 +67255,40 @@ function riaPlanMembers(list){
     return Object.assign({}, primary, {_planIds: [...new Set(g.flatMap(x=>x._planIds || riaIdsOf(x)))]});
   });
 }
-function riaPlanFamily(t, c){
-  const named = riaPlanMembers(typeof bossClientsNamedIn === 'function' ? bossClientsNamedIn(t) : []);
-  const out = named.length ? named.slice() : c ? [c] : [];
-  if(out.length === 1){
-    const one = out[0], ids = one._planIds || riaIdsOf(one), heads = new Set([one.familyHeadLookup || one.id].concat(ids));
-    (DB.clients || []).filter(x=>!x.deletedAt && !ids.includes(x.id) && (heads.has(x.id) || heads.has(x.familyHeadLookup)) && (typeof bossCanSeeClient !== 'function' || bossCanSeeClient(x)))
-      .forEach(x=>{ if(!out.some(o=>(o._planIds || riaIdsOf(o)).includes(x.id))) out.push(x); });
-  }
+/* One person and the family filed with them (Family Head links), one entry per person. */
+function riaPlanLinked(one){
+  const out = [one], ids = one._planIds || riaIdsOf(one), heads = new Set([one.familyHeadLookup || one.id].concat(ids));
+  (DB.clients || []).filter(x=>!x.deletedAt && !ids.includes(x.id) && (heads.has(x.id) || heads.has(x.familyHeadLookup)) && (typeof bossCanSeeClient !== 'function' || bossCanSeeClient(x)))
+    .forEach(x=>{ if(!out.some(o=>(o._planIds || riaIdsOf(o)).includes(x.id))) out.push(x); });
   return riaPlanMembers(out).slice(0, 6);
 }
+/* Who a plan question is about (02-12-2026). Only a client whose whole name is in the question is a member: "anand lohar"
+   matching five different clients called Anand by first name is not a family of five — RIA AI asks which client was meant.
+   Two different people with the same full name ("Vishal Kumar", two PANs) are asked about too. Names given in full for
+   two people make a family plan for both; one person brings the family filed with them. */
+/* The name a plan question asks for, as typed: "financial planning of anand lohar" → "anand lohar" ('' when it names nobody). */
+const RIA_PLAN_STOP = new Set(('of for ka ki ke ko the a an and aur please pls plz banao bana banado banaiye do karo kar make create prepare generate show give me mujhe chahiye need want '
+  + 'financial finance fin planning plan plans goal goals family investment retirement expense expenses kharcha kharch monthly month per lakh lac k thousand rs inr '
+  + 'iska iski iske inka inki inke uska uski uske unka unki unke is us this that client clients customer mera meri mere hamara hamari apna apni new naya ek').split(' '));
+function riaPlanAskedName(t){
+  return String(t || '').replace(/[₹]?\s*[0-9][0-9,.]*\s*(k|l|lakh|lac|cr|crore|thousand)?\b/gi, ' ').toLowerCase().replace(/[^a-zऀ-ॿ ]+/g, ' ')
+    .split(/\s+/).filter(w=>w.length > 1 && !RIA_PLAN_STOP.has(w)).join(' ').trim();
+}
+function riaPlanResolve(t, c){
+  const named = typeof bossClientsNamedIn === 'function' ? bossClientsNamedIn(t) : [];
+  const asked = riaPlanAskedName(t);
+  const text = ' ' + String(t || '').toLowerCase().replace(/[^a-z0-9ऀ-ॿ]+/g, ' ') + ' ';
+  const whole = x => { const w = riaNameWords(x).filter(v=>v.length > 1); return w.length > 0 && w.every(v=>text.includes(' ' + v + ' ')); };
+  const full = riaPlanMembers(named.filter(whole)), partial = riaPlanMembers(named.filter(x=>!whole(x)));
+  if(!full.length && (partial.length || asked)) return {ask: partial.slice(0, 6), why: '“' + asked + '” was not found in your accessible CRM records.'
+    + (partial.length ? ' Close matches — pick the client you meant (no plan is built across them):' : ' Check the spelling, or name the client as it is in the CRM.')};
+  const twins = full.filter(x=>full.some(y=>y !== x && riaCleanNameKey(y) === riaCleanNameKey(x)));
+  if(twins.length) return {ask: twins.slice(0, 6), why: 'More than one client is named “' + clientDisplayName(twins[0]) + '” — pick the one you meant:'};
+  if(full.length > 1) return {family: full.slice(0, 6)};
+  const one = full[0] || c;
+  return {family: one ? riaPlanLinked(one) : []};
+}
+function riaPlanFamily(t, c){ const r = riaPlanResolve(t, c); return r.family || []; }
 function riaPlanParams(t){
   const out = {};
   const m = String(t || '').match(/(?:expenses?|kharch\w*|spend\w*)\D{0,12}((?:₹|rs\.?)?\s*[0-9][0-9,.]*\s*(?:k|l(?:akh)?|thousand)?)/i);
