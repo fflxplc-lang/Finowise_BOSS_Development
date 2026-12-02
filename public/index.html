@@ -29269,6 +29269,7 @@ async function submitBusinessEntry(module, recordId, transitionId){
     alert('The execution date cannot be before the date the business was logged.'); return;
   }
   data.sourceModule = module;
+  if(module === 'RMS' && recordId) data.reviewId = recordId;
   /* The review's business runs the same course as a client's own: the
      entry, then the allocation under it. This used to write the entry
      and stop, which left somebody to go and open the allocation by
@@ -53727,12 +53728,45 @@ function dbtBatchFields(i){
   /* Every box on the sheet is suffixed with its section's number so
      four sections cannot write into one another \u2014 which means a box
      that depends on another box has to be pointed at the right one. */
-  return base.map(f=>{
+  /* Business that came out of a review names the review. Picking RMS
+     as the source opens the client's RMS records to choose from. */
+  const row = (b.rows || [])[i] || {};
+  const withRms = [];
+  base.forEach(f=>{
+    withRms.push(f);
+    if(f.k === 'sourceOfBusiness') withRms.push(dbtRmsRecordField(row.clientId));
+  });
+  return withRms.map(f=>{
     const g = Object.assign({}, f, {k: f.k + '__' + i});
     if(f.showIf) g.showIf = Object.assign({}, f.showIf, {field: f.showIf.field + '__' + i});
     if(f.altLabel) g.altLabel = Object.assign({}, f.altLabel, {field: f.altLabel.field + '__' + i});
     return g;
   });
+}
+/* The labels on the firm's Source of Business list that mean a review. */
+function dbtRmsSources(){
+  const list = cfgLabels('business.sources').filter(x=>/rms|review/i.test(String(x)));
+  return list.length ? list : ['RMS'];
+}
+function dbtIsRmsSource(v){ return dbtRmsSources().indexOf(String(v || '')) >= 0; }
+/* A client's RMS records, newest meeting first. */
+function dbtRmsRecordsFor(clientId){
+  if(!clientId) return [];
+  return (DB.reviews || []).filter(r=>r && !r.deletedAt && r.clientId === clientId)
+    .sort((a, b)=>String(b.meetingDate || b.createdAt || '').localeCompare(String(a.meetingDate || a.createdAt || '')));
+}
+function dbtRmsLabel(r){
+  return [r.id, r.meetingDate ? fmtDate(r.meetingDate) : '', r.reviewType || r.meetingCategory || '',
+    r.meetingMode || '', r.status || ''].filter(Boolean).join(' · ');
+}
+function dbtRmsRecordField(clientId){
+  const recs = dbtRmsRecordsFor(clientId);
+  const labels = {};
+  recs.forEach(r=>{ labels[r.id] = dbtRmsLabel(r); });
+  return {k:'reviewId', l:'RMS Record', t:'select', opts: recs.map(r=>r.id), optLabels: labels,
+    showIf:{field:'sourceOfBusiness', values: dbtRmsSources()},
+    h: clientId ? (recs.length ? 'The review this business came out of.' : 'This client has no RMS records yet.')
+      : 'Pick the client first, then the review this business came out of.'};
 }
 function dbtBlankRow(clientId){
   const b = window._dbtBatch || {};
@@ -53834,6 +53868,18 @@ function renderDbtBatchForm(){
      <button class="btn primary" onclick="saveDbtBatch()">Save ${many ? b.rows.length + ' DBTs' : 'DBT'}</button>`,
     {wide:true, head: dbtBatchHeadChip(b.rows)});
   applyConditionalFields();
+  /* The RMS records listed are the chosen client's, so choosing a
+     different client redraws the section with theirs. */
+  b.rows.forEach((row, i)=>{
+    const id = 'f_clientId__' + i;
+    const before = window._pickOn[id];
+    window._pickOn[id] = (v, label)=>{
+      if(before) before(v, label);
+      const rows = dbtBatchRead();
+      if(rows[i] && rows[i].reviewId && !dbtRmsRecordsFor(v).some(r=>r.id === rows[i].reviewId)) rows[i].reviewId = '';
+      renderDbtBatchForm();
+    };
+  });
 }
 /* What the sheet comes to, in the head of the dialog where it cannot
    scroll away — the same place the allocation sheet says what is
@@ -53855,7 +53901,7 @@ async function saveDbtBatch(){
     const suffixed = {};
     Object.keys(rows[i]).forEach(k=>{ suffixed[k + '__' + i] = rows[i][k]; });
     if(!validateRequired(dbtBatchFields(i), suffixed)) return;
-    const problem = businessEntryProblem(rows[i]);
+    const problem = businessEntryProblem(rows[i]) || dbtRmsProblem(rows[i]);
     if(problem){
       alert((rows.length > 1 ? 'DBT ' + (i + 1) + ': ' : '') + problem);
       dbtFocusRow(i);
@@ -53946,6 +53992,14 @@ function goalsForOwner(o){
 }
 function businessOwnerName(e){
   return e.clientId? clientName(e.clientId) : (e.leadId? leadName(e.leadId)+' (Lead)' : '—');
+}
+/* Business from a review has to name which review, when the client has any. */
+function dbtRmsProblem(row){
+  if(!dbtIsRmsSource(row.sourceOfBusiness)){ if(row.reviewId) row.reviewId = ''; return ''; }
+  const recs = dbtRmsRecordsFor(row.clientId);
+  if(!row.reviewId) return recs.length ? 'Pick the RMS record this business came out of.' : '';
+  if(!recs.some(r=>r.id === row.reviewId)) return 'That RMS record belongs to a different client.';
+  return '';
 }
 /* What a DBT entry has to say before it can be written, whether it is
    the only one on the sheet or the fourth of six. Returns the
@@ -93766,8 +93820,9 @@ function incReviewBefore(feed, clientId, day){
       && incDay(r.meetingDate) && incDay(r.meetingDate) <= day && incDay(r.meetingDate) >= from)
     .sort((a, b)=>incDay(b.meetingDate).localeCompare(incDay(a.meetingDate)))[0] || null;
 }
-function incMeetingFor(feed, clientId, day){
-  const r = incReviewBefore(feed, clientId, day);
+function incMeetingFor(feed, clientId, day, reviewId){
+  const named = reviewId ? (DB.reviews || []).find(x=>x && !x.deletedAt && x.id === reviewId) : null;
+  const r = named || incReviewBefore(feed, clientId, day);
   if(!r) return {value: feed.meetingWhenNone || '', raw: '', ref: '', why: 'no RMS review in the '
     + incNum(feed.meetingLookbackDays || 60) + ' days before'};
   const mode = r.meetingWithNone ? 'Individual Meeting' : (r.meetingMode || '');
@@ -93811,7 +93866,7 @@ function incInvestmentFromBoss(feed, userId, month){
     }
     const client = incClientOf(t.clientId);
     const src = incSourceFor(feed, client);
-    const mtg = incMeetingFor(feed, t.clientId, day);
+    const mtg = incMeetingFor(feed, t.clientId, day, dbt && dbt.reviewId);
     const amount = Math.abs(numVal(t.amount)) * (redemption ? -1 : 1);
     const notes = [src.why, mtg.why, !bossCat ? 'no product category on the DBT entry or transaction' : '',
       !pm && bossCat ? '“' + bossCat + '” is not in the product table' : '',
