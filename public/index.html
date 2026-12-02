@@ -53946,26 +53946,19 @@ function openDbtBatchReview(ids, back){
       <td>${plan
         ? `<a href="javascript:void(0)" class="cell-link" onclick="closeModal(); openAllocationRow('${plan.id}')">Open the execution plan</a>`
         : `<span class="small-note">No plan \u2014 ${esc(dbtNoPlanReason(e))}</span>`}</td>
-      <td>${plan
-        ? `<button class="btn sm" onclick="closeModal(); sendAllocationToClient('${plan.id}')">Send for consent</button>`
-        : ''}</td>
     </tr>`;
   }).join('');
-  /* Every plan these DBTs raised, which is what one link can carry. */
-  const sendable = entries.map(e=>allocationForDbt(e.id)).filter(Boolean).map(p=>p.id);
+  /* Consent is sent from the execution plan, once its schemes are on
+     it — not from here, where the plan is still empty. */
   openModal(entries.length > 1 ? entries.length + ' DBTs created' : 'DBT created', `
     <p style="color:var(--muted);font-size:13px;margin-top:0">Each DBT has its own execution plan.
-      Put the schemes on a plan, then send it to the client — ${sendable.length > 1
-        ? 'one link carries all ' + sendable.length + ', shown as a section each, and the client answers them one at a time'
-        : 'consent is tracked per DBT'}, and the transactions are raised from the plan the client approved.</p>
+      Open the plan to put the schemes on it; it is sent to the client for consent from there, and the
+      transactions are raised from the plan the client approved.</p>
     <div class="table-wrap"><table>
       <thead><tr><th>DBT</th><th>Category</th><th>Amount</th><th>Status</th>
-        <th>Execution plan</th><th></th></tr></thead>
+        <th>Execution plan</th></tr></thead>
       <tbody>${rows}</tbody></table></div>`,
-    (sendable.length > 1
-       ? `<button class="btn" onclick="closeModal(); navigate('${esc(back.view)}','${esc(back.id || '')}')">Done</button>
-          <button class="btn primary" onclick="sendAllocationToClient(${esc(JSON.stringify(sendable))})">➤ Send one link for all ${sendable.length}</button>`
-       : `<button class="btn primary" onclick="closeModal(); navigate('${esc(back.view)}','${esc(back.id || '')}')">Done</button>`),
+    `<button class="btn primary" onclick="closeModal(); navigate('${esc(back.view)}','${esc(back.id || '')}')">Done</button>`,
     {wide:true});
 }
 /* Why a DBT has no plan, in the words of the rule that withheld it,

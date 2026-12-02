@@ -164,9 +164,9 @@ suite(async t => {
     if(made.statuses.some(x=>x !== 'Pending from Client Consent'))
       throw new Error('one of them was written on ' + made.statuses.join(', '));
     if(!made.reviewNamesAll) throw new Error('the review step does not list every DBT');
-    if(made.reviewSends !== 4) throw new Error('the review offers ' + made.reviewSends + ' ways to send for consent');
+    if(made.reviewSends !== 0) throw new Error('the created dialog still offers Send for consent (' + made.reviewSends + ')');
     return '4 DBTs → 4 plans → ₹10L / ₹2.5L / ₹7L / ₹50k, each plan naming its own DBT and named back, '
-      + 'all four Pending from Client Consent with a Send for consent beside each';
+      + 'all four Pending from Client Consent; consent is sent from each plan, not from this dialog';
   });
 
   await t.step('nothing is written if one section is unanswered', async () => {
