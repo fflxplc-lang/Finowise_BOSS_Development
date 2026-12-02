@@ -119,6 +119,28 @@ suite(async t => {
       return r.goals.join(' · ') + '; expenses ₹90,000 used';
     });
 
+    await t.step('4b. one investor filed twice ("ZZ VISHAL KUMAR" with nothing, "ZZ Vishal Kumar" with the holdings, no PAN in common): one member, never "A & a"', async () => {
+      const r = await t.eval(async () => {
+        aiCloseP(); navigate('dashboard'); ai.turns = []; aiClearDesk(); aiTogglePanel(); aiClearTurns();
+        const mk = (o) => { const c = Object.assign({id: uid('CMS'), rmName: '', branch: 'Pune', createdAt: new Date().toISOString()}, o); initState('CMS', c); DB.clients.push(c); return c; };
+        const caps = mk({cmsName: 'ZZ VISHAL KUMAR', clientCode: 'ZZVK01'});
+        const hand = mk({cmsName: 'ZZ Vishal Kumar', dob: '1984-07-15', riskProfile: 'Moderate'});
+        DB.platformHoldings = (DB.platformHoldings || []).concat([{id: 'PFH-ZZVK-1', clientId: hand.id, platform: 'Finowise', schemeName: 'Quant Flexi Cap Gr Reg Plan', invested: 200000, current: 260000, purchaseDate: '2022-01-05'}]);
+        await save('clients'); await save('platformHoldings');
+        const fam = riaPlanFamily('ZZ Vishal Kumar ka financial plan', null);
+        return {ids: [caps.id, hand.id], fam: fam.map(c => ({name: c.cmsName, planIds: c._planIds || [c.id]}))};
+      });
+      t.dupIds = r.ids;
+      if(r.fam.length !== 1 || r.fam[0].name !== 'ZZ Vishal Kumar' || r.fam[0].planIds.slice().sort().join() !== r.ids.slice().sort().join()) throw new Error('family ' + JSON.stringify(r));
+      const a = await ask('ZZ Vishal Kumar ka financial plan, expenses 60k');
+      const extra = await t.eval(() => { const x = ai.turns[ai.turns.length - 1] || {}; const b = x.plan ? riaPlanPdfBlocks(x.plan) : [];
+        return {clients: (x.clients || []).map(c => c.name), chips: (b[0] || {}).chips || [], value: x.plan && x.plan.household.value, user: (ai.turns[ai.turns.length - 2] || {}).content || ''}; });
+      if(a.engine !== 'plan' || !a.plan || a.plan.members.join() !== 'ZZ Vishal Kumar' || !/^\*\*📘 Financial Plan — ZZ Vishal Kumar\*\* \(DRAFT/.test(a.content) || /&/.test(a.content.split('\n')[0])
+        || extra.value !== 260000 || extra.clients.join() !== 'ZZ Vishal Kumar' || !extra.chips.includes('1 goal') || extra.chips.some(c => /^1 goals$/.test(c)))
+        throw new Error(JSON.stringify({members: a.plan && a.plan.members, head: a.content.split('\n')[0], extra}));
+      return 'one member "ZZ Vishal Kumar" with both record ids; holdings ₹2,60,000 picked up; PDF pill "' + extra.chips[1] + '"';
+    });
+
     await t.step('5. the route refuses without a session and outside the records; the engine kept the plans', async () => {
       t.expectConsole(/status of 404/);
       const anon = await new Promise((res) => { const rq = http.request({host: '127.0.0.1', port: PORT, path: '/api/ria/engine/financial-plan', method: 'POST', headers: {'Content-Type': 'application/json'}}, r => res(r.statusCode)); rq.end('{}'); });
@@ -126,7 +148,8 @@ suite(async t => {
       const h = await getJson(ENGINE_PORT, '/health');
       if(anon !== 401 || nf !== 404 || !(h.body.db.financial_plans >= 2)) throw new Error(JSON.stringify({anon, nf, db: h.body.db}));
       await t.eval(async (ids) => { DB.platformHoldings = DB.platformHoldings.filter(x => !/^PFH-ZZP-/.test(x.id)); DB.platformSips = DB.platformSips.filter(x => !/^PFS-ZZP-/.test(x.id));
-        DB.clientGoals = DB.clientGoals.filter(x => x.id !== 'GOL-ZZP-1'); DB.clients = DB.clients.filter(x => x.id !== ids.head && x.id !== ids.sp);
+        DB.clientGoals = DB.clientGoals.filter(x => x.id !== 'GOL-ZZP-1'); DB.clients = DB.clients.filter(x => x.id !== ids.head && x.id !== ids.sp && !/^ZZ Vishal Kumar$/i.test(x.cmsName || ''));
+        DB.platformHoldings = DB.platformHoldings.filter(x => x.id !== 'PFH-ZZVK-1');
         await save('platformHoldings'); await save('platformSips'); await save('clientGoals'); await save('clients'); }, t.ids);
       return 'no session → 401; unknown client → 404; engine database: ' + JSON.stringify(h.body.db);
     });

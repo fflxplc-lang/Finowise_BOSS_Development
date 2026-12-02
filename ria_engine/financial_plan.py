@@ -405,6 +405,62 @@ def _fund_xirr(p, sip, as_of):
     return {'value': v, 'label': 'about %.1f%%' % v, 'basis': 'approximate', 'months': months}
 
 
+def and_list(items):
+    items = [str(x) for x in items if x]
+    return items[0] if len(items) == 1 else ', '.join(items[:-1]) + ' and ' + items[-1] if items else ''
+
+
+def _ids(p):
+    return set(p.get('ids') or [p.get('id')])
+
+
+def _same_person(a, b):
+    """Two records of one investor (a platform import "VISHAL KUMAR" and a hand-typed "Vishal Kumar" with no PAN or mobile
+    in common): a shared id, the same full PAN, or the same clean name with no two different PANs, no two different dates
+    of birth and no family link between them. Different PANs, names or an explicit family link make two people."""
+    if _ids(a) & _ids(b):
+        return True
+    pa = {normalize._full_pan(r) for r in a.get('rows') or []} - {None, ''}
+    pb = {normalize._full_pan(r) for r in b.get('rows') or []} - {None, ''}
+    if pa and pb:
+        return bool(pa & pb)
+    key = lambda p: re.sub(r'[^a-z0-9]+', ' ', str(p.get('name') or '').lower()).strip()
+    if not key(a) or key(a) != key(b):
+        return False
+    da, db_ = parse_date(a.get('dob')), parse_date(b.get('dob'))
+    if da and db_ and da != db_:
+        return False
+    linked = any(r.get('familyHeadLookup') in _ids(b) for r in a.get('rows') or []) or any(r.get('familyHeadLookup') in _ids(a) for r in b.get('rows') or [])
+    return not linked
+
+
+def _one_per_person(people, stores):
+    """The members asked for, one per person: a person filed twice is merged — the record with holdings (then a date of
+    birth, then a risk profile) leads, and every record's ids, rows, holdings and SIPs come along."""
+    groups = []
+    for p in people:
+        g = next((g for g in groups if any(_same_person(x, p) for x in g)), None)
+        if g is None:
+            groups.append([p])
+        else:
+            g.append(p)
+    out = []
+    for g in groups:
+        if len(g) == 1:
+            out.append(g[0])
+            continue
+        value = {id(p): sum(x.get('current') or 0 for x in normalize.positions(p, stores)) for p in g}
+        lead = max(g, key=lambda p: ((value[id(p)] > 0) * 4 + bool(p.get('dob')) * 2 + bool(p.get('risk_profile_raw')), value[id(p)]))
+        m = dict(lead)
+        m['ids'] = list(dict.fromkeys(i for p in [lead] + [x for x in g if x is not lead] for i in (p.get('ids') or [p.get('id')])))
+        m['rows'] = list(lead.get('rows') or []) + [r for x in g if x is not lead for r in x.get('rows') or []]
+        for k in ('dob', 'risk_profile', 'risk_profile_raw'):
+            if not m.get(k):
+                m[k] = next((x.get(k) for x in g if x.get(k)), m.get(k))
+        out.append(m)
+    return out
+
+
 def build(req, stores, as_of=None):
     stores = stores or {}
     as_of = as_of or parse_date(req.get('as_of')) or datetime.date.today()
@@ -419,6 +475,7 @@ def build(req, stores, as_of=None):
             raise LookupError('That client is not among the records you can see.')
         if p not in people:
             people.append(p)
+    people = _one_per_person(people, stores)
 
     A = dict(DEFAULTS)
     given = req.get('assumptions') or {}
@@ -687,8 +744,8 @@ def build(req, stores, as_of=None):
             cover.append('%s: pure term cover until age %d — income not on record; size it at 10–15× annual income, because the family relies on this member’s %s a month.' % (m['name'], m['retirement_age'], rupees(m['sip_total'])))
         else:
             cover.append('%s: term cover if earning — income not on record; 10–15× annual income.' % m['name'])
-    insured = ', '.join([m['name'] for m in members] + [c['name'] for c in children])
-    health = 'A ₹10 lakh family floater for %s plus a ₹50 lakh super top-up, independent of any employer cover. Add personal accident and critical illness cover if the budget allows.' % insured
+    health = ('A ₹10 lakh family floater for %s plus a ₹50 lakh super top-up' % and_list([m['name'] for m in members] + [c['name'] for c in children]) if len(members) + len(children) > 1
+              else 'A ₹10 lakh individual health policy for %s plus a ₹50 lakh super top-up' % members[0]['name']) + ', independent of any employer cover. Add personal accident and critical illness cover if the budget allows.'
 
     # ---- goals ----
     pre, post, infl, edu, step = A['pre_return'], A['post_return'], A['inflation'], A['edu_inflation'], A['step_up']
@@ -868,7 +925,7 @@ def build(req, stores, as_of=None):
     else:
         summary.append('The retirement phase is planned to age %d (%d) — %d years of income after %d.' % (life, horizon_end, post_years, ret_year))
     summary.append('Tax: %s a ₹1.25 lakh yearly equity LTCG exemption (%s across %d PAN%s), and the family’s total unrealised gain is %s. %s'
-                   % ('each spouse has' if len(members) == 2 else 'each member has' if len(members) > 2 else 'the member has', rupees(combined_exempt), len(members), '' if len(members) == 1 else 's', rupees(family_gain),
+                   % ('each spouse has' if len(members) == 2 else 'each member has' if len(members) > 2 else '%s has' % members[0]['name'], rupees(combined_exempt), len(members), '' if len(members) == 1 else 's', rupees(family_gain),
                       'Harvesting is possible but small; the bigger gains come from fixing structure and the savings rate.' if family_gain <= combined_exempt else 'Harvest in stages across the PANs and financial years.'))
     if inconsist:
         summary.append('Report errors: %d record inconsistenc%s to fix before sharing — for example: %s' % (len(inconsist), 'y' if len(inconsist) == 1 else 'ies', inconsist[0]))
@@ -891,7 +948,7 @@ def build(req, stores, as_of=None):
         moves.append('Reduce ' + ', '.join(reference.short_fund(r['holding']) + (' (trim about %s)' % rupees(r['trim']) if r['trim'] else '') for _, r in reduces[:3]))
     if stops:
         moves.append('Stop SIP in ' + ', '.join(reference.short_fund(r['fund']) for r in stops[:4]) + ' (hold the units)')
-    priorities = ['Confirm %s.' % ', '.join(confirm),
+    priorities = ['Confirm %s.' % and_list(confirm),
                   'Set up a %s emergency fund (Add to a liquid fund) and put term and health cover in place.' % rupees(emergency),
                   'Step up SIPs (at minimum %d%% a year) and, if affordable, move towards %s now and %s over time.' % (step, rupees(plan_b_total), rupees(plan_a_total)),
                   'Consolidate to a core set of funds and Add %s and %s from the firm’s basket.' % (core, debt),
@@ -900,7 +957,7 @@ def build(req, stores, as_of=None):
     first_glide = min((g['glide_from'] for g in goals if g['kind'] != 'retirement' and g['years'] > 3), default=None)
     missing_names = [f.split(' — ', 1)[1].split(':')[0] for f in sip_findings if f.startswith(('Missing', 'Orphan'))]
     harvesters = [t['member'] for t in tax_members if t['harvest'] > 0]
-    timeline = [('Within 2 weeks', 'Confirm %s, the tax regime, EPF / PPF / NPS and existing insurance; pull the CAS for every member (purchase dates, true XIRR).' % ', '.join(c for c in confirm if c != 'insurance')),
+    timeline = [('Within 2 weeks', 'Confirm %s; pull the CAS for every member (purchase dates, true XIRR).' % and_list([c for c in confirm if c != 'insurance'] + ['the tax regime', 'EPF / PPF / NPS', 'existing insurance'])),
                 ('Before the next SIP date' + (' (%s)' % nd.strftime('%d %b %Y') if nd else ''), 'Submit the Plan A SIP changes (new registrations take a few working days) and add a %d%% yearly step-up on every SIP.%s'
                  % (step, (' Check the missing instalments: %s.' % '; '.join(missing_names)) if missing_names else '')),
                 ('Within 1 month', 'Term and health cover in place; Add to a liquid fund and build the %s emergency fund.%s' % (rupees(emergency), (' ' + '; '.join(moves) + ' (after advisor and client approval).') if moves else '')),
@@ -909,8 +966,9 @@ def build(req, stores, as_of=None):
                 ('Every April', 'Raise every SIP by %d%%, rebalance to the target mix, harvest LTCG for each PAN, review insurance and goal costs.' % step),
                 ('After 12 months', ('Benchmark %s against peers; Switch the units to an index fund if they still lag. ' % ', '.join(reference.short_fund(r['fund']) for r in lagging[:4]) if lagging else '')
                  + 'Re-check the holdings that will have crossed 12 / 24 months for tax; a full plan review.'),
-                ('Glide-path trigger year' + (' (%s)' % ' / '.join(str(y) for y in sorted({first_glide, ret['glide_year']}) if y) if first_glide or ret.get('glide_year') else ''),
-                 'Begin the glide path: the nearest goal’s money moves into debt / liquid (at least 70%% debt in its final 12 months); retirement equity steps down about 4 points a year from age %d.' % ret['glide_age'])]
+                ('Glide-path trigger year' + ((' (%s)' % ' / '.join(str(y) for y in sorted({y for y in (first_glide, ret.get('glide_year')) if y}))) if (first_glide or ret.get('glide_year')) else ''),
+                 ('Begin the glide path: the nearest goal’s money moves into debt / liquid (at least 70%% debt in its final 12 months); retirement equity steps down about 4 points a year from age %d.' if first_glide
+                  else 'Begin the retirement glide path: equity steps down about 4 points a year from age %d towards 35–40%% at retirement.') % ret['glide_age'])]
 
     plan = {'kind': 'financial_plan', 'as_of': as_of.isoformat(), 'status': STATUS, 'governance': GOVERNANCE,
             'family_name': req.get('family_name') or ' & '.join(m['name'] for m in members),

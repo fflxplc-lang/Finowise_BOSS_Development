@@ -241,7 +241,7 @@ class PlanTest(unittest.TestCase):
         ins = self.p['insurance']
         self.assertIn('ZZ Ravi Plan: pure term cover of about ₹3.00 Cr until age 60', ins['term'][0])   # 12 × ₹24 lakh, rounded to ₹25 lakh
         self.assertIn('income not on record', ins['term'][1])
-        self.assertIn('₹10 lakh family floater for ZZ Ravi Plan, ZZ Meera Plan, ZZ Aarav, ZZ Anya plus a ₹50 lakh super top-up', ins['health'])
+        self.assertIn('₹10 lakh family floater for ZZ Ravi Plan, ZZ Meera Plan, ZZ Aarav and ZZ Anya plus a ₹50 lakh super top-up', ins['health'])
         F = self.p['foundation']
         self.assertLessEqual(F['from_trims'], F['gap'])
         self.assertAlmostEqual(F['monthly_build'], (F['gap'] - F['from_trims']) / 6, delta=1)
@@ -281,6 +281,55 @@ class PlanTest(unittest.TestCase):
             fp.build(dict(REQ, client_ids=['nobody']), stores())
         with self.assertRaises(ValueError):
             fp.build({'as_of': AS_OF}, stores())
+
+
+class DuplicateRecordsTest(unittest.TestCase):
+    """One investor filed twice — a platform import in capitals with nothing on it, and a hand-typed record with the
+    holdings — with no PAN or mobile in common: one member, never a family of two."""
+
+    @staticmethod
+    def dup_stores(**extra):
+        clients = [dict({'id': 'd1', 'cmsName': 'ZZ VISHAL KUMAR', 'clientCode': 'ZZV01'}, **extra.get('d1', {})),
+                   dict({'id': 'd2', 'cmsName': 'ZZ Vishal Kumar', 'dob': '1984-07-15', 'riskProfile': 'Moderate'}, **extra.get('d2', {}))]
+        hold = [{'id': 'v1', 'clientId': 'd2', 'schemeName': 'Quant Flexi Cap Gr Reg Plan', 'invested': 200000, 'current': 260000, 'purchaseDate': '2022-01-05'},
+                {'id': 'v2', 'clientId': 'd2', 'schemeName': 'ICICI Pru Corp Bond Gr', 'invested': 50000, 'current': 56000, 'purchaseDate': '2023-02-05'}]
+        sips = [{'id': 'vs1', 'clientId': 'd2', 'schemeName': 'Quant Flexi Cap Gr Reg Plan', 'monthlyAmount': 6000, 'startDate': '2022-01-05', 'sipDate': 5, 'status': 'Active', 'invested': 200000}]
+        return {'clients': clients, 'platformHoldings': hold, 'platformSips': sips, 'transactions': [], 'schemes': [], 'team': []}
+
+    def plan(self, st):
+        return fp.build({'client_ids': ['d1', 'd2'], 'monthly_expenses': 60000, 'as_of': AS_OF}, st)
+
+    def test_case_variants_without_a_pan_are_one_member_with_the_holdings(self):
+        st = self.dup_stores()
+        self.assertEqual(len([p for p in fp.normalize.people(st) if p['id'] in ('d1', 'd2')]), 2)    # the records really are separate
+        p = self.plan(st)
+        self.assertEqual([m['name'] for m in p['members']], ['ZZ Vishal Kumar'])
+        self.assertEqual(p['family_name'], 'ZZ Vishal Kumar')
+        self.assertNotIn('&', p['family_name'])
+        self.assertEqual(p['household']['value'], 316000)
+        self.assertEqual(p['household']['sip'], 6000)
+        self.assertEqual(p['members'][0]['dob'], '1984-07-15')
+        self.assertTrue(p['answer'].startswith('**📘 Financial Plan — ZZ Vishal Kumar** (DRAFT'))
+        self.assertNotRegex(json.dumps(p['sections'], ensure_ascii=False), r'ZZ VISHAL KUMAR')
+        self.assertEqual(p['tax']['combined_exempt'], 125000)                 # one PAN, not two
+        self.assertNotIn('lifespan', ' '.join(p['summary_findings']))         # no "younger spouse"
+        self.assertEqual(p['priorities'][0], 'Confirm income (ZZ Vishal Kumar) and insurance.')
+        self.assertIn('individual health policy for ZZ Vishal Kumar', p['insurance']['health'])
+        self.assertEqual(len(p['timeline']), 7)                               # no child goal: the glide-path row still works
+        self.assertIn('retirement glide path', p['timeline'][-1][1])
+
+    def test_the_same_pan_on_both_is_one_member(self):
+        p = self.plan(self.dup_stores(d1={'pan': 'ZZZPV1234V'}, d2={'pan': 'ZZZPV1234V', 'cmsName': 'ZZ V Kumar'}))
+        self.assertEqual(len(p['members']), 1)
+
+    def test_different_pans_dates_of_birth_or_a_family_link_are_two_people(self):
+        for extra in ({'d1': {'pan': 'ZZZPV1111V'}, 'd2': {'pan': 'ZZZPV2222V'}},     # two PANs
+                      {'d1': {'dob': '1958-02-01'}},                                   # father and son of one name
+                      {'d1': {'familyHeadLookup': 'd2'}}):                            # filed as family
+            p = self.plan(self.dup_stores(**extra))
+            self.assertEqual(len(p['members']), 2, extra)
+        p = self.plan(dict(self.dup_stores(), clients=self.dup_stores()['clients'][:1] + [{'id': 'd2', 'cmsName': 'ZZ Vishal Sharma', 'dob': '1984-07-15'}]))
+        self.assertEqual(len(p['members']), 2)                                   # different names
 
 
 class EndpointTest(unittest.TestCase):

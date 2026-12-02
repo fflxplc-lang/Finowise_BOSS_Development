@@ -67095,7 +67095,7 @@ async function riaEngRun(e, q){
     } else if(e.kind === 'book'){
       j = await riaEngPost('book/report', {});
     } else if(e.kind === 'plan'){
-      j = await riaEngPost('financial-plan', Object.assign({client_ids: e.family.map(c=>c.id)}, e.params));
+      j = await riaEngPost('financial-plan', Object.assign({client_ids: [...new Set(e.family.flatMap(c=>c._planIds || [c.id]))]}, e.params));
       actions.push({label: '📄 Download Financial Plan (PDF)', act: {t: 'plan'}});
     } else {
       j = await riaEngPost('client/analyze', {client_id: id});
@@ -67221,15 +67221,43 @@ async function riaResRun(e, q){
    given in full. A DRAFT for the advisor; Hold / Reduce / Switch / Review
    and Stop / Increase / Keep SIP only.
    ===================================================================== */
+/* Two records of one investor — a platform import "VISHAL KUMAR" and a hand-typed "Vishal Kumar", with no PAN or mobile in
+   common to join them — are one member, never a family of two (02-12-2026). The same person: a shared record id, the same
+   full PAN, or the same clean name with no two different PANs, no two different dates of birth and no family link between
+   them. Different PANs, different names or an explicit family link make two people. */
+function riaPlanSamePerson(a, b){
+  if(!a || !b) return false;
+  if(riaIdsOf(a).some(i=>riaIdsOf(b).includes(i))) return true;
+  const pan = c => { const v = String(c.pan || '').trim().toUpperCase(); return RIA_PAN_FULL.test(v) ? v : ''; };
+  const pa = pan(a), pb = pan(b);
+  if(pa && pb) return pa === pb;
+  const ka = riaCleanNameKey(a);
+  if(!ka || ka !== riaCleanNameKey(b)) return false;
+  if(a.dob && b.dob && String(a.dob).slice(0, 10) !== String(b.dob).slice(0, 10)) return false;
+  return !(riaIdsOf(a).includes(b.familyHeadLookup) || riaIdsOf(b).includes(a.familyHeadLookup));
+}
+/* One entry per person; a person with several records keeps the one with holdings (then a date of birth, then a risk
+   profile) and carries every record id, so the engine reads all of their holdings and SIPs. */
+function riaPlanMembers(list){
+  const groups = [];
+  (list || []).forEach(c=>{ const g = groups.find(x=>x.some(y=>riaPlanSamePerson(y, c))); if(g) g.push(c); else groups.push([c]); });
+  const value = c => typeof riaPositions === 'function' ? riaPositions(c).reduce((n, p)=>n + (Number(p.current) || 0), 0) : 0;
+  return groups.map(g=>{
+    if(g.length === 1) return g[0];
+    const score = c => (value(c) > 0 ? 4 : 0) + (c.dob ? 2 : 0) + (c.riskProfile ? 1 : 0);
+    const primary = g.slice().sort((x, y)=>(score(y) - score(x)) || (value(y) - value(x)))[0];
+    return Object.assign({}, primary, {_planIds: [...new Set(g.flatMap(x=>x._planIds || riaIdsOf(x)))]});
+  });
+}
 function riaPlanFamily(t, c){
-  const named = typeof bossClientsNamedIn === 'function' ? bossClientsNamedIn(t) : [];
-  const out = named.length > 1 ? named.slice() : c ? [c] : [];
+  const named = riaPlanMembers(typeof bossClientsNamedIn === 'function' ? bossClientsNamedIn(t) : []);
+  const out = named.length ? named.slice() : c ? [c] : [];
   if(out.length === 1){
-    const one = out[0], head = one.familyHeadLookup || one.id;
-    (DB.clients || []).filter(x=>!x.deletedAt && x.id !== one.id && (x.id === head || x.familyHeadLookup === head) && (typeof bossCanSeeClient !== 'function' || bossCanSeeClient(x)))
-      .forEach(x=>{ if(!out.some(o=>o.id === x.id)) out.push(x); });
+    const one = out[0], ids = one._planIds || riaIdsOf(one), heads = new Set([one.familyHeadLookup || one.id].concat(ids));
+    (DB.clients || []).filter(x=>!x.deletedAt && !ids.includes(x.id) && (heads.has(x.id) || heads.has(x.familyHeadLookup)) && (typeof bossCanSeeClient !== 'function' || bossCanSeeClient(x)))
+      .forEach(x=>{ if(!out.some(o=>(o._planIds || riaIdsOf(o)).includes(x.id))) out.push(x); });
   }
-  return out.slice(0, 6);
+  return riaPlanMembers(out).slice(0, 6);
 }
 function riaPlanParams(t){
   const out = {};
@@ -67254,7 +67282,7 @@ function riaPlanPdfBlocks(P){
   const C = typeof PDF_DECK !== 'undefined' ? PDF_DECK : {}, H = P.household || {};
   const b = [{t: 'banner', kicker: 'RIA AI · INVESTMENT ANALYSIS & FINANCIAL PLAN', title: P.family_name,
     subtitle: (P.members || []).map(m=>m.name + (m.code ? ' (' + m.code + ')' : '')).join(' · ') + ' · Prepared ' + P.as_of,
-    chips: ['DRAFT for advisor review', (P.goals || []).length + ' goals', 'Plan A ' + riaCompact2(P.plan_a_total || 0) + '/month']}];
+    chips: ['DRAFT for advisor review', (P.goals || []).length + ((P.goals || []).length === 1 ? ' goal' : ' goals'), 'Plan A ' + riaCompact2(P.plan_a_total || 0) + '/month']}];
   b.push({t: 'cards', items: [{label: 'Household value', value: riaCompact2(H.value || 0), note: 'invested ' + riaCompact2(H.invested || 0), accent: C.teal},
     {label: 'Gain', value: H.gain_pct == null ? '—' : (Math.round(H.gain_pct * 10) / 10) + '%', note: riaCompact2(H.gain || 0), accent: C.emerald},
     {label: 'SIPs now', value: riaCompact2(H.sip || 0), note: 'a month', accent: C.blue},
