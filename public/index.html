@@ -6042,6 +6042,28 @@ const CMS_FIELDS = {
     {k:'modelPortfolio',l:'Model Portfolio',t:'text'},
     {k:'riskProfile',l:'Risk Profile',t:'select',opts:['Conservative','Moderate','Aggressive']},
   ],
+  /* Everything the lead carried in LMS. Converting copies every lead
+     field onto the client, so these were on the record all along — the
+     form simply never showed them. Same keys as LMS, so the values a
+     lead arrived with are the values shown here. */
+  'Lead Details (from LMS)': [
+    {k:'source',l:'Lead Source',t:'select',optsKey:'lms.sources'},
+    {k:'referrerClientId',l:'Client Name (referred by)',t:'clientselect',show:{field:'source',values:['Client Referral']}},
+    {k:'referrerPartnerId',l:'Partner Name (referred by)',t:'partnerselect',show:{field:'source',values:['Partner','Sub Distributor']}},
+    {k:'referrerEmployeeId',l:'Employee Name (referred by)',t:'team',show:{field:'source',values:['Employee Referral']}},
+    {k:'referralName',l:'Referral Name',t:'text'},
+    {k:'callType',l:'Call Type',t:'select',opts:['Outbound','Inbound']},
+    {k:'productInterest',l:'Product Interest',t:'select',opts:['Mutual Funds','Life Insurance','Health Insurance','General Insurance','PMS','AIF','LAS','Other']},
+    {k:'fslLevel',l:'FSL Level',t:'select',optsKey:'lms.fslLevels'},
+    {k:'modeOfHolding',l:'Mode of Holding',t:'select',opts:['Single','Joint']},
+    {k:'age',l:'Age',t:'number',num:{min:0,max:120}},
+    {k:'occupation',l:'Occupation',t:'text'},
+    {k:'lmsOwner',l:'Lead Owner in LMS (Team Member Assigned)',t:'team'},
+    {k:'relationshipMember',l:'Relationship Member Name',t:'team'},
+    {k:'operationsMember',l:'Operations Team Member Name (OE)',t:'team'},
+    {k:'nextFollowup',l:'Next Follow-up',t:'date'},
+    {k:'description',l:'Lead Description / Notes',t:'textarea'},
+  ],
   'Insurance Underwriting Details': [
     {k:'height',l:'Height (cm)',t:'number',num:{min:30,max:272},ph:'e.g., 170',vm:'Please enter a valid height.'},
     {k:'weight',l:'Weight (kg)',t:'number',num:{min:2,max:400},ph:'e.g., 65',vm:'Please enter a valid weight.'},
@@ -46339,6 +46361,9 @@ function cmsFormStartValues(client){
   }
   if(!v.covidHistoryAnswer && String(v.covidHistory || '').trim()) v.covidHistoryAnswer = 'Yes';
   if(v.aadhaar && /^[0-9]{4}$/.test(String(v.aadhaar))) v.aadhaar = aadhaarMasked(v.aadhaar);
+  /* A converted client keeps its lead's source as lmsSource; older ones
+     may have only that, so the Lead Source box opens on it. */
+  if(!v.source && v.lmsSource) v.source = v.lmsSource;
   return v;
 }
 function cmsHealthCertHtml(clientId){
