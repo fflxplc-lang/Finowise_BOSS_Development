@@ -20,7 +20,7 @@ SCREEN = re.compile(r'\b(screen(er)?|stocks?\s+(with|having|jinke|jinka|where)|l
                     r'top quartile|quartile record|consistent funds?|(\d)\s*(/|of)\s*5\s*years?|undervalued|overvalued|cheap stocks|weak stocks|kamzor|mehenge|'
                     r'kaunse stocks|which stocks|best .* stocks|top \d+ .*stocks)\b', re.I)
 CLIENT_SCREEN = re.compile(r'\b(client|portfolio|holdings?|statement|iske|inke|uske|mere)\b.*\b(weak|overvalued|expensive|kamzor|mehenge)\b|\b(weak|overvalued|kamzor|mehenge)\b.*\b(client|portfolio|holdings?)\b', re.I)
-FILLER = re.compile(r'\b(analy[sz]e|analysis|analyse|kaisa|kaisi|kaise|hai|hain|h|he|rahega|lagta|lag raha|stock|stocks|share|shares|company|ka|ki|ke|kya|about|'
+FILLER = re.compile(r'\b(analy[sz]e|analysis|analyse|kaisa|kaisi|kaise|kesa|kesi|kese|hai|hain|hein|h|he|rahega|lagta|lag raha|stock|stocks|share|shares|company|ka|ki|ke|kya|about|'
                     r'tell me|batao|bataiye|please|pls|deep[- ]?dive|outlook|fundamentals?|valuation|review|research|of|on|the|me|mein|in|view|opinion|how is|how\'s|'
                     r'what about|do|karo|kar|sir|ji|abhi|now|today|aaj|naya|latest|ltd|limited|share price|price|detail|details|full|complete|report|chahiye|is)\b', re.I)
 # questions that belong to the CRM / portfolio flows, never to research (the page checks the same words first)

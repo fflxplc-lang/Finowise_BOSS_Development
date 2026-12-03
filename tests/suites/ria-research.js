@@ -134,6 +134,17 @@ suite(async t => {
       return 'deep-dive with Yahoo + Trendlyne sources, only TCS.NS read; pill → TCS vs INFY table';
     });
 
+    await t.step('2b. the common spellings — "kaisa hain", "kesa hai", "kaise hain" — get the same deep-dive', async () => {
+      const bad = [];
+      for(const q of ['TCS kaisa hain', 'TCS kesa hai', 'TCS kaise hain?']){
+        await fresh();
+        const a = await ask(q);
+        if(a.engine !== 'research' || !/^\*\*🔎 Tata Consultancy Services Ltd \(TCS\)\*\*/.test(a.content)) bad.push(q + ' → ' + (a.engine || 'no engine') + ': ' + a.content.slice(0, 200));
+      }
+      if(bad.length) throw new Error(bad.join('\n'));
+      return '3 spellings → the TCS deep-dive';
+    });
+
     await t.step('3. "HDFC Bank vs ICICI Bank": the head-to-head', async () => {
       hits.length = 0;
       const a = await ask('HDFC Bank vs ICICI Bank');

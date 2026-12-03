@@ -6,7 +6,7 @@ from ..financial_plan import clean, rupees
 GOVERNANCE = 'RIA AI provides analytical suggestions; human advisor & client approval is mandatory before executing any transaction.'
 RESEARCH_SIGNALS = ['Accumulate', 'Watch', 'Avoid fresh exposure']
 HOLDING_SIGNALS = ['Hold', 'Reduce', 'Switch', 'Review']
-HINGLISH_STRONG = re.compile(r'\b(kaisa|kaisi|kaise|hai|hain|kaunse|konse|batao|bataiye|dikhao|karo|jinke|jinka|achha|accha|behtar|kamzor|mehenge|sasta|chahiye)\b', re.I)
+HINGLISH_STRONG = re.compile(r'\b(kaisa|kaisi|kaise|kesa|kesi|kese|hai|hain|hein|kaunse|konse|batao|bataiye|dikhao|karo|jinke|jinka|achha|accha|behtar|kamzor|mehenge|sasta|chahiye)\b', re.I)
 HINGLISH_WEAK = re.compile(r'\b(kya|ka|ki|ke|mein|me|aur|ya|wala|wale|kaun)\b', re.I)
 DEVANAGARI = re.compile(r'[ऀ-ॿ]')
 
