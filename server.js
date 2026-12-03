@@ -2430,7 +2430,7 @@ function marketTechnicals(C, H, L, V, price, rsi, sma50, sma200) {
   return t;
 }
 /* One listing's year of daily prices, read down to what an advisor uses. */
-async function marketQuote(symbol) {
+async function marketQuote(symbol, opts) {
   const json = await marketGet('/v8/finance/chart/' + encodeURIComponent(symbol) + '?range=1y&interval=1d', marketTtl(60 * 1000));
   const r = json && json.chart && json.chart.result && json.chart.result[0];
   if (!r || !r.meta) return null;
@@ -2472,7 +2472,22 @@ async function marketQuote(symbol) {
     closes: bars.slice(-60).map((b, i, a) => [istDay(b.t), marketRound(i === a.length - 1 && istDay(b.t) === istDay(time) ? price : b.c)]),
     // The whole year, for the large chart a click on the card opens. Not sent to the model.
     history: history,
+    // Research only: the year's daily open / high / low / close / volume, for pivots, ATR and swing levels.
+    ...(opts && opts.ohlc ? { ohlc: (r.timestamp || []).map((t, i) => [istDay(t * 1000), marketRound((q.open || [])[i]), marketRound((q.high || [])[i]),
+      marketRound((q.low || [])[i]), marketRound((q.close || [])[i]), (q.volume || [])[i] || 0]).filter((b) => [1, 2, 3, 4].every((k) => b[k] != null && isFinite(b[k]))) } : {}),
   };
+}
+/* Research only: the last five sessions in 15-minute candles, for VWAP, intraday ATR and the day's range. Kept a
+   minute. [time ISO, open, high, low, close, volume]; an empty list when the feed has none (the engine then works
+   from daily candles and says so). */
+async function marketIntraday(symbol) {
+  const json = await marketGet('/v8/finance/chart/' + encodeURIComponent(symbol) + '?range=5d&interval=15m', marketTtl(60 * 1000));
+  const r = json && json.chart && json.chart.result && json.chart.result[0];
+  if (!r) return { interval: '15m', bars: [] };
+  const q = ((r.indicators || {}).quote || [])[0] || {};
+  const bars = (r.timestamp || []).map((t, i) => [new Date(t * 1000).toISOString(), marketRound((q.open || [])[i]), marketRound((q.high || [])[i]),
+    marketRound((q.low || [])[i]), marketRound((q.close || [])[i]), (q.volume || [])[i] || 0]).filter((b) => [1, 2, 3, 4].every((k) => b[k] != null && isFinite(b[k])));
+  return { interval: '15m', range: '5d', bars: bars.slice(-400) };
 }
 const MARKET_SYMBOL_RE = /^[\^A-Za-z0-9.&_-]{1,30}$/;
 // GET /api/market/quote?q=<company, index or symbol>, or ?symbol=<the feed's own symbol> to refresh one listing without searching
@@ -3385,10 +3400,15 @@ app.post('/api/ria/engine/research', checkApiKey, async (req, res) => {
           sym = found.listings.length ? found.listings[0].symbol : null;
         }
         if (!sym) { quotes[key] = { error: 'not found on the live feed' }; return; }
-        const qt = await marketQuote(sym);
+        const qt = await marketQuote(sym, { ohlc: !!(n && n.bars) });
         if (!qt) { quotes[key] = { error: 'no price for ' + sym }; return; }
         const slim = {}; RIA_RES_QUOTE_KEYS.forEach(k => { if (qt[k] !== undefined) slim[k] = qt[k]; });
         quotes[key] = { quote: slim, source: MARKET_SOURCE, fetchedAt: new Date().toISOString() };
+        // A single stock's deep-dive asks for candles too: the year's daily ones, and 15-minute ones when the feed has them.
+        if (n && n.bars) {
+          quotes[key].ohlc = (qt.ohlc || []).slice(-260);
+          try { quotes[key].intraday = await marketIntraday(qt.symbol || sym); } catch (e) { quotes[key].intraday = { interval: '15m', bars: [], error: 'intraday candles could not be read' }; }
+        }
       } catch (e) { quotes[key] = { error: 'the live feed did not answer' }; }
     });
     r = await riaEngineCall('POST', '/research', Object.assign(body, { quotes }), 60000);

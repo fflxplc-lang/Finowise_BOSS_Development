@@ -91,7 +91,7 @@ class ResearchTest(unittest.TestCase):
 
     def test_deepdive_two_steps_with_sources(self):
         a, need = self.ask('TCS kaisa hai?')
-        self.assertEqual(need, [{'key': 'TCS', 'symbol': 'TCS.NS', 'query': None}])
+        self.assertEqual(need, [{'key': 'TCS', 'symbol': 'TCS.NS', 'query': None, 'bars': True}])
         t = a['answer']
         self.assertTrue(a['handled'])
         self.assertEqual(a['mode'], 'deepdive')
@@ -113,7 +113,7 @@ class ResearchTest(unittest.TestCase):
     def test_indicator_words_are_never_a_stock(self):
         # "price, RSI, 50/200 DMA aur valuation" around a name: one deep-dive of that stock, and "DMA" is never looked up
         a, need = self.ask('TCS ka price, RSI, 50/200 DMA aur valuation batao')
-        self.assertEqual(need, [{'key': 'TCS', 'symbol': 'TCS.NS', 'query': None}])
+        self.assertEqual(need, [{'key': 'TCS', 'symbol': 'TCS.NS', 'query': None, 'bars': True}])
         self.assertTrue(a['handled'])
         self.assertEqual(a['mode'], 'deepdive')
         self.assertEqual([e['key'] for e in a['entities']], ['TCS'])

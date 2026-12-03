@@ -30,7 +30,8 @@ SPLIT = re.compile(r'\s+(?:vs\.?|versus|v/s|or|ya|aur|and|with|se|against)\s+|\s
 # technical-indicator words are never part of a stock's name: "50/200 DMA" must never find DMART, "RSI" never a ticker
 INDICATORS = re.compile(r'\b[0-9]+\s*/\s*[0-9]+\s*(?:dma|ema|sma|day)?\b|\b[0-9]+\s*-?\s*(?:dma|ema|sma|days?)\b|'
                         r'\b(?:rsi|macd|adx|dma|ema|sma|moving averages?|technicals?|chart|support|resistance|momentum|trend|p\s*/\s*e|p\s*/\s*b|pe|pb|eps|roe|roce|'
-                        r'52[- ]?weeks?(?:\s+(?:high|low))?|levels?)\b', re.I)
+                        r'52[- ]?weeks?(?:\s+(?:high|low))?|levels?|intraday|trade|trading|setups?|vwap|atr|pivots?|camarilla|ltp|entry|stop[- ]?loss|sl|targets?|'
+                        r'breakout|breakdown|reversal|swing|bullish|bearish|long|short|candles?|r\s*:\s*r|risk\s*reward)\b', re.I)
 
 
 def _clean_frag(s):
@@ -40,7 +41,9 @@ def _clean_frag(s):
     s = re.sub(r'\b(compare|comparison|between|better|behtar|kaun|muqabla|mukabla)\b', ' ', s, flags=re.I)
     s = re.sub(r'[,;/]+', ' ', s)
     s = re.sub(r'\s+', ' ', s).strip(' -:')
-    return re.sub(r'^(?:aur|and|or|ya|bhi)\s+|\s+(?:aur|and|or|ya|bhi)$', '', s, flags=re.I).strip()
+    for _ in range(3):      # "HDFC Bank with and" → "HDFC Bank"
+        s = re.sub(r'^(?:aur|and|or|ya|bhi|with|for)\s+|\s+(?:aur|and|or|ya|bhi|with|for)$', '', s, flags=re.I).strip()
+    return s
 
 
 def _entity(frag, sheet):
@@ -91,13 +94,16 @@ def _holdings(req, stores):
 INDEX_WORDS = re.compile(r'^(nifty( 50)?|sensex|bank ?nifty|nifty bank|market|markets|share market|stock market|indices|index)$', re.I)
 
 
-def _need(ents):
+def _need(ents, mode=None):
     out = MF.need([e for e in ents if e['kind'] == 'fund'])
     for e in ents:
         if e['kind'] != 'stock':
             continue
         r = e.get('row') or {}
-        out.append({'key': e['key'], 'symbol': (str(r['nse']).upper() + '.NS') if r.get('nse') else None, 'query': None if r.get('nse') else (r.get('name') or e['frag'])})
+        n = {'key': e['key'], 'symbol': (str(r['nse']).upper() + '.NS') if r.get('nse') else None, 'query': None if r.get('nse') else (r.get('name') or e['frag'])}
+        if mode == 'deepdive':
+            n['bars'] = True        # one stock's deep-dive: Node brings daily and 15-minute candles for the trade setup
+        out.append(n)
     return out[:4]
 
 
@@ -202,7 +208,7 @@ def answer(req, store=None):
             if pf and pr['name'] != ents[0]['label']:
                 ents.append({'kind': 'fund', 'key': 'MF:' + pr['name'], 'label': pr['name'], 'fund': pf, 'frag': pr['name'], 'peer_of': ents[0]['key']})
         if first:
-            need = _need(ents)
+            need = _need(ents, mode)
             if need:
                 return {'handled': True, 'need': need, 'mode': mode}
         quotes = _quotes(req, ents, store)

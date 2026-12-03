@@ -8,6 +8,7 @@ import datetime
 from .. import analysis as an
 from . import data as D
 from . import mf as MF
+from . import technicals as TX
 from .text import GOVERNANCE, L, crore, money, num, pct, tidy
 
 
@@ -171,6 +172,10 @@ def deepdive(ent, qd, sheet, ctx, lang):
         out.append('_%s_' % quote_line(qd))
     else:
         out += ['', '**%s** — %s.' % (T['price'], T['nofetch'] + ((' (' + qd['error'] + ')') if qd and qd.get('error') else ''))]
+    # 1–5: the technical & intraday trade setup, from the candles (advisor chat only; the client PDFs never carry it)
+    setup, _ = TX.section(qd, lang, quote_line(qd)) if q else ([], None)
+    if setup:
+        out += setup + ['', '**%s**' % TX.W[lang if lang in TX.W else 'en']['rest']]
     # fundamentals & valuation
     if row:
         f = [x for x in [
@@ -254,7 +259,7 @@ def deepdive(ent, qd, sheet, ctx, lang):
             tl.append('volume %s× its 20-day average%s' % (num(t['volumeVsAvg20'], 2), ' — a spike' if t['volumeVsAvg20'] >= 1.5 else ''))
         if t.get('crossLast30'):
             tl.append(t['crossLast30'])
-        if tl:
+        if tl and not setup:
             out.append('**%s** — %s.' % (L[lang]['tech'], '; '.join(tl)))
         if q.get('price') and q.get('sma200'):
             (bull if q['price'] > q['sma200'] else risk).append('Price %s its 200-day average (₹%s).' % ('above' if q['price'] > q['sma200'] else 'below', num(q['sma200'], 2)))
@@ -274,7 +279,9 @@ def deepdive(ent, qd, sheet, ctx, lang):
         out += ['', '**%s**' % T['client']] + ['- ' + x for x in imp]
     sig, why = research_signal(row, sc, qd)
     out += ['', '**%s: %s** — %s.' % (T['signal'], sig, why)]
-    return out, {'signal': sig, 'held': held, 'code': code, 'name': name, 'peer': (best_peer(row, sheet) or [None])[0] if row else None}
+    if setup:
+        out += TX.footer(lang)
+    return out, {'setup': bool(setup), 'signal': sig, 'held': held, 'code': code, 'name': name, 'peer': (best_peer(row, sheet) or [None])[0] if row else None}
 
 
 # ---------------------------------------------------------------------------
