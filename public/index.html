@@ -38242,6 +38242,18 @@ function uiFocusRestore(snap){
   try{ el.focus({preventScroll:true}); }catch(e){ try{ el.focus(); }catch(e2){ return; } }
   if(snap.start !== null){ try{ el.setSelectionRange(snap.start, snap.end); }catch(e){} }
 }
+/* Each page's heading and the line under it. RIA AI reads it too, to say what DST or DWT is. */
+function pageTitlesMap(){
+  return {dashboard:['Dashboard','Overview across all modules'],lms:['Lead Management System','Lifecycle: New → Qualified → Converted'],lng:['LNG · Lead Nurture Group','Every lead marked Not Qualified, kept warm until it is ready'],cms:['Client Management System','Single source of truth for every client'],rms:['Review Management System','Portfolio, goal & risk-profile reviews'],dst:['DST · Daily Service Tracker','Service requests & their SLA'],recommendations:['Execution Tracker','Allocation forms prepared for a client, approved internally, then signed off by the client'],allocpdf:['Execution Tracker','The allocation form as the client receives it'],planoutput:['Plan Output','The plan the blueprint produced, goal by goal'],sevenevents:[SE_FULL,'The firm\'s seven events, from the input form through to the execution plan'],fsl:['FSL — Financial Success Ladder','Six levels of wealth, from the input form through to the plan and its allocation'],gab:['GAB — Golden Age Blueprint','The nine steps of the retirement workbook, from the input form through to the plan and its allocation'],meetings:['Meetings','Schedule meetings and track Minutes of Meeting (MOM)'],calls:['Call Logs','Calls made to and received from leads and clients'],mailbox:['Mail','Every email BOSS has sent, whoever sent it and whatever sent it'],portfolio:['Portfolio Review','Live AUM, SIP and annual premium, product by product and fund by fund'],arc:['ARC · Annual Review Calendar','Client reviews, scheduled automatically from each category\'s configured frequency'],dwt:['DWT · Daily Working Tracker','Design your week, track what actually happened'],djt:['DJT · Daily Job Tracker','Yesterday and today — work collected from the modules that own it'],business:['Daily Business Tracker','Log and track business generated across products'],transactions:['Transaction Tracker','Order lifecycle from initiation through completion'],partners:['Partners','Referral partners & distributors, linked via LMS referrals'],campaigns:['Marketing','Campaign &amp; broadcast — one-time sends and always-on drip journeys'],projects:['Projects Tracker','Track firm initiatives — compliance drives (KYC / nominee / risk) and campaigns — with a live checklist and progress.'],analytics:['Analytics','Charts drawn from the live records you can see'],reports:['Reports','Fourteen reports across six sections \u2014 what the records can answer today, and what the ones awaiting data are waiting for'],mis:['MIS — Management Information System','One board for the whole business: the pipeline, the money, the reviews, the service and the people'],import:['Bulk Import','Upload a spreadsheet and map columns to CRM fields'],teammembers:['Team Members','Everyone in the business — roles, reporting lines and the work they own'],settings:['Setup','Everything an administrator can configure, grouped by area'],recyclebin:['Recycle Bin','Soft-deleted records — restore or permanently remove'],fqtests:['FQ Assessments','Every Financial Quotient assessment sent to a lead, and every one that has come back'],iseqforms:['ISEQ Forms','Every Investor Suitability questionnaire sent, and the risk profile each one came back with'],cifforms:['CIF Forms','Every Client Information Form sent for onboarding, and how far each one has got'],planforms:['Plan Input Forms','Every blueprint input form — filled here or sent to the client — and what came back on it'],ctforms:['C&T Forms','Every C&T form sent at a portfolio review, and the references that came back on it'],queries:['QMS · Query Management','Tickets raised by clients, worked by the team and closed when they are actually answered'],profile:['My Profile','View and edit your personal details, certifications & documents'],
+    hrdashboard:['HR','Attendance, incentives and appraisals — HR’s own records, read from the accounts the firm already has'],
+    chat:['Chat','Private and group conversations with your colleagues'],
+    inslife:['Life Insurance','Life policies after delivery — premiums, renewals and the end of the paying term'],
+    inshealth:['Health Insurance','Health policies after delivery — renewals and their history'],
+    insgeneral:['General Insurance','Motor, home and other general policies after delivery — renewals and their history'],
+    hrattendance:['Attendance Management','Punch in and out, your own history, and — for HR — everybody’s'],
+    hrincentive:['Incentive Management','Every employee’s incentive, this month and this financial year'],
+    hrappraisal:['Appraisal Management','Ratings, company growth and the increment, year by year']};
+}
 function render(){
   // Moving to another screen is not a re-render of this one: focus belongs to
   // wherever the new screen puts it, and the new screen opens at its top.
@@ -38317,15 +38329,8 @@ function render(){
       </div>
     </div>
   `;
-  const titles = {dashboard:['Dashboard','Overview across all modules'],lms:['Lead Management System','Lifecycle: New → Qualified → Converted'],lng:['LNG · Lead Nurture Group','Every lead marked Not Qualified, kept warm until it is ready'],cms:['Client Management System','Single source of truth for every client'],rms:['Review Management System','Portfolio, goal & risk-profile reviews'],dst:['DST · Daily Service Tracker','Service requests & their SLA'],recommendations:['Execution Tracker','Allocation forms prepared for a client, approved internally, then signed off by the client'],allocpdf:['Execution Tracker','The allocation form as the client receives it'],planoutput:['Plan Output','The plan the blueprint produced, goal by goal'],sevenevents:[SE_FULL,'The firm\'s seven events, from the input form through to the execution plan'],fsl:['FSL — Financial Success Ladder','Six levels of wealth, from the input form through to the plan and its allocation'],gab:['GAB — Golden Age Blueprint','The nine steps of the retirement workbook, from the input form through to the plan and its allocation'],meetings:['Meetings','Schedule meetings and track Minutes of Meeting (MOM)'],calls:['Call Logs','Calls made to and received from leads and clients'],mailbox:['Mail','Every email BOSS has sent, whoever sent it and whatever sent it'],portfolio:['Portfolio Review','Live AUM, SIP and annual premium, product by product and fund by fund'],arc:['ARC · Annual Review Calendar','Client reviews, scheduled automatically from each category\'s configured frequency'],dwt:['DWT · Daily Working Tracker','Design your week, track what actually happened'],djt:['DJT · Daily Job Tracker','Yesterday and today — work collected from the modules that own it'],business:['Daily Business Tracker','Log and track business generated across products'],transactions:['Transaction Tracker','Order lifecycle from initiation through completion'],partners:['Partners','Referral partners & distributors, linked via LMS referrals'],campaigns:['Marketing','Campaign &amp; broadcast — one-time sends and always-on drip journeys'],projects:['Projects Tracker','Track firm initiatives — compliance drives (KYC / nominee / risk) and campaigns — with a live checklist and progress.'],analytics:['Analytics','Charts drawn from the live records you can see'],reports:['Reports','Fourteen reports across six sections \u2014 what the records can answer today, and what the ones awaiting data are waiting for'],mis:['MIS — Management Information System','One board for the whole business: the pipeline, the money, the reviews, the service and the people'],import:['Bulk Import','Upload a spreadsheet and map columns to CRM fields'],teammembers:['Team Members','Everyone in the business — roles, reporting lines and the work they own'],settings:['Setup','Everything an administrator can configure, grouped by area'],recyclebin:['Recycle Bin','Soft-deleted records — restore or permanently remove'],fqtests:['FQ Assessments','Every Financial Quotient assessment sent to a lead, and every one that has come back'],iseqforms:['ISEQ Forms','Every Investor Suitability questionnaire sent, and the risk profile each one came back with'],cifforms:['CIF Forms','Every Client Information Form sent for onboarding, and how far each one has got'],planforms:['Plan Input Forms','Every blueprint input form — filled here or sent to the client — and what came back on it'],ctforms:['C&T Forms','Every C&T form sent at a portfolio review, and the references that came back on it'],queries:['QMS · Query Management','Tickets raised by clients, worked by the team and closed when they are actually answered'],profile:['My Profile','View and edit your personal details, certifications & documents'],
-    hrdashboard:['HR','Attendance, incentives and appraisals — HR’s own records, read from the accounts the firm already has'],
-    chat:['Chat','Private and group conversations with your colleagues'],
-    inslife:['Life Insurance','Life policies after delivery — premiums, renewals and the end of the paying term'],
-    inshealth:['Health Insurance','Health policies after delivery — renewals and their history'],
-    insgeneral:['General Insurance','Motor, home and other general policies after delivery — renewals and their history'],
-    hrattendance:['Attendance Management','Punch in and out, your own history, and — for HR — everybody’s'],
-    hrincentive:['Incentive Management','Every employee’s incentive, this month and this financial year'],
-    hrappraisal:['Appraisal Management','Ratings, company growth and the increment, year by year']};
+  const titles = pageTitlesMap();
+
   // Modules that draw their own header (and every profile) own the page title, so the
   // topbar one would just repeat it.
   const ownsHeader = (blueprintModuleFor(currentView) && window['_bpRec_'+blueprintModuleFor(currentView).type]
@@ -61550,6 +61555,177 @@ function aiCopy(i){
 /* Does this read like a request for a report? Worth asking, because a
    report takes a different route: the model writes a specification and
    BOSS builds the thing from records. */
+/* ---- "What does the Dashboard say?" — answered from the Dashboard's own cards ----
+
+   A question that names a card on the Dashboard (Live AUM, Live SIP, Number
+   of Clients, Business in Pipeline (DBT), Growth %, Revenue, Compliance) is
+   answered with the figures that card prints: the same dashCtx() over the
+   same records in the same scope, and only the cards this account may see
+   there. Nothing is estimated and no model is asked. Questions that name a
+   client, ask for a report or a chart, or ask about a stock go where they
+   went before. */
+const RIA_DASH_CARDS = {
+  aum:        /\blive\s+aum\b|\baum\b.{0,60}\b(equity|debt|hybrid|others?|products?|platforms?|category|categories|dashboard)\b|\b(equity|debt|hybrid|others?|product|platform)\s+aum\b/i,
+  sip:        /\blive\s+sips?\b|\bsips?\b.{0,60}\b(platforms?|dashboard)\b|\bplatforms?\b.{0,60}\bsips?\b/i,
+  clients:    /\bnumber\s+of\s+clients\b|\b(no\.?|number|count)\s+of\s+clients\b.{0,40}\bdashboard\b|\bclients?\s+(hold|holds|holding|have|having)\s+(equity|debt|hybrid|others?)\b|\b(equity|debt|hybrid|others?)\s+clients\b/i,
+  pipeline:   /\bbusiness\s+in\s+(the\s+)?pipeline\b|\bpipeline\b.{0,30}\bdbt\b|\bdbt\b.{0,30}\bpipeline\b/i,
+  growth:     /\bgrowth\s*(%|percent|percentage)|\bmonth\s+on\s+month\b|\bquarter\s+on\s+quarter\b|\byear\s+on\s+year\b|\b(qoq|yoy)\b/i,
+  revenue:    /\brevenue\b.{0,60}\b(dashboard|admin|commission|rate\s+card)\b|\b(dashboard|admin|our|firm'?s?|hamara|hamari|humara|humari)\b.{0,40}\brevenue\b|^\s*(what\s+is\s+)?(the\s+)?(current\s+|total\s+)?revenue\s*\??\s*$/i,
+  compliance: /\bcompliance\s*(%|percent|percentage|score|rate)|\boverall\s+compliance\b|\bcompliance\b.{0,60}\bdashboard\b|\bdashboard\b.{0,60}\bcompliance\b/i,
+};
+const RIA_DASH_ALL = /\bdashboard\s+(summary|overview|figures|numbers|cards|snapshot)\b|\b(summary|overview|figures|numbers)\s+(of|on|from)\s+(the\s+)?(admin\s+)?dashboard\b|\bdashboard\s+(par|pe|mein|me)\s+(kya|kitna)\b/i;
+const RIA_DASH_NOT = /\b(report|excel|xlsx|csv|pdf|download|chart|graph|pie|plot|branch[- ]?wise|rm[- ]?wise|list\s+of)\b/i;
+function riaDashPlatforms(){
+  try { return [...new Set(dashCtx().book.map(r=>String(r.platform||'').trim()).filter(Boolean))]; } catch(e){ return []; }
+}
+function riaDashIntent(q){
+  const t = String(q || '');
+  if(!t || t.length > 300 || RIA_DASH_NOT.test(t)) return null;
+  if(typeof DASHBOARD_WIDGETS === 'undefined' || typeof dashCtx !== 'function') return null;
+  let cards = Object.keys(RIA_DASH_CARDS).filter(k=>RIA_DASH_CARDS[k].test(t));
+  if(!cards.length && RIA_DASH_ALL.test(t)) cards = ['aum','sip','clients','pipeline','growth','revenue','compliance'];
+  if(!cards.length) return null;
+  /* A client named in the question is that client's question — but a platform's
+     name ("Finowise", "Anand Rathi") is not a client's, nor are the card's own words:
+     a client counts as named only by a word of their name that is neither. */
+  if(typeof bossClientsNamedIn === 'function'){
+    const skip = new Set(['live','aum','sip','sips','number','client','clients','business','pipeline','dbt','growth','revenue','compliance',
+      'dashboard','admin','equity','debt','hybrid','other','others','product','products','platform','platforms','lumpsum','insurance',
+      'month','quarter','year','total','current','overall','firm']);
+    riaDashPlatforms().forEach(p=>String(p).toLowerCase().split(/[^a-z0-9]+/).forEach(x=>{ if(x.length > 1) skip.add(x); }));
+    const text = ' ' + t.toLowerCase().replace(/[^a-z0-9\u0900-\u097f]+/g, ' ') + ' ';
+    const named = bossClientsNamedIn(t).some(c=>riaNameWords(c).some(w=>w.length > 1 && !skip.has(w) && text.indexOf(' ' + w + ' ') >= 0));
+    if(named) return null;
+  }
+  return {cards};
+}
+function riaDashPct(x, t){ return t ? (Math.round(x / t * 1000) / 10) + '%' : '—'; }
+function riaDashNamedPlatforms(q){
+  const t = ' ' + String(q || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ') + ' ';
+  return riaDashPlatforms().filter(p=>{
+    const n = ' ' + p.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() + ' ';
+    return n.trim() && t.indexOf(n) >= 0;
+  });
+}
+function riaDashCutTable(head, cut, total, fmt){
+  if(!cut || !cut.length) return '';
+  return ['| ' + head + ' | Value | Share |', '|---|---:|---:|']
+    .concat(cut.map(r=>'| ' + r.label + ' | ' + fmt(r.value) + ' | ' + riaDashPct(r.value, total) + ' |')).join('\n');
+}
+function riaDashCount(n){ return Number(n || 0).toLocaleString(typeof numberLocale === 'function' ? numberLocale() : 'en-IN'); }
+function riaDashSection(id, c, q){
+  const w = dashWidget(id);
+  const title = w ? dashTitle(w) : id;
+  if(!w || !dashMaySee(w)){
+    return '**' + title + '**\nThis card is not on your Dashboard (it is switched off, or your role or permissions do not include it), so RIA AI does not read it out either.';
+  }
+  const named = riaDashNamedPlatforms(q);
+  if(id === 'aum'){
+    const total = c.aumRows.reduce((s,r)=>s + r.aum, 0);
+    const cuts = mdBookCuts(c.aumRows, r=>r.aum);
+    const out = ['**' + title + ': ' + money(total) + '**'];
+    const asked = ['Equity','Debt','Hybrid','Others'].filter(p=>new RegExp('\\b' + p.replace(/s$/, '') + 's?\\b', 'i').test(q));
+    asked.forEach(p=>{ const r = cuts.product.find(x=>x.label === p); out.push('- ' + p + ': ' + money(r ? r.value : 0) + ' (' + riaDashPct(r ? r.value : 0, total) + ' of Live AUM)'); });
+    named.forEach(p=>{ const r = cuts.platform.find(x=>x.label === p); out.push('- ' + p + ': ' + money(r ? r.value : 0)); });
+    out.push('', riaDashCutTable('Product', cuts.product, total, money));
+    if(!named.length && cuts.platform.length > 1) out.push('', riaDashCutTable('Platform', cuts.platform, total, money));
+    const note = mdSourceNote(c.aumRows); if(note) out.push('', '_' + String(note).replace(/<[^>]+>/g, '') + '_');
+    return out.join('\n');
+  }
+  if(id === 'sip'){
+    const total = c.sipRows.reduce((s,r)=>s + r.sip, 0);
+    const cuts = mdBookCuts(c.sipRows, r=>r.sip);
+    const out = ['**' + title + ': ' + money(total) + ' a month**'];
+    named.forEach(p=>{ const r = cuts.platform.find(x=>x.label === p); out.push('- ' + p + ': ' + money(r ? r.value : 0) + ' (' + riaDashPct(r ? r.value : 0, total) + ')'); });
+    if(cuts.platform.length) out.push('- Highest platform: **' + cuts.platform[0].label + '** — ' + money(cuts.platform[0].value) + ' (' + riaDashPct(cuts.platform[0].value, total) + ')');
+    out.push('', riaDashCutTable('Platform', cuts.platform, total, money));
+    return out.join('\n');
+  }
+  if(id === 'clients'){
+    const n = c.clients.length, cut = c.clientCuts.product;
+    const out = ['**' + title + ': ' + riaDashCount(n) + '**'];
+    const asked = ['Equity','Debt','Hybrid','Others'].filter(p=>new RegExp('\\b' + p.replace(/s$/, '') + 's?\\b', 'i').test(q));
+    asked.forEach(p=>{ const r = cut.find(x=>x.label === p); out.push('- ' + p + ' clients: ' + riaDashCount(r ? r.value : 0)); });
+    if(cut.length) out.push('', '| Product | Clients holding it |', '|---|---:|', ...cut.map(r=>'| ' + r.label + ' | ' + riaDashCount(r.value) + ' |'));
+    out.push('', '_Product counts the clients who hold one: a client holding Equity and Debt is one client under each, so the products add up to more than the total._');
+    const uniq = typeof riaConsolidate === 'function' ? riaConsolidate(c.clients.slice()).length : n;
+    if(uniq !== n) out.push('_The Dashboard counts client records (' + riaDashCount(n) + '). RIA AI’s client lists count each investor once, merging records filed under the same person, which is ' + riaDashCount(uniq) + '._');
+    return out.join('\n');
+  }
+  if(id === 'pipeline'){
+    const out = ['**' + title + '** — logged and not yet completed', '', '| Type | Value | Entries |', '|---|---:|---:|'];
+    c.pipeline.forEach(p=>out.push('| ' + p.label + ' | ' + money(p.value) + ' | ' + p.n + ' |'));
+    c.pipeline.filter(p=>p.note).forEach(p=>out.push('', '_' + p.note + '_'));
+    return out.join('\n');
+  }
+  if(id === 'growth'){
+    const out = ['**' + title + '** — business completed in the period against the one before it', '', '| Period | Now | Before | Growth |', '|---|---:|---:|---:|'];
+    c.growth.forEach(g=>out.push('| ' + g.label + ' (' + g.note.toLowerCase() + ') | ' + money(g.cur) + ' | ' + money(g.prev) + ' | ' + (g.pct === null ? 'no base period' : (g.pct > 0 ? '+' : '') + g.pct + '%') + ' |'));
+    const none = c.growth.filter(g=>g.pct === null);
+    if(none.length) out.push('', 'Why no percentage: for ' + none.map(g=>g.label.toLowerCase()).join(', ') + ' the BEFORE period has ₹0 of completed business, and growth against zero cannot be worked out — so the card says "no base period" rather than a made-up figure.');
+    out.push('', '_AUM is not trended here: a transaction carries no date of its own, so the card trends business completed instead of guessing._');
+    return out.join('\n');
+  }
+  if(id === 'revenue'){
+    const r = c.rev;
+    const out = ['**' + title + ': ' + money(r.total) + '**'];
+    if(r.list.length){
+      out.push('', '| Product category | Rate | Revenue |', '|---|---:|---:|', ...r.list.map(x=>'| ' + x.label + ' | ' + x.rate + '% | ' + money(x.value) + ' |'));
+    } else {
+      out.push('Why: there are no rate card entries yet, so nothing can be worked out. Add them under **Setup → Business → Commission Rates**.');
+    }
+    if(r.unrated) out.push((r.list.length ? '' : '\n') + r.unrated + ' transaction' + (r.unrated === 1 ? '' : 's') + ' sit' + (r.unrated === 1 ? 's' : '') + ' in a product category with no rate on the card, so ' + (r.unrated === 1 ? 'it earns' : 'they earn') + ' nothing here.');
+    out.push('', '_Revenue is worked out from the commission rate each product category carries on the rate card; nothing stores it._');
+    return out.join('\n');
+  }
+  if(id === 'compliance'){
+    const k = c.comp;
+    if(k.pct === null) return '**' + title + '**\nNo percentage yet: there are no clients, or no compliance rules are configured for the Projects tracker.';
+    const out = ['**' + title + ': ' + k.pct + '%**, measured across ' + riaDashCount(k.clients) + ' client' + (k.clients === 1 ? '' : 's') + '.',
+      '', '| Rule | Clients meeting it | % |', '|---|---:|---:|', ...k.rules.map(r=>'| ' + r.label + ' | ' + riaDashCount(r.ok) + ' of ' + riaDashCount(r.of) + ' | ' + r.pct + '% |'),
+      '', '_Every client against every rule the Projects tracker pulls by, as one percentage._'];
+    return out.join('\n');
+  }
+  return '';
+}
+function riaDashAnswer(intent, q){
+  const c = dashCtx();
+  const parts = intent.cards.map(id=>riaDashSection(id, c, q)).filter(Boolean);
+  const scope = (typeof isAdmin === 'function' && isAdmin()) ? 'the whole firm' : 'the records your account can see';
+  const content = parts.join('\n\n') + '\n\n_Read from the Dashboard’s own cards, over ' + scope + ', just now._';
+  ai.turns.push({role:'assistant', content, engine:'dashboard',
+    actions:[{label:'📊 Open the Dashboard', act:{t:'screen', view:'dashboard'}}, {label:'☰ Main Menu', act:{t:'menu'}}]});
+  return {};
+}
+
+/* ---- "What is DST?" — BOSS's own names for its modules ---- */
+const RIA_GLOSS_EXTRA = {
+  dst: 'Every service request is logged there as a task with an owner, a due date and an SLA, and worked until it is closed. A task shows on its owner’s DJT (Daily Job Tracker) on the day it is due.',
+  djt: 'It collects yesterday’s and today’s work from the modules that own it — service tasks, calls, meetings, reviews — into one list for each person.',
+  dwt: 'Each person plans the week in time slots and records what actually happened in each one.',
+  business: 'Business generated — lumpsum, SIP, insurance — is logged there; entries not yet completed are the Dashboard’s Business in Pipeline (DBT).',
+};
+function riaGlossaryIntent(q){
+  const t = String(q || '').trim();
+  if(!t || t.length > 60 || typeof NAV_SHORT === 'undefined') return null;
+  const m = t.match(/^(?:what\s+is|what's|whats|what\s+does|define|meaning\s+of|full\s+form\s+of|explain)\s+(?:the\s+|a\s+)?([a-z&]{2,6})(?:\s+(?:module|tracker|stand\s+for|mean|in\s+boss))?\s*\??$/i)
+         || t.match(/^([a-z&]{2,6})\s+(?:kya\s+(?:hai|hain|h|he|hota\s+hai)|ka\s+(?:matlab|full\s+form)(?:\s+kya\s+(?:hai|h))?|means?|stands?\s+for)\s*\??$/i);
+  if(!m) return null;
+  const code = m[1].toUpperCase();
+  const view = Object.keys(NAV_SHORT).find(v=>NAV_SHORT[v] === code);
+  return view ? {view, code} : null;
+}
+function riaGlossaryAnswer(g){
+  const t = (typeof pageTitlesMap === 'function' ? pageTitlesMap()[g.view] : null) || [];
+  const full = String(t[0] || NAV_LABELS[g.view] || g.code).replace(/^[A-Z&]+\s*[·—-]\s*/, '');
+  const lines = ['**' + g.code + ' — ' + full + '**', String(t[1] || '').replace(/&amp;/g, '&') + (t[1] ? '.' : '')];
+  if(RIA_GLOSS_EXTRA[g.view]) lines.push(RIA_GLOSS_EXTRA[g.view]);
+  const may = typeof bossPages === 'function' && bossPages().indexOf(g.view) >= 0;
+  ai.turns.push({role:'assistant', content: lines.filter(Boolean).join('\n'), engine:'glossary',
+    actions: (may ? [{label:'↗ Open ' + g.code, act:{t:'screen', view:g.view}}] : []).concat([{label:'☰ Main Menu', act:{t:'menu'}}])});
+  return {};
+}
+
 /* "What is the total firm AUM?" — answered from the server's calculation
    (public/book-aum.js, the Dashboard's own Live AUM logic, over every record
    in the account's scope), never from a table the model was shown and never
@@ -61643,19 +61819,22 @@ async function aiSend(){
     const awaiting = !!(ai.flow && ai.flow.step==='await_value');
     /* a question about the file just read stays on the file */
     const upQ = !awaiting && riaUpFollowUp(q);
+    /* "What is DST?" — BOSS's own name for a module; a question that names a Dashboard card is read off that card */
+    const glossQ = upQ || awaiting || ai.forceClient ? null : riaGlossaryIntent(q);
+    const dashQ = upQ || awaiting || glossQ || ai.forceClient ? null : riaDashIntent(q);
     /* market valuation, MVM, macro then & now, gold vs equity, earnings growth, US 10Y regimes, alpha strategies: the engine's macro desk */
-    const macroEarly = upQ || awaiting || !riaMacroAsks(q) ? null : await riaMacroRun(q);
-    const diagC = upQ || awaiting || macroEarly ? null : riaDiagClientFor(q);
+    const macroEarly = glossQ || dashQ || upQ || awaiting || !riaMacroAsks(q) ? null : await riaMacroRun(q);
+    const diagC = glossQ || dashQ || upQ || awaiting || macroEarly ? null : riaDiagClientFor(q);
     /* an SOP question gets the firm's own guide: its steps and its read-only deck */
     /* (a client's details pasted to onboard them are not an SOP question, however many SOP words they hold) */
-    const onboarding = !awaiting && riaDetectClientOnboarding(q);
+    const onboarding = !awaiting && !glossQ && !dashQ && riaDetectClientOnboarding(q);
     /* RIA AI's Python engine, when it is running: model portfolios, rebalancing, the book report, a client's portfolio analysis */
-    const eng = macroEarly || upQ || diagC || awaiting || onboarding ? null : await riaEngIntent(q);
+    const eng = glossQ || dashQ || macroEarly || upQ || diagC || awaiting || onboarding ? null : await riaEngIntent(q);
     /* a plain stock / fund / market question ("Reliance ka price, RSI, 50/200 DMA aur valuation") goes to research first —
        ahead of SOP words like "valuation" and of any client on screen; when the engine finds no stock or fund in it, every
        other route answers as before. A question about the firm's process or policy keeps the SOP route first. */
-    const resEarly = macroEarly || eng || upQ || diagC || awaiting || onboarding || !RIA_MKT_SIGNAL.test(q) || RIA_PROCESS_WORDS.test(q) ? null : await riaResIntent(q);
-    const early = macroEarly || (resEarly ? await riaResRun(resEarly, q, true) : null);
+    const resEarly = glossQ || dashQ || macroEarly || eng || upQ || diagC || awaiting || onboarding || !RIA_MKT_SIGNAL.test(q) || RIA_PROCESS_WORDS.test(q) ? null : await riaResIntent(q);
+    const early = glossQ ? riaGlossaryAnswer(glossQ) : dashQ ? riaDashAnswer(dashQ, q) : macroEarly || (resEarly ? await riaResRun(resEarly, q, true) : null);
     if(early){ out = early; }
     else {
     let sopDoc = eng || upQ || diagC || awaiting || onboarding || q.length > 200 || !RIA_SOP_ASK.test(q) ? null : riaSopFor(q, await riaSopLoad());
