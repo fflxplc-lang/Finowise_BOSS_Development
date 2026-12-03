@@ -1197,6 +1197,67 @@ app.put('/api/ria/trendlyne', checkApiKey, (req, res) => {
   res.json({ ok: true, meta });
 });
 
+/* THE FIRM'S MARKET VALUATION & MACRO WORKBOOK (03-12-2026)
+
+   Setup → Market Valuation & Macro Data: an administrator uploads the firm's
+   workbook (Then & Now snapshots, the Market Valuation Monitor series, its
+   up-probability curve and valuation bands, gold relative valuation, the
+   index earnings matrix, US 10Y yield regimes). The page reads the .xlsx and
+   sends it here as JSON; it is kept beside data.json (outside git; deploys
+   never touch it) and given to RIA AI's engine for market-valuation answers.
+   Market data only — nothing about a client. */
+const MACRO_FILE = path.join(path.dirname(DB_FILE), 'macro-sheet.json');
+function macroRead() { try { const j = JSON.parse(fs.readFileSync(MACRO_FILE, 'utf8')); return j && typeof j === 'object' ? j : null; } catch (e) { return null; } }
+const macroNum = (v) => { if (v === null || v === undefined || v === '') return null; const n = Number(String(v).replace(/[,%\s]/g, '').replace(/−/g, '-')); return isFinite(n) ? n : null; };
+const macroDate = (v) => { const t = String(v || '').slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(t) && !isNaN(Date.parse(t)) ? t : null; };
+const macroTxt = (v, n) => (v === null || v === undefined ? '' : String(v)).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n || 120);
+function macroSeries(rows, max) {
+  return (Array.isArray(rows) ? rows : []).slice(0, max).map(r => Array.isArray(r) ? [macroDate(r[0]), macroNum(r[1])] : null)
+    .filter(r => r && r[0] && r[1] !== null).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+}
+function macroClean(b) {
+  const out = {
+    thenNow: (Array.isArray(b.thenNow) ? b.thenNow : []).slice(0, 40).map(r => r && typeof r === 'object' ? {
+      metric: macroTxt(r.metric, 80), thenDate: macroDate(r.thenDate), then: macroNum(r.then), nowDate: macroDate(r.nowDate), now: macroNum(r.now),
+      better: macroTxt(r.better, 12), tol: macroNum(r.tol) } : null).filter(r => r && r.metric),
+    mvm: macroSeries(b.mvm, 20000),
+    mvmProb: (Array.isArray(b.mvmProb) ? b.mvmProb : []).slice(0, 500).map(r => Array.isArray(r) ? [macroNum(r[0]), macroNum(r[1])] : null)
+      .filter(r => r && r[0] !== null && r[1] !== null && r[1] >= 0 && r[1] <= 100).sort((a, b) => a[0] - b[0]),
+    mvmBands: (Array.isArray(b.mvmBands) ? b.mvmBands : []).slice(0, 10).map(r => r && typeof r === 'object' ? { state: macroTxt(r.state, 40), from: macroNum(r.from), to: macroNum(r.to) } : null)
+      .filter(r => r && r.state && (r.from !== null || r.to !== null)),
+    gold: macroSeries(b.gold, 20000),
+    earnings: (Array.isArray(b.earnings) ? b.earnings : []).slice(0, 100).map(r => r && typeof r === 'object' ? {
+      index: macroTxt(r.index, 60), horizon: macroTxt(r.horizon, 30), period: macroTxt(r.period, 60), revenue: macroNum(r.revenue), op: macroNum(r.op), pat: macroNum(r.pat) } : null)
+      .filter(r => r && r.index && r.horizon),
+    regimes: (Array.isArray(b.regimes) ? b.regimes : []).slice(0, 20).map(r => r && typeof r === 'object' ? {
+      from: macroDate(r.from), to: macroDate(r.to), label: macroTxt(r.label, 40), spx: macroNum(r.spx), nifty500: macroNum(r.nifty500) } : null)
+      .filter(r => r && r.from && r.to && r.to > r.from),
+  };
+  return out;
+}
+app.get('/api/ria/macro', checkApiKey, (req, res) => {
+  if (!signedInUser(req)) return res.status(401).json({ error: 'not signed in' });
+  res.set('Cache-Control', 'no-store').json(macroRead() || { meta: null });
+});
+app.put('/api/ria/macro', checkApiKey, (req, res) => {
+  const user = signedInUser(req);
+  if (!user || user.role !== 'admin') return res.status(403).json({ error: 'Only an admin can replace the market valuation & macro workbook.' });
+  const b = req.body || {};
+  const sheet = macroClean(b);
+  const counts = { thenNow: sheet.thenNow.length, mvm: sheet.mvm.length, mvmProb: sheet.mvmProb.length, mvmBands: sheet.mvmBands.length,
+    gold: sheet.gold.length, earnings: sheet.earnings.length, regimes: sheet.regimes.length };
+  if (!Object.values(counts).some(Boolean)) return res.status(400).json({ error: 'Nothing usable in the workbook: no sheet had rows in the expected columns.' });
+  sheet.meta = { file: macroTxt(b.file || 'macro workbook', 160), source: macroTxt(b.source, 120), asOf: macroDate(b.asOf), uploadedAt: new Date().toISOString(),
+    uploadedBy: user.name || user.email || '', counts };
+  try {
+    fs.mkdirSync(path.dirname(MACRO_FILE), { recursive: true });
+    const tmp = MACRO_FILE + '.' + process.pid + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(sheet));
+    fs.renameSync(tmp, MACRO_FILE);
+  } catch (e) { return res.status(500).json({ error: 'The workbook could not be saved.' }); }
+  res.json({ ok: true, meta: sheet.meta });
+});
+
 // GET /api/storage/:key -> { key, value } | 404
 app.get('/api/storage/:key', checkApiKey, (req, res) => {
   const value = store[req.params.key];
@@ -3412,6 +3473,50 @@ app.post('/api/ria/engine/research', checkApiKey, async (req, res) => {
       } catch (e) { quotes[key] = { error: 'the live feed did not answer' }; }
     });
     r = await riaEngineCall('POST', '/research', Object.assign(body, { quotes }), 60000);
+  }
+  res.set('Cache-Control', 'no-store').status(r.status).json(r.body);
+});
+/* A month-by-month history (the feed's whole range), for the macro charts: US 10Y yield, S&P 500, Nifty 500, USD/INR,
+   a gold ETF and the Nifty 50. Kept 12 hours. [[YYYY-MM-DD, close], …] */
+async function marketSeries(symbol) {
+  const json = await marketGet('/v8/finance/chart/' + encodeURIComponent(symbol) + '?range=max&interval=1mo', marketTtl(12 * 3600 * 1000));
+  const r = json && json.chart && json.chart.result && json.chart.result[0];
+  if (!r) return [];
+  const q = ((r.indicators || {}).quote || [])[0] || {};
+  const adj = (((r.indicators || {}).adjclose || [])[0] || {}).adjclose;
+  return (r.timestamp || []).map((t, i) => [new Date(t * 1000 + 330 * 60000).toISOString().slice(0, 10), marketRound((q.close || [])[i] != null ? q.close[i] : (adj || [])[i], 4)])
+    .filter(p => p[1] != null && isFinite(p[1]) && p[1] > 0);
+}
+/* Only these live symbols are read for the macro answer, whatever the engine asks. */
+const MACRO_LIVE = { 'MAC:NIFTY': ['quote', '^NSEI'], 'MAC:BRENT': ['quote', 'BZ=F'], 'MAC:TNX': ['series', '^TNX'], 'MAC:SPX': ['series', '^GSPC'],
+  'MAC:N500': ['series', '^CRSLDX'], 'MAC:USDINR': ['series', 'INR=X'], 'MAC:GOLDBEES': ['series', 'GOLDBEES.NS'], 'MAC:NIFTYM': ['series', '^NSEI'] };
+app.post('/api/ria/engine/macro', checkApiKey, async (req, res) => {
+  const user = signedInUser(req);
+  if (!user) return res.status(401).json({ error: 'not signed in' });
+  const b = req.body || {};
+  const body = { q: String(b.q || '').slice(0, 400), full: !!b.full, macro: macroRead() || {},
+    matrix: (Array.isArray(b.matrix) ? b.matrix : []).slice(0, 10).map(x => String(x || '').slice(0, 600)) };
+  // the one-line backdrop under an allocation answer reads the uploaded sheet only: no live fetch
+  if (b.backdrop) body.quotes = {};
+  let r = await riaEngineCall('POST', '/macro', body, 60000);
+  const need = r.status === 200 && r.body && r.body.handled && Array.isArray(r.body.need) ? r.body.need.slice(0, 12) : [];
+  if (need.length) {
+    const quotes = {};
+    await riaPool(need, 4, async (n) => {
+      const key = String((n && n.key) || ''), live = MACRO_LIVE[key];
+      if (!live) return;
+      try {
+        if (live[0] === 'series') {
+          const series = await marketSeries(live[1]);
+          quotes[key] = series.length ? { series, symbol: live[1], source: MARKET_SOURCE, fetchedAt: new Date().toISOString() } : { error: 'no history for ' + live[1] };
+        } else {
+          const qt = await marketQuote(live[1]);
+          quotes[key] = qt ? { quote: { symbol: qt.symbol, price: qt.price, time: qt.time, changePct: qt.changePct }, source: MARKET_SOURCE, fetchedAt: new Date().toISOString() }
+            : { error: 'no price for ' + live[1] };
+        }
+      } catch (e) { quotes[key] = { error: 'the live feed did not answer' }; }
+    });
+    r = await riaEngineCall('POST', '/macro', Object.assign(body, { quotes }), 60000);
   }
   res.set('Cache-Control', 'no-store').status(r.status).json(r.body);
 });

@@ -3247,6 +3247,15 @@ html.dark .ria-sopi-scroll{background:#06141b}
 .ria-md-table td,.ria-up-table td{padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top}
 .ria-md-table tbody tr:nth-child(even) td,.ria-up-table tbody tr:nth-child(even) td{background:rgba(22,75,94,.03)}
 .ria-md-table tbody tr:last-child td,.ria-up-table tbody tr:last-child td{border-bottom:0}
+.rm-heat th.rm-grp{text-align:center;border-left:2px solid var(--line)}
+.rm-heat th,.rm-heat td.num{text-align:center}
+.rm-heat .rm-pat{box-shadow:inset 2px 0 0 #164B5E,inset -2px 0 0 #164B5E;font-weight:700}
+.rm-heat td.rm-ix{font-weight:600;white-space:nowrap}
+.ria-md-table td.rm-arw{font-size:15px;font-weight:700;text-align:center}
+.ria-md-table td.rm-arw.up{color:#047857}.ria-md-table td.rm-arw.down{color:#B91C1C}.ria-md-table td.rm-arw.flat{color:#64748B}
+.ria-flow-md .ria-foot{display:inline-block;font-size:11.5px;font-style:italic;color:var(--muted);line-height:1.4}
+.rm-heat th,.rm-heat td{padding:6px 7px}
+.ria-macro-sec{margin:12px 0 2px;font-weight:700;font-size:13.5px;color:var(--text);border-left:3px solid #F25C2A;padding-left:8px}
 .ria-md-table .num,.ria-up-table .num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .ria-up-table .ria-up-name{font-weight:600;color:var(--ink,#1d2b36);min-width:160px}
 .ria-up-table .ria-up-sub{font-size:11px;color:var(--muted,#5F6B7A);font-weight:400;margin-top:2px}
@@ -33693,6 +33702,120 @@ function pdfRender(blocks, opts){
       y -= 4;
       return;
     }
+    /* ---- market valuation & macro charts (03-12-2026): b.ch is the chat chart, drawn again here ---- */
+    if(b.t==='macro'){
+      const ch = b.ch || {}, N = pdfNum;
+      const seg = (xa, ya, xb, yb, c, w, dash) => put(['q', pdfCol(c, true), (w || 0.6) + ' w'].concat(dash ? ['[' + dash + '] 0 d'] : [], [N(xa) + ' ' + N(ya) + ' m', N(xb) + ' ' + N(yb) + ' l', 'S', 'Q']));
+      const path = pts => pts.map((p, i)=>N(p[0]) + ' ' + N(p[1]) + (i ? ' l' : ' m'));
+      const dot = (cx, cy, r, c) => { put(['q', pdfCol(c)]); put(pdfCircleOps(cx, cy, r)); put(['f', 'Q']); };
+      const pill = (txt, x, yy, c, size) => { const s = size || 7.6, w = pdfTextWidth(pdfText(txt), s, true) + 12; box(x, yy, w, s + 6, c, null, (s + 6) / 2); at(pdfText(txt), x + 6, yy + 3.6, s, true, PDF_C.white); return w; };
+      const RED = PDF_C.bad, GREEN = PDF_C.ok, AMBER = PDF_C.warn, NAVY = PDF_C.navy, ORANGE = PDF_C.gold, VIOLET = PDF_DECK.violet || NAVY, BLUE = PDF_DECK.blue || NAVY;
+      const pct = (v, d) => riaMacroPct(v, d).replace('−', '-');
+      if(ch.kind==='heat'){
+        const rows = ch.rows || [], groups = ch.groups || [], shade = new Set(ch.shade || []), n = groups.reduce((k, g)=>k + g.cols.length, 0);
+        const vals = rows.flatMap(r=>(r.values || []).filter(v=>v != null)).map(Number), mx = Math.max(1, ...vals.map(Math.abs));
+        const w0 = 104, cw = (usable - w0) / Math.max(1, n), rh = 17;
+        room(rh * (rows.length + 2) + 16);
+        let cx = PDF_MARGIN + w0;
+        box(PDF_MARGIN, y - rh * 2, usable, rh * 2, NAVY, null, 0);
+        at('INDEX', PDF_MARGIN + 6, y - rh - 5, 7.2, true, PDF_C.white);
+        groups.forEach(g=>{ const gw = cw * g.cols.length; mid(fit(g.label, 7.2, true, gw - 6), cx + gw / 2, y - 12, 7.2, true, PDF_C.white);
+          g.cols.forEach((c, k)=>mid(fit(c.replace('Operating Profit', 'Op. profit'), 6.6, false, cw - 4), cx + cw * k + cw / 2, y - rh - 12, 6.6, false, PDF_C.white));
+          seg(cx, y, cx, y - rh * 2, PDF_C.white, 0.8); cx += gw; });
+        y -= rh * 2;
+        rows.forEach((r, ri)=>{
+          if(ri % 2) box(PDF_MARGIN, y - rh, w0, rh, PDF_C.wash, null, 0);
+          at(fit(r.label, 8, true, w0 - 8), PDF_MARGIN + 6, y - rh + 5.4, 8, true, PDF_C.ink);
+          (r.values || []).forEach((v, i)=>{ const x = PDF_MARGIN + w0 + cw * i;
+            if(v != null) box(x + 0.5, y - rh + 0.5, cw - 1, rh - 1, pdfTint(v >= 0 ? GREEN : RED, 0.86 - 0.6 * Math.min(1, Math.abs(v) / mx)), null, 0);
+            mid(v == null ? '-' : Number(v).toFixed(1) + '%', x + cw / 2, y - rh + 5.4, 7.8, shade.has(i), PDF_C.ink);
+            if(shade.has(i)) put(['q', pdfCol(NAVY, true), '1.1 w'].concat(pdfRectOps(x + 0.8, y - rh + 0.8, cw - 1.6, rh - 1.6, 0), ['S', 'Q'])); });
+          y -= rh;
+        });
+        at('Shaded by size: green = growth, red = decline. PAT columns framed.', PDF_MARGIN, y - 10, 7, false, PDF_C.muted);
+        y -= 20;
+        return;
+      }
+      const H = ch.kind==='spectrum' ? 200 : 212;
+      room(H + 14); y -= H + 6;
+      const x0 = PDF_MARGIN + 38, x1 = PDF_W - PDF_MARGIN - (ch.kind==='band' ? 64 : 8), yb = y + 22, yt = y + H - 16;
+      if(ch.kind==='band' || ch.kind==='regime'){
+        const P = ch.xs.map((x, i)=>[riaMacroT(x), Number(ch.ys[i])]).filter(p=>p[0] != null && isFinite(p[1]));
+        if(P.length < 2){ at('Not enough points to draw.', PDF_MARGIN, y + H / 2, 8, false, PDF_C.muted); return; }
+        const t0 = P[0][0], t1 = P[P.length - 1][0], notes = ch.notes || [];
+        let nice;
+        if(ch.kind==='band'){ const lo = Math.min(0, ...P.map(p=>p[1]), ...notes.map(z=>z.y)), hi = Math.max(0, ...P.map(p=>p[1]), ...notes.map(z=>z.y)), pd = (hi - lo) * 0.12 || 5; nice = riaMacroNice(lo - pd, hi + pd); }
+        else nice = riaMacroNice(0, Math.max(...P.map(p=>p[1])) * 1.08);
+        const X = t => x0 + (x1 - x0) * (Math.min(t1, Math.max(t0, t)) - t0) / Math.max(1, t1 - t0), Y = v => yb + (yt - yb) * (v - nice.lo) / (nice.hi - nice.lo);
+        nice.ticks.forEach(v=>{ seg(x0, Y(v), x1, Y(v), PDF_C.line, 0.5); right(ch.kind==='band' ? pct(v, 0) : v + '%', x0 - 4, Y(v) - 2.5, 6.8, false, PDF_C.muted); });
+        riaMacroYearTicks(t0, t1, 9).forEach(k=>mid(k.label, X(k.t), y + 8, 6.8, false, PDF_C.muted));
+        const line = P.map(p=>[X(p[0]), Y(p[1])]);
+        if(ch.kind==='band'){
+          const tone = (ch.zones || {}).tone === 'gold' ? {above: AMBER, below: GREEN} : {above: RED, below: GREEN}, z = Y(0);
+          box(x0, z, x1 - x0, yt - z, pdfTint(tone.above, 0.94), null, 0); box(x0, yb, x1 - x0, z - yb, pdfTint(tone.below, 0.94), null, 0);
+          const area = path(line).concat([N(X(t1)) + ' ' + N(z) + ' l', N(X(t0)) + ' ' + N(z) + ' l', 'h']);
+          put(['q', N(x0) + ' ' + N(z) + ' ' + N(x1 - x0) + ' ' + N(yt - z + 20) + ' re W n', pdfCol(pdfTint(tone.above, 0.7))].concat(area, ['f', 'Q']));
+          put(['q', N(x0) + ' ' + N(yb - 20) + ' ' + N(x1 - x0) + ' ' + N(z - yb + 20) + ' re W n', pdfCol(pdfTint(tone.below, 0.7))].concat(area, ['f', 'Q']));
+          put(['q', pdfCol(NAVY, true), '1.2 w', '1 j'].concat(path(line), ['S', 'Q']));
+          seg(x0, z, x1, z, PDF_C.ink, 0.8, '4 3');
+          riaMacroWrap(ch.zeroLabel || '0%', 14).slice(0, 2).forEach((l, i)=>at(fit(l, 6.6, false, 60), x1 + 3, z - 2.4 - i * 8, 6.6, false, PDF_C.muted));
+          const zl = ch.zones || {};
+          let lx = x0;
+          [[zl.above, tone.above], [zl.below, tone.below]].forEach(([l, c])=>{ if(!l) return; box(lx, yt + 6, 7, 7, pdfTint(c, 0.5), null, 1.5); at(pdfText(l), lx + 10, yt + 7, 7.2, true, c); lx += pdfTextWidth(pdfText(l), 7.2, true) + 24; });
+          notes.forEach(nt=>{ const t = riaMacroT(nt.x); if(t == null || t < t0 || t > t1) return; const up = nt.kind === 'peak';
+            dot(X(t), Y(nt.y), 1.9, up ? tone.above : tone.below); mid(pdfText(nt.label), X(t), up ? Y(nt.y) + 4.5 : Y(nt.y) - 9.5, 6.2, true, PDF_C.ink); });
+          if(ch.badge){ const t = riaMacroT(ch.badge.x), bv = Number(ch.badge.y);
+            if(t != null && isFinite(bv)){ const c = bv > 0 ? tone.above : tone.below; dot(X(t), Y(bv), 3.2, c);
+              const w = pdfTextWidth(pdfText(ch.badge.label), 7.4, true) + 12; pill(ch.badge.label, Math.min(PDF_W - PDF_MARGIN - w, X(t) - w + 8), Math.max(yb, Math.min(yt - 14, bv > 0 ? Y(bv) + 8 : Y(bv) - 20)), c, 7.4); } }
+        } else {
+          const tone = {high: RED, low: GREEN, mid: PDF_C.muted};
+          (ch.boxes || []).forEach(bx=>{ const a = riaMacroT(bx.from), e = riaMacroT(bx.to); if(a == null || e == null || e < t0 || a > t1) return;
+            const xa = X(a), xe = X(e), c = tone[bx.tone] || tone.mid, w = Math.max(2, xe - xa);
+            box(xa, yb, w, yt - yb, pdfTint(c, 0.9), null, 0); put(['q', pdfCol(c, true), '0.6 w', '[3 2] 0 d'].concat(pdfRectOps(xa, yb, w, yt - yb, 0), ['S', 'Q']));
+            [bx.label].concat((bx.lines || []).map(l=>w < 90 ? l.replace(/^US S&P 500:/, 'S&P').replace(/^India Nifty 500:/, 'N500') : l)).forEach((l, i)=>mid(fit(l, i ? 6.4 : 7, true, w - 4), xa + w / 2, yt - 10 - i * 9, i ? 6.4 : 7, true, c)); });
+          put(['q', pdfCol(NAVY, true), '1.3 w', '1 j'].concat(path(line), ['S', 'Q']));
+          dot(line[line.length - 1][0], line[line.length - 1][1], 2.6, ORANGE);
+          at('US 10Y Treasury yield (%)', x0, yt + 5, 7, false, PDF_C.muted);
+          if(ch.caption) right(pdfText(ch.caption), x1, yt + 5, 8.4, true, RED);
+        }
+      } else if(ch.kind==='scurve'){
+        const pts = (ch.points || []).map(p=>[Number(p[0]), Number(p[1])]).filter(p=>isFinite(p[0]) && isFinite(p[1])).sort((a, c)=>a[0] - c[0]);
+        if(pts.length < 2){ at('Not enough points to draw.', PDF_MARGIN, y + H / 2, 8, false, PDF_C.muted); return; }
+        const cur = ch.current && isFinite(ch.current.x) && isFinite(ch.current.y) ? ch.current : null;
+        const nx = riaMacroNice(Math.min(...pts.map(p=>p[0]).concat(cur ? [cur.x] : [])), Math.max(...pts.map(p=>p[0]).concat(cur ? [cur.x] : [])));
+        const ylo = Math.max(0, Math.floor(Math.min(...pts.map(p=>p[1])) / 10) * 10 - 10), yhi = Math.min(100, Math.ceil(Math.max(...pts.map(p=>p[1])) / 10) * 10 + 10);
+        const yb2 = yb + 8, X = v => x0 + (x1 - x0) * (v - nx.lo) / (nx.hi - nx.lo), Y = v => yb2 + (yt - yb2) * (v - ylo) / Math.max(1, yhi - ylo);
+        for(let v = ylo; v <= yhi; v += 10){ seg(x0, Y(v), x1, Y(v), PDF_C.line, 0.5); right(v + '%', x0 - 4, Y(v) - 2.5, 6.8, false, PDF_C.muted); }
+        nx.ticks.forEach(v=>mid(pct(v, 0), X(v), yb2 - 10, 6.8, false, PDF_C.muted));
+        if(ylo < 50 && yhi > 50) seg(x0, Y(50), x1, Y(50), PDF_C.muted, 0.6, '2 2');
+        if(nx.lo < 0 && nx.hi > 0) seg(X(0), yb2, X(0), yt, PDF_C.muted, 0.6, '2 2');
+        put(['q', pdfCol(NAVY, true), '1.5 w', '1 j'].concat(path(pts.map(p=>[X(p[0]), Y(p[1])])), ['S', 'Q']));
+        pts.forEach(p=>dot(X(p[0]), Y(p[1]), 1.6, BLUE));
+        (ch.refs || []).forEach(r=>{ seg(X(r.x), yb2, X(r.x), Y(r.y), VIOLET, 0.8, '3 2'); dot(X(r.x), Y(r.y), 2.4, VIOLET); at(pct(r.x, 0) + ' -> ' + r.y + '%', X(r.x) + 4, Y(r.y) + 4, 6.8, true, VIOLET); });
+        if(cur){ dot(X(cur.x), Y(cur.y), 6, pdfTint(ORANGE, 0.7)); dot(X(cur.x), Y(cur.y), 3.4, ORANGE);
+          const lab = 'Today: ' + (cur.label || ''), w = pdfTextWidth(pdfText(lab), 7.6, true) + 12;
+          pill(lab, Math.min(x1 - w, X(cur.x) + 10), Math.min(yt - 14, Y(cur.y) + 2), ORANGE, 7.6); }
+        mid(pdfText(ch.xLabel || ''), (x0 + x1) / 2, y + 1, 7.2, false, PDF_C.muted);
+        at(pdfText(ch.yLabel || ''), x0, yt + 5, 7, false, PDF_C.muted);
+      } else {
+        const X = f => x0 + (x1 - x0) * f, base = yb + 6, cols = [NAVY, BLUE, ORANGE];
+        seg(x0, base, x1, base, PDF_C.muted, 0.8); seg(x0, base, x0, yt, PDF_C.muted, 0.8);
+        seg(X(0.08), base + 24, X(0.92), yt - 26, PDF_C.muted, 0.7, '4 3');
+        (ch.items || []).slice(0, 5).forEach((it, i)=>{
+          const mu = Number(it.mean), sd = Math.max(0.03, Number(it.spread) / 2.4), hgt = (yt - base) * (0.28 + 0.5 * mu), c = cols[i % cols.length];
+          const pts = Array.from({length: 61}, (_, k)=>{ const f = mu - 3 * sd + 6 * sd * k / 60; return [X(Math.max(0, Math.min(1, f))), base + hgt * Math.exp(-0.5 * Math.pow((f - mu) / sd, 2)) * (0.35 / (0.35 + sd))]; });
+          put(['q', pdfCol(pdfTint(c, 0.85))].concat(path(pts), [N(pts[60][0]) + ' ' + N(base) + ' l', N(pts[0][0]) + ' ' + N(base) + ' l', 'h', 'f', 'Q']));
+          put(['q', pdfCol(c, true), '1.4 w'].concat(path(pts), ['S', 'Q']));
+          mid(pdfText(it.label), pts[30][0], pts[30][1] + 5, 8, true, c);
+        });
+        at(pdfText(ch.yLabel || ''), x0 + 4, yt - 4, 7, false, PDF_C.muted);
+        right(pdfText(ch.xLabel || ''), x1, base + 4, 7, false, PDF_C.muted);
+        at('Consistency', x0, y + 6, 7.6, true, PDF_C.ink); right('Magnitude', x1, y + 6, 7.6, true, PDF_C.ink);
+        if(ch.illustrative){ const w = pdfTextWidth('Illustrative - not measured data', 7.4, true) + 12; pill('Illustrative - not measured data', x1 - w, yt - 2, AMBER, 7.4); }
+      }
+      y -= 6;
+      return;
+    }
     /* ---- the bell curve of a year's return: mu - sigma, mu, mu + sigma ---- */
     if(b.t==='bell'){
       const H = 156; room(H + 12); y -= H + 4;
@@ -61371,6 +61494,12 @@ function aiTurnHtml(t){
     }
     return `<div class="ai-turn ai-bot" data-ti="${ti}">${notes(t.content)}${bossTurnFoot(t)}${riaUpViewHtml(t.upView)}${riaActionsHtml(t, ti)}</div>`;
   }
+  /* an answer in sections (market valuation & macro): each section's words with its own chart under them */
+  if(t.flow && t.flow.length && !t.upView && !t.live){
+    const ital = h => h.replace(/(^|<br>)_([^<]+?)_(?=<br>|$)/g, '$1<span class="ria-foot">$2</span>');
+    const body = t.flow.map(f=>f.md != null ? (f.md ? `<div class="ai-bubble ria-flow-md">${ital(aiFormat(f.md))}</div>` : '') : (t.charts || [])[f.chart] ? riaDashHtml([t.charts[f.chart]]) : '').join('');
+    return `<div class="ai-turn ai-bot" data-ti="${ti}">${body}${bossTurnFoot(t, {noCharts: true})}${riaActionsHtml(t, ti)}</div>`;
+  }
   return `<div class="ai-turn ai-bot" data-ti="${ti}">${t.content || t.live || !t.ui ? `<div class="ai-bubble${t.live?' ai-caret':''}"${t.live?' id="aiLiveBubble"':''}>${aiFormat(t.content)}</div>` : ''}
     ${t.ui ? riaUiHtml(t, ti) : ''}${t.table && !t.live ? riaTableHtml(t.table) : ''}${t.upView && !t.live ? riaUpViewHtml(t.upView) : ''}
     ${t.live? '' : bossTurnFoot(t)}${t.live? '' : riaActionsHtml(t, ti)}
@@ -61401,7 +61530,7 @@ function aiFormat(text){
       while(i < lines.length && isRow(lines[i])){ body.push(cells(lines[i])); i++; }
       i--;
       out.push('<div class="ria-table-wrap"><table class="ria-md-table"><thead><tr>' + head.map(h=>'<th>' + inline(h) + '</th>').join('') + '</tr></thead><tbody>'
-        + body.map(r=>'<tr>' + head.map((h, k)=>{ const c = r[k] == null ? '' : r[k]; return '<td' + (numeric(c) ? ' class="num"' : '') + '>' + inline(c) + '</td>'; }).join('') + '</tr>').join('') + '</tbody></table></div>');
+        + body.map(r=>'<tr>' + head.map((h, k)=>{ const c = r[k] == null ? '' : r[k]; const arw = {'▲': 'up', '▼': 'down', '═': 'flat'}[c]; return '<td' + (arw ? ' class="rm-arw ' + arw + '"' : numeric(c) ? ' class="num"' : '') + '>' + inline(c) + '</td>'; }).join('') + '</tr>').join('') + '</tbody></table></div>');
     } else buf.push(lines[i]);
   }
   flush();
@@ -61514,17 +61643,19 @@ async function aiSend(){
     const awaiting = !!(ai.flow && ai.flow.step==='await_value');
     /* a question about the file just read stays on the file */
     const upQ = !awaiting && riaUpFollowUp(q);
-    const diagC = upQ || awaiting ? null : riaDiagClientFor(q);
+    /* market valuation, MVM, macro then & now, gold vs equity, earnings growth, US 10Y regimes, alpha strategies: the engine's macro desk */
+    const macroEarly = upQ || awaiting || !riaMacroAsks(q) ? null : await riaMacroRun(q);
+    const diagC = upQ || awaiting || macroEarly ? null : riaDiagClientFor(q);
     /* an SOP question gets the firm's own guide: its steps and its read-only deck */
     /* (a client's details pasted to onboard them are not an SOP question, however many SOP words they hold) */
     const onboarding = !awaiting && riaDetectClientOnboarding(q);
     /* RIA AI's Python engine, when it is running: model portfolios, rebalancing, the book report, a client's portfolio analysis */
-    const eng = upQ || diagC || awaiting || onboarding ? null : await riaEngIntent(q);
+    const eng = macroEarly || upQ || diagC || awaiting || onboarding ? null : await riaEngIntent(q);
     /* a plain stock / fund / market question ("Reliance ka price, RSI, 50/200 DMA aur valuation") goes to research first —
        ahead of SOP words like "valuation" and of any client on screen; when the engine finds no stock or fund in it, every
        other route answers as before. A question about the firm's process or policy keeps the SOP route first. */
-    const resEarly = eng || upQ || diagC || awaiting || onboarding || !RIA_MKT_SIGNAL.test(q) || RIA_PROCESS_WORDS.test(q) ? null : await riaResIntent(q);
-    const early = resEarly ? await riaResRun(resEarly, q, true) : null;
+    const resEarly = macroEarly || eng || upQ || diagC || awaiting || onboarding || !RIA_MKT_SIGNAL.test(q) || RIA_PROCESS_WORDS.test(q) ? null : await riaResIntent(q);
+    const early = macroEarly || (resEarly ? await riaResRun(resEarly, q, true) : null);
     if(early){ out = early; }
     else {
     let sopDoc = eng || upQ || diagC || awaiting || onboarding || q.length > 200 || !RIA_SOP_ASK.test(q) ? null : riaSopFor(q, await riaSopLoad());
@@ -64696,16 +64827,185 @@ function analyticsRiskSvg(m, profileIdx, levelIdx){
     ${lo < 0 && hi > 0 ? `<line x1="${sx(0)}" x2="${sx(0)}" y1="${base - 6}" y2="${base + 6}" stroke="var(--muted)"/><text x="${sx(0)}" y="${base + 18}" text-anchor="middle" font-size="9" style="fill:var(--muted)">0%</text>` : ''}
     <text x="${W-30}" y="${base + 18}" text-anchor="end" font-size="9.5" style="fill:var(--muted)">Sharpe ${m.sharpe} · β ${m.beta} · σ ${m.sigma}%</text></svg>`;
 }
+/* =====================================================================
+   MARKET VALUATION, MACRO & ASSET-ALLOCATION CHARTS (03-12-2026)
+
+   The engine (ria_engine/research/macro.py) works out every figure from
+   the firm's uploaded macro workbook and the live Yahoo series; these only
+   draw them. Kinds: 'band' (a premium / discount series shaded above and
+   below its long-period average — MVM, gold vs equity), 'scurve' (the
+   up-move probability against MVM), 'heat' (the index earnings matrix),
+   'regime' (the US 10Y yield with its regimes and the market return in
+   each) and 'spectrum' (an illustrative schematic, labelled as such).
+   ===================================================================== */
+const RIA_MACRO_KINDS = ['band', 'scurve', 'heat', 'regime', 'spectrum'];
+const RIA_MACRO_TONE = {
+  mvm:  {above: '#B91C1C', below: '#047857'},       // above the average = dearer, below = cheaper
+  gold: {above: '#B45309', below: '#047857'},
+};
+let riaMacroSeq = 0;
+function riaMacroT(s){ const t = Date.parse(String(s || '').slice(0, 10) + 'T00:00:00Z'); return isFinite(t) ? t : null; }
+function riaMacroPct(v, d){ if(v == null || !isFinite(v)) return '—'; const r = Number(v).toFixed(d == null ? 1 : d).replace(d == null ? /\.0$/ : /$^/, ''); return (v > 0 ? '+' : v < 0 ? '−' : '') + r.replace('-', '') + '%'; }
+function riaMacroWrap(s, n){
+  const out = [];
+  String(s || '').split(/\s+/).forEach(w=>{ const l = out.length ? out[out.length - 1] : null; if(l != null && (l + ' ' + w).length <= n) out[out.length - 1] = l + ' ' + w; else out.push(w); });
+  return out;
+}
+function riaMacroYearTicks(t0, t1, n){
+  const y0 = new Date(t0).getUTCFullYear(), y1 = new Date(t1).getUTCFullYear(), span = Math.max(1, y1 - y0), step = Math.max(1, Math.ceil(span / (n || 8)));
+  const out = [];
+  for(let y = Math.ceil((y0 + 1) / step) * step; y <= y1; y += step){ const t = Date.UTC(y, 0, 1); if(t >= t0 && t <= t1) out.push({t, label: String(y)}); }
+  return out;
+}
+function riaMacroNice(lo, hi){
+  const span = Math.max(1e-6, hi - lo), raw = span / 5, mag = Math.pow(10, Math.floor(Math.log10(raw))), st = [1, 2, 2.5, 5, 10].map(k=>k * mag).find(k=>k >= raw) || raw;
+  const a = Math.floor(lo / st) * st, b = Math.ceil(hi / st) * st, ticks = [];
+  for(let v = a; v <= b + st / 2; v += st) ticks.push(Math.round(v * 1e6) / 1e6);
+  return {lo: a, hi: b, ticks};
+}
+/* a premium / discount series about 0: shaded zones, the line filled to the average, turning points, the latest reading */
+function riaMacroBandSvg(ch){
+  const W = 560, H = 300, L = 46, R = 84, T = 40, B = 30, id = 'rmb' + (++riaMacroSeq);
+  const ts = ch.xs.map(riaMacroT), ys = ch.ys.map(Number), ok = ts.map((t, i)=>t != null && isFinite(ys[i]));
+  const P = ts.map((t, i)=>ok[i] ? [t, ys[i]] : null).filter(Boolean);
+  if(P.length < 2) return '<div class="small-note">Not enough points to draw.</div>';
+  const notes = ch.notes || [];
+  const vmin = Math.min(0, ...P.map(p=>p[1]), ...notes.map(n=>n.y)), vmax = Math.max(0, ...P.map(p=>p[1]), ...notes.map(n=>n.y));
+  const pad = (vmax - vmin) * 0.12 || 5, nice = riaMacroNice(vmin - pad, vmax + pad);
+  const t0 = P[0][0], t1 = P[P.length - 1][0];
+  const X = t => L + (W - L - R) * (t - t0) / Math.max(1, t1 - t0), Y = v => T + (H - T - B) * (1 - (v - nice.lo) / (nice.hi - nice.lo));
+  const tone = RIA_MACRO_TONE[(ch.zones || {}).tone] || RIA_MACRO_TONE.mvm, z = Y(0);
+  const line = P.map((p, i)=>(i ? 'L' : 'M') + X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1)).join(' ');
+  const fill = line + ` L${X(t1).toFixed(1)} ${z.toFixed(1)} L${X(t0).toFixed(1)} ${z.toFixed(1)} Z`;
+  const grid = nice.ticks.map(v=>`<line x1="${L}" x2="${W - R}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="var(--line)" stroke-width="0.6"/>
+    <text x="${L - 6}" y="${(Y(v) + 3.5).toFixed(1)}" text-anchor="end" font-size="9.5" style="fill:var(--muted)">${esc(riaMacroPct(v, 0))}</text>`).join('');
+  const years = riaMacroYearTicks(t0, t1, 9).map(k=>`<text x="${X(k.t).toFixed(1)}" y="${H - 10}" text-anchor="middle" font-size="9.5" style="fill:var(--muted)">${k.label}</text>`).join('');
+  const zl = ch.zones || {};
+  const zones = `<rect x="${L}" y="${T}" width="${W - L - R}" height="${Math.max(0, z - T).toFixed(1)}" fill="${tone.above}" opacity="0.06"/>
+    <rect x="${L}" y="${z.toFixed(1)}" width="${W - L - R}" height="${Math.max(0, H - B - z).toFixed(1)}" fill="${tone.below}" opacity="0.06"/>
+    ${zl.above ? `<g class="rm-zone"><rect x="${L}" y="5" width="10" height="10" rx="2" fill="${tone.above}" opacity="0.5"/><text x="${L + 14}" y="14" font-size="10" font-weight="600" fill="${tone.above}">${esc(zl.above)}</text></g>` : ''}
+    ${zl.below ? `<g class="rm-zone"><rect x="${L}" y="20" width="10" height="10" rx="2" fill="${tone.below}" opacity="0.5"/><text x="${L + 14}" y="29" font-size="10" font-weight="600" fill="${tone.below}">${esc(zl.below)}</text></g>` : ''}`;
+  const clip = `<defs><clipPath id="${id}a"><rect x="0" y="0" width="${W}" height="${z.toFixed(1)}"/></clipPath><clipPath id="${id}b"><rect x="0" y="${z.toFixed(1)}" width="${W}" height="${H}"/></clipPath></defs>`;
+  const area = `<path d="${fill}" fill="${tone.above}" opacity="0.22" clip-path="url(#${id}a)"/><path d="${fill}" fill="${tone.below}" opacity="0.22" clip-path="url(#${id}b)"/>`;
+  const zero = `<line x1="${L}" x2="${W - R}" y1="${z.toFixed(1)}" y2="${z.toFixed(1)}" stroke="var(--text)" stroke-width="1" stroke-dasharray="5 4" opacity="0.7"/>
+    ${riaMacroWrap(ch.zeroLabel || '0%', 15).slice(0, 2).map((l, i)=>`<text x="${W - R + 4}" y="${(z + 3.5 + i * 11).toFixed(1)}" font-size="9" style="fill:var(--muted)">${esc(l)}</text>`).join('')}`;
+  const marks = notes.map(n=>{ const t = riaMacroT(n.x); if(t == null || t < t0 || t > t1) return ''; const up = n.kind === 'peak', x = X(t), y = Y(n.y);
+    return `<g class="rm-note"><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.8" fill="${up ? tone.above : tone.below}"/>
+      <text x="${x.toFixed(1)}" y="${(up ? Math.max(T + 9, y - 6) : Math.min(H - B - 3, y + 13)).toFixed(1)}" text-anchor="middle" font-size="8.6" font-weight="600" style="fill:var(--text)">${esc(n.label)}</text></g>`; }).join('');
+  let badge = '';
+  if(ch.badge){ const t = riaMacroT(ch.badge.x), bv = Number(ch.badge.y);
+    if(t != null && isFinite(bv)){ const x = X(t), y = Y(bv), c = bv > 0 ? tone.above : tone.below, lab = String(ch.badge.label || ''), w = Math.min(150, lab.length * 5.6 + 14);
+      const bx = Math.min(W - w - 2, x - w + 10), by = Math.max(T - 22, Math.min(H - B - 18, bv > 0 ? y - 28 : y + 10));
+      badge = `<g class="rm-badge"><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4.6" fill="${c}" stroke="#fff" stroke-width="1.6"/>
+        <rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${w.toFixed(1)}" height="18" rx="9" fill="${c}"/>
+        <text x="${(bx + w / 2).toFixed(1)}" y="${(by + 12.5).toFixed(1)}" text-anchor="middle" font-size="9.5" font-weight="700" fill="#fff">${esc(lab)}</text></g>`; } }
+  return `<svg class="ria-macro rm-band" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(ch.title || '')}" style="width:100%;height:auto;display:block">${clip}${zones}${grid}${area}
+    <path d="${line}" fill="none" stroke="#164B5E" stroke-width="1.6" stroke-linejoin="round"/>${zero}${marks}${badge}${years}</svg>`;
+}
+/* the probability of an up move against MVM: the uploaded curve, the reference readings, today's reading highlighted */
+function riaMacroScurveSvg(ch){
+  const W = 560, H = 290, L = 52, R = 20, T = 20, B = 40;
+  const pts = (ch.points || []).map(p=>[Number(p[0]), Number(p[1])]).filter(p=>isFinite(p[0]) && isFinite(p[1])).sort((a, b)=>a[0] - b[0]);
+  if(pts.length < 2) return '<div class="small-note">Not enough points to draw.</div>';
+  const cur = ch.current && isFinite(ch.current.x) ? ch.current : null;
+  const xs = pts.map(p=>p[0]).concat(cur ? [cur.x] : []), nx = riaMacroNice(Math.min(...xs), Math.max(...xs));
+  const ylo = Math.max(0, Math.floor(Math.min(...pts.map(p=>p[1])) / 10) * 10 - 10), yhi = Math.min(100, Math.ceil(Math.max(...pts.map(p=>p[1])) / 10) * 10 + 10);
+  const X = v => L + (W - L - R) * (v - nx.lo) / (nx.hi - nx.lo), Y = v => T + (H - T - B) * (1 - (v - ylo) / Math.max(1, yhi - ylo));
+  const grid = [];
+  for(let v = ylo; v <= yhi; v += 10) grid.push(`<line x1="${L}" x2="${W - R}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="var(--line)" stroke-width="0.6"/><text x="${L - 6}" y="${(Y(v) + 3.5).toFixed(1)}" text-anchor="end" font-size="9.5" style="fill:var(--muted)">${v}%</text>`);
+  const xt = nx.ticks.map(v=>`<text x="${X(v).toFixed(1)}" y="${H - B + 14}" text-anchor="middle" font-size="9.5" style="fill:var(--muted)">${esc(riaMacroPct(v, 0))}</text>`).join('');
+  const half = `<line x1="${L}" x2="${W - R}" y1="${Y(50).toFixed(1)}" y2="${Y(50).toFixed(1)}" stroke="var(--muted)" stroke-dasharray="3 3" opacity="${ylo < 50 && yhi > 50 ? 0.8 : 0}"/>`;
+  const zeroX = nx.lo < 0 && nx.hi > 0 ? `<line x1="${X(0).toFixed(1)}" x2="${X(0).toFixed(1)}" y1="${T}" y2="${H - B}" stroke="var(--muted)" stroke-dasharray="3 3" opacity="0.7"/>` : '';
+  const path = pts.map((p, i)=>(i ? 'L' : 'M') + X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1)).join(' ');
+  const dots = pts.map(p=>`<circle cx="${X(p[0]).toFixed(1)}" cy="${Y(p[1]).toFixed(1)}" r="2.4" fill="#4a90d9" opacity="0.75"><title>MVM ${esc(riaMacroPct(p[0]))}: ${p[1]}%</title></circle>`).join('');
+  const refs = (ch.refs || []).map(r=>{ const x = X(r.x), y = Y(r.y);
+    return `<g class="rm-ref"><line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${y.toFixed(1)}" y2="${H - B}" stroke="#9b6ad6" stroke-dasharray="4 3"/>
+      <circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.2" fill="#9b6ad6"/><text x="${(x + 5).toFixed(1)}" y="${(y - 6).toFixed(1)}" font-size="9" font-weight="600" fill="#9b6ad6">${esc(riaMacroPct(r.x, 0))} → ${esc(String(r.y))}%</text></g>`; }).join('');
+  let now = '';
+  if(cur && isFinite(cur.y)){ const x = X(cur.x), y = Y(cur.y), lab = 'Today: ' + String(cur.label || ''), w = Math.min(230, lab.length * 5.7 + 16);
+    const bx = Math.min(W - R - w, x + 14), by = Math.max(T, y - 6);
+    now = `<g class="rm-current"><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="9" fill="#F25C2A" opacity="0.22"/><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5" fill="#F25C2A" stroke="#fff" stroke-width="1.6"/>
+      <rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${w.toFixed(1)}" height="20" rx="10" fill="#F25C2A"/><text x="${(bx + w / 2).toFixed(1)}" y="${(by + 13.5).toFixed(1)}" text-anchor="middle" font-size="10" font-weight="700" fill="#fff">${esc(lab)}</text></g>`; }
+  return `<svg class="ria-macro rm-scurve" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(ch.title || '')}" style="width:100%;height:auto;display:block">${grid.join('')}${half}${zeroX}
+    <path d="${path}" fill="none" stroke="#164B5E" stroke-width="2" stroke-linejoin="round"/>${dots}${refs}${now}${xt}
+    <text x="${(L + (W - L - R) / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" font-size="10" style="fill:var(--muted)">${esc(ch.xLabel || '')}</text>
+    <text transform="translate(12 ${(T + (H - T - B) / 2).toFixed(1)}) rotate(-90)" text-anchor="middle" font-size="10" style="fill:var(--muted)">${esc(ch.yLabel || '')}</text></svg>`;
+}
+/* the earnings matrix as a heat table: green for growth, red for decline, the PAT columns framed */
+function riaMacroHeatHtml(ch){
+  const rows = ch.rows || [], groups = ch.groups || [], shade = new Set(ch.shade || []);
+  const vals = rows.flatMap(r=>(r.values || []).filter(v=>v != null && isFinite(v)).map(Number)), mx = Math.max(1, ...vals.map(Math.abs));
+  const bg = v => { if(v == null || !isFinite(v)) return ''; const a = (0.12 + 0.55 * Math.min(1, Math.abs(v) / mx)).toFixed(2); return `background:${v >= 0 ? `rgba(4,120,87,${a})` : `rgba(185,28,28,${a})`};`; };
+  const head1 = '<tr><th rowspan="2" style="text-align:left">Index</th>' + groups.map(g=>`<th colspan="${g.cols.length}" class="rm-grp">${esc(g.label)}</th>`).join('') + '</tr>';
+  let k = 0;
+  const short = c => ({'Revenue': 'Rev.', 'Operating Profit': 'Op. profit'})[c] || c;
+  const head2 = '<tr>' + groups.map(g=>g.cols.map(c=>`<th class="${shade.has(k++) ? 'rm-pat' : ''}" title="${esc(c)}">${esc(short(c))}</th>`).join('')).join('') + '</tr>';
+  const body = rows.map(r=>'<tr><td class="rm-ix">' + esc(r.label) + '</td>' + (r.values || []).map((v, i)=>`<td class="num${shade.has(i) ? ' rm-pat' : ''}" style="${bg(v)}">${v == null ? '—' : esc(Number(v).toFixed(1) + '%')}</td>`).join('') + '</tr>').join('');
+  return `<div class="ria-table-wrap"><table class="ria-md-table rm-heat"><thead>${head1}${head2}</thead><tbody>${body}</tbody></table></div>`;
+}
+/* the US 10Y yield with its regimes shaded and the market return written in each */
+function riaMacroRegimeSvg(ch){
+  const W = 560, H = 300, L = 44, R = 14, T = 30, B = 30;
+  const P = ch.xs.map((x, i)=>[riaMacroT(x), Number(ch.ys[i])]).filter(p=>p[0] != null && isFinite(p[1]));
+  if(P.length < 2) return '<div class="small-note">Not enough points to draw.</div>';
+  const t0 = P[0][0], t1 = P[P.length - 1][0], nice = riaMacroNice(0, Math.max(...P.map(p=>p[1])) * 1.08);
+  const X = t => L + (W - L - R) * (Math.min(t1, Math.max(t0, t)) - t0) / Math.max(1, t1 - t0), Y = v => T + (H - T - B) * (1 - (v - nice.lo) / (nice.hi - nice.lo));
+  const tone = {high: '#B91C1C', low: '#047857', mid: '#64748B'};
+  const grid = nice.ticks.map(v=>`<line x1="${L}" x2="${W - R}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="var(--line)" stroke-width="0.6"/><text x="${L - 6}" y="${(Y(v) + 3.5).toFixed(1)}" text-anchor="end" font-size="9.5" style="fill:var(--muted)">${v}%</text>`).join('');
+  const boxes = (ch.boxes || []).map(b=>{ const a = riaMacroT(b.from), e = riaMacroT(b.to); if(a == null || e == null || e < t0 || a > t1) return '';
+    const x0 = X(a), x1 = X(e), c = tone[b.tone] || tone.mid, w = Math.max(2, x1 - x0), cx = x0 + w / 2;
+    const lines = [b.label].concat((b.lines || []).map(l=>w < 130 ? l.replace(/^US S&P 500:/, 'S&P').replace(/^India Nifty 500:/, 'N500') : l));
+    return `<g class="rm-regime"><rect x="${x0.toFixed(1)}" y="${T}" width="${w.toFixed(1)}" height="${H - T - B}" fill="${c}" opacity="0.10"/>
+      <rect x="${x0.toFixed(1)}" y="${T}" width="${w.toFixed(1)}" height="${H - T - B}" fill="none" stroke="${c}" stroke-dasharray="4 3" opacity="0.7"/>
+      ${lines.map((l, i)=>`<text x="${cx.toFixed(1)}" y="${T + 14 + i * 12}" text-anchor="middle" font-size="${i ? 8.6 : 9.4}" font-weight="${i ? 600 : 700}" fill="${c}">${esc(riaCut(l, Math.max(8, Math.floor(w / 5))))}</text>`).join('')}</g>`; }).join('');
+  const line = P.map((p, i)=>(i ? 'L' : 'M') + X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1)).join(' ');
+  const years = riaMacroYearTicks(t0, t1, 9).map(k=>`<text x="${X(k.t).toFixed(1)}" y="${H - 10}" text-anchor="middle" font-size="9.5" style="fill:var(--muted)">${k.label}</text>`).join('');
+  const cap = ch.caption ? `<text x="${W - R}" y="16" text-anchor="end" font-size="11" font-weight="700" font-style="italic" fill="#B91C1C">${esc(ch.caption)}</text>` : '';
+  const last = P[P.length - 1];
+  return `<svg class="ria-macro rm-regimes" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(ch.title || '')}" style="width:100%;height:auto;display:block">
+    <text x="${L}" y="16" font-size="10" style="fill:var(--muted)">US 10Y Treasury yield (%)</text>${cap}${grid}${boxes}
+    <path d="${line}" fill="none" stroke="#164B5E" stroke-width="1.7" stroke-linejoin="round"/>
+    <circle cx="${X(last[0]).toFixed(1)}" cy="${Y(last[1]).toFixed(1)}" r="3.6" fill="#F25C2A"/>${years}</svg>`;
+}
+/* an illustrative schematic: three distributions from alpha consistency (left, narrow) to alpha magnitude (right, wide) */
+function riaMacroSpectrumSvg(ch){
+  const W = 560, H = 300, L = 40, R = 20, T = 26, B = 40, cols = ['#164B5E', '#4a90d9', '#F25C2A'];
+  const X = f => L + (W - L - R) * f, base = H - B;
+  const items = (ch.items || []).slice(0, 5);
+  const curves = items.map((it, i)=>{
+    const mu = Number(it.mean), sd = Math.max(0.03, Number(it.spread) / 2.4), hgt = (H - T - B) * (0.28 + 0.5 * mu), c = cols[i % cols.length];
+    const pts = Array.from({length: 61}, (_, k)=>{ const f = mu - 3 * sd + 6 * sd * k / 60; return [X(Math.max(0, Math.min(1, f))), base - hgt * Math.exp(-0.5 * Math.pow((f - mu) / sd, 2)) * (0.35 / (0.35 + sd))]; });
+    const d = 'M' + pts.map(p=>p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' L');
+    const top = pts[30];
+    return `<g class="rm-strat"><path d="${d} L${pts[60][0].toFixed(1)} ${base} L${pts[0][0].toFixed(1)} ${base} Z" fill="${c}" opacity="0.14"/><path d="${d}" fill="none" stroke="${c}" stroke-width="2"/>
+      <text x="${top[0].toFixed(1)}" y="${(top[1] - 8).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="700" fill="${c}">${esc(it.label)}</text></g>`; }).join('');
+  return `<svg class="ria-macro rm-spectrum" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(ch.title || '')}" style="width:100%;height:auto;display:block">
+    <defs><marker id="rmArr${++riaMacroSeq}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="var(--muted)"/></marker></defs>
+    <line x1="${L}" x2="${W - R}" y1="${base}" y2="${base}" stroke="var(--muted)" marker-end="url(#rmArr${riaMacroSeq})"/>
+    <line x1="${L}" x2="${L}" y1="${base}" y2="${T}" stroke="var(--muted)" marker-end="url(#rmArr${riaMacroSeq})"/>
+    <line x1="${X(0.08)}" x2="${X(0.92)}" y1="${base - 30}" y2="${T + 30}" stroke="var(--muted)" stroke-dasharray="5 4" opacity="0.6" marker-end="url(#rmArr${riaMacroSeq})"/>
+    ${curves}
+    <text x="${X(0.02)}" y="${T + 6}" font-size="10" style="fill:var(--muted)">${esc(ch.yLabel || '')} ↑</text>
+    <text x="${W - R}" y="${H - 22}" text-anchor="end" font-size="10" style="fill:var(--muted)">${esc(ch.xLabel || '')} →</text>
+    <text x="${L + 4}" y="${H - 8}" font-size="10" font-weight="600" style="fill:var(--text)">Consistency</text>
+    <text x="${W - R}" y="${H - 8}" text-anchor="end" font-size="10" font-weight="600" style="fill:var(--text)">Magnitude</text>
+    ${ch.illustrative ? `<g><rect x="${W - R - 214}" y="${T - 18}" width="214" height="18" rx="9" fill="#B45309" opacity="0.92"/><text x="${W - R - 107}" y="${T - 5.5}" text-anchor="middle" font-size="9.5" font-weight="700" fill="#fff">Illustrative — not measured data</text></g>` : ''}</svg>`;
+}
+function riaMacroBody(ch){
+  return ch.kind === 'band' ? riaMacroBandSvg(ch) : ch.kind === 'scurve' ? riaMacroScurveSvg(ch) : ch.kind === 'heat' ? riaMacroHeatHtml(ch)
+    : ch.kind === 'regime' ? riaMacroRegimeSvg(ch) : riaMacroSpectrumSvg(ch);
+}
 function riaChartHtml(ch){
   const g = riaGroupOf(ch);
   if(ch.kind==='kpis') return `<div class="ria-chart ria-kpi-card" data-kind="kpis" data-group="kpis" data-module="${esc(ch.module||'')}">${riaKpisSvgHtml(ch)}</div>`;
-  const body = ch.kind==='donut' ? analyticsDonutSvg(ch.items, {title: ch.title, centre: ch.centre, centreNote: ch.centreNote, fmt: ch.fmt})
+  const body = RIA_MACRO_KINDS.includes(ch.kind) ? riaMacroBody(ch)
+    : ch.kind==='donut' ? analyticsDonutSvg(ch.items, {title: ch.title, centre: ch.centre, centreNote: ch.centreNote, fmt: ch.fmt})
     : ch.kind==='donut2' ? analyticsDonut2Svg(ch.left, ch.right, ch.title)
     : ch.kind==='line' || ch.kind==='area' ? analyticsLineSvg(ch.xs, ch.series, ch.fmt, ch.title, {area: ch.kind==='area', badge: ch.badge, badgeTone: ch.badgeTone, xLabel: ch.xLabel})
     : ch.kind==='risk' ? analyticsRiskSvg(ch.metrics, ch.profileIdx, ch.levelIdx)
     : ch.kind==='diverge' ? analyticsDivergeSvg(ch.rows, ch.title)
     : analyticsCompareSvg(ch.rows, ch.series, ch.fmt, ch.title);
-  return `<div class="boss-chart ria-chart${ch.suggest ? ' ria-suggest' : ''}" data-kind="${esc(ch.kind)}" data-group="${g}" data-module="${esc(ch.module||'')}">
+  return `<div class="boss-chart ria-chart${ch.suggest ? ' ria-suggest' : ''}" data-kind="${esc(ch.kind)}"${ch.id ? ` data-id="${esc(ch.id)}"` : ''} data-group="${g}" data-module="${esc(ch.module||'')}">
     <div class="ria-chart-h"><span>${esc(ch.title)}</span>${ch.suggest ? '<span class="ria-tag">Suggestion</span>' : ''}</div>${ch.sub ? `<div class="small-note" style="margin:2px 0 6px">${esc(ch.sub)}</div>` : ''}${body}</div>`;
 }
 
@@ -65110,7 +65410,7 @@ function riaDashForChart(intent, chart){
 function riaGroupOf(ch){
   if(ch.kind==='kpis') return 'kpis';
   if(ch.kind==='donut' || ch.kind==='donut2') return 'pie';
-  if(ch.kind==='line' || ch.kind==='area' || ch.kind==='risk') return 'trend';
+  if(ch.kind==='line' || ch.kind==='area' || ch.kind==='risk' || ch.kind==='band' || ch.kind==='scurve' || ch.kind==='regime') return 'trend';
   return ch.suggest ? 'actions' : 'bars';
 }
 function riaDashFilter(btn, g){
@@ -65321,6 +65621,7 @@ function riaFollow(ti, k){
   if(a.act.t==='eng') return riaEngAct(a.act);
   if(a.act.t==='plan') return riaPlanPdf(ti);
   if(a.act.t==='engpdf') return riaEngAnalysisPdf(ti);
+  if(a.act.t==='macropdf') return riaMacroPdf(ti);
   return riaRun(a.act, a.label).catch(aiIgnoreStale);
 }
 async function riaRun(act, label){
@@ -67026,6 +67327,166 @@ function renderSettingsTrendlyne(){
       </tbody></table></div>${riaTl.rows.length > 15 ? `<div class="small-note">Showing 15 of ${riaN(riaTl.rows.length)}.</div>` : ''}` : '<div class="empty">No Trendlyne sheet yet — every stock in a demat statement will show as unrated until one is uploaded.</div>'}`;
 }
 
+/* ---------- Setup → Market Valuation & Macro Data (03-12-2026) ----------
+   The firm's macro & valuation workbook, one sheet per figure (About, ThenNow, MVM, MVM_Probability, MVM_Bands, Gold,
+   Earnings, Regimes). Read here in the browser, sent as plain rows, kept on the server beside the data (never in git).
+   Any sheet may be missing: what it would have drawn reads "Not in uploaded macro sheet" in RIA AI. */
+const riaMx = {meta: null, sheet: null, at: 0, msg: '', busy: false};
+const RIA_MX_SHEETS = [
+  ['about', 'About', 'Source and As-of date of the workbook'],
+  ['thennow', 'ThenNow', 'Then & Now table (Nifty P/E, P/B, credit, deposits, G-Sec, Brent, repo)'],
+  ['mvm', 'MVM', 'Market Valuation Monitor series'],
+  ['mvmprobability', 'MVM_Probability', 'Up-move probability curve'],
+  ['mvmbands', 'MVM_Bands', 'Valuation bands → policy-valuation-matrix'],
+  ['gold', 'Gold', 'Gold vs equity premium / discount series'],
+  ['earnings', 'Earnings', 'Index earnings growth matrix'],
+  ['regimes', 'Regimes', 'US 10Y yield regimes'],
+];
+function riaMxKey(s){ return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ''); }
+function riaMxNum(v){
+  if(v == null || v === '') return null;
+  const x = Number(String(v).replace(/[,%\s]/g, '').replace(/−/g, '-'));
+  return isFinite(x) ? x : null;
+}
+/* an Excel serial, ISO, dd-mm-yyyy / dd/mm/yyyy (Indian order), "27-Sep-2024", "Sep-2024" → yyyy-mm-dd */
+function riaMxDate(v){
+  if(v == null || v === '') return null;
+  const s = String(v).trim(), n = Number(s);
+  const iso = d => isNaN(d) ? null : d.toISOString().slice(0, 10);
+  if(isFinite(n) && n > 10000 && n < 90000) return iso(new Date(Date.UTC(1899, 11, 30) + Math.round(n) * 86400000));
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if(m) return iso(new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])));
+  m = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})$/);
+  if(m){ const y = +m[3] < 100 ? 2000 + +m[3] : +m[3]; return iso(new Date(Date.UTC(y, +m[2] - 1, +m[1]))); }
+  const MON = {jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, sept: 8, oct: 9, nov: 10, dec: 11};
+  m = s.match(/^(\d{1,2})[\s\-\/]([A-Za-z]{3,4})[a-z]*[\s\-\/,']*(\d{2,4})$/);
+  if(m && MON[m[2].toLowerCase()] != null){ const y = +m[3] < 100 ? 2000 + +m[3] : +m[3]; return iso(new Date(Date.UTC(y, MON[m[2].toLowerCase()], +m[1]))); }
+  m = s.match(/^([A-Za-z]{3,4})[a-z]*[\s\-\/,']*(\d{2,4})$/);
+  if(m && MON[m[1].toLowerCase()] != null){ const y = +m[2] < 100 ? 2000 + +m[2] : +m[2]; return iso(new Date(Date.UTC(y, MON[m[1].toLowerCase()] + 1, 0))); }   // a month: its last day
+  return null;
+}
+/* The header row (the first row that names a wanted column) and each wanted column's index: cols = {key: [rx, notRx]}. */
+function riaMxTable(rows, cols){
+  const keys = Object.keys(cols);
+  for(let h = 0; h < Math.min(rows.length, 12); h++){
+    const head = (rows[h] || []).map(c=>String(c == null ? '' : c).trim().toLowerCase()), idx = {}, used = new Set();
+    keys.forEach(k=>{ const [rx, not] = cols[k]; const i = head.findIndex((c, j)=>!used.has(j) && c && rx.test(c) && !(not && not.test(c))); if(i >= 0){ idx[k] = i; used.add(i); } });
+    if(Object.keys(idx).length >= Math.min(2, keys.length)) return {idx, rows: rows.slice(h + 1).filter(r=>(r || []).some(c=>String(c == null ? '' : c).trim()))};
+  }
+  return {idx: {}, rows: []};
+}
+function riaMxParse(book){
+  const by = {};
+  (book.sheets || []).forEach(s=>{ const k = riaMxKey(s.name); if(!by[k]) by[k] = s.rows || []; });
+  const get = (rows, idx, k) => idx[k] == null ? null : (rows[idx[k]] == null ? null : rows[idx[k]]);
+  const out = {}, found = [];
+  if(by.about){ found.push('about');
+    by.about.forEach(r=>{ const k = String((r || [])[0] || '').toLowerCase(), v = (r || [])[1];
+      if(/source/.test(k)) out.source = String(v == null ? '' : v).trim().slice(0, 120);
+      else if(/as\s*-?of|as on|date/.test(k)) out.asOf = riaMxDate(v); }); }
+  const DATE = [/date|month|as on|as of/], VAL = [/mvm|value|premium|discount|%|valuation|gold/, /date|month/];
+  const series = rows => { const t = riaMxTable(rows, {date: DATE, value: VAL});
+    return t.rows.map(r=>[riaMxDate(get(r, t.idx, 'date')), riaMxNum(get(r, t.idx, 'value'))]).filter(p=>p[0] && p[1] != null); };
+  if(by.thennow){ found.push('thennow');
+    const t = riaMxTable(by.thennow, {metric: [/metric|indicator|parameter|item/], thenDate: [/then.*date|date.*then|prior.*date|from date/], then: [/then|prior|earlier|previous/, /date/],
+      nowDate: [/now.*date|date.*now|latest.*date|current.*date|to date/], now: [/now|latest|current/, /date/], better: [/better/], tol: [/toler/]});
+    out.thenNow = t.rows.map(r=>({metric: String(get(r, t.idx, 'metric') || '').trim(), thenDate: riaMxDate(get(r, t.idx, 'thenDate')), then: riaMxNum(get(r, t.idx, 'then')),
+      nowDate: riaMxDate(get(r, t.idx, 'nowDate')), now: riaMxNum(get(r, t.idx, 'now')), better: String(get(r, t.idx, 'better') || '').trim(), tol: riaMxNum(get(r, t.idx, 'tol'))}))
+      .filter(r=>r.metric && (r.then != null || r.now != null || /implied|roe/i.test(r.metric))); }
+  if(by.mvm){ found.push('mvm'); out.mvm = series(by.mvm); }
+  if(by.mvmprobability || by.mvmprob){ found.push('mvmprobability');
+    const t = riaMxTable(by.mvmprobability || by.mvmprob, {x: [/mvm|premium|discount|valuation/, /prob/], y: [/prob|up/]});
+    out.mvmProb = t.rows.map(r=>[riaMxNum(get(r, t.idx, 'x')), riaMxNum(get(r, t.idx, 'y'))]).filter(p=>p[0] != null && p[1] != null).map(p=>[p[0], p[1] > 0 && p[1] <= 1 ? p[1] * 100 : p[1]]); }
+  if(by.mvmbands){ found.push('mvmbands');
+    const t = riaMxTable(by.mvmbands, {state: [/state|band|zone|label/], from: [/from|min|lower|low/], to: [/^to\b|to %|max|upper|high/]});
+    out.mvmBands = t.rows.map(r=>({state: String(get(r, t.idx, 'state') || '').trim(), from: riaMxNum(get(r, t.idx, 'from')), to: riaMxNum(get(r, t.idx, 'to'))})).filter(b=>b.state); }
+  if(by.gold){ found.push('gold'); out.gold = series(by.gold); }
+  if(by.earnings){ found.push('earnings');
+    const t = riaMxTable(by.earnings, {index: [/index/], horizon: [/horizon|tenure|basis/], period: [/period|quarter|as of/], revenue: [/revenue|sales/], op: [/operat|ebit|op\.?\s*profit/], pat: [/\bpat\b|net profit|profit after/]});
+    out.earnings = t.rows.map(r=>({index: String(get(r, t.idx, 'index') || '').trim(), horizon: String(get(r, t.idx, 'horizon') || '').trim(), period: String(get(r, t.idx, 'period') || '').trim(),
+      revenue: riaMxNum(get(r, t.idx, 'revenue')), op: riaMxNum(get(r, t.idx, 'op')), pat: riaMxNum(get(r, t.idx, 'pat'))})).filter(r=>r.index && r.horizon); }
+  if(by.regimes){ found.push('regimes');
+    const t = riaMxTable(by.regimes, {from: [/from|start/], to: [/^to\b|end|till|until/], label: [/label|regime|name/], spx: [/s\s*&\s*p|spx|us\b/], nifty500: [/nifty/]});
+    out.regimes = t.rows.map(r=>({from: riaMxDate(get(r, t.idx, 'from')), to: riaMxDate(get(r, t.idx, 'to')), label: String(get(r, t.idx, 'label') || '').trim(),
+      spx: riaMxNum(get(r, t.idx, 'spx')), nifty500: riaMxNum(get(r, t.idx, 'nifty500'))})).filter(r=>r.from && r.to); }
+  return {sheet: out, found};
+}
+async function riaMxLoad(force){
+  if(riaMx.at && !force) return riaMx;
+  try { const r = await fetch('/api/ria/macro', {headers: apiHeaders(), credentials: 'same-origin'}); const j = r.ok ? await r.json() : {};
+    riaMx.sheet = j && j.meta ? j : null; riaMx.meta = j && j.meta || null; } catch(e){ riaMx.sheet = null; riaMx.meta = null; }
+  riaMx.at = Date.now();
+  return riaMx;
+}
+function riaMxRefresh(){ if(typeof navigate === 'function') navigate('settings', 'macro'); }
+function riaMxPick(){
+  if(!(typeof isAdmin === 'function' && isAdmin())) return;
+  const i = document.createElement('input'); i.type = 'file'; i.accept = '.xlsx,.xls';
+  i.onchange = () => { const f = i.files && i.files[0]; if(f) riaMxUpload(f).then(()=>riaMxRefresh()); };
+  i.click();
+}
+async function riaMxUpload(file){
+  riaMx.busy = true; riaMx.msg = '⏳ Reading ' + file.name + '…';
+  try {
+    const p = riaMxParse(await workbookSheets(file));
+    if(!p.found.length){ riaMx.msg = '⚠ No sheet in ' + file.name + ' is named like the template (About, ThenNow, MVM, MVM_Probability, MVM_Bands, Gold, Earnings, Regimes). Download the template below.'; return null; }
+    const r = await fetch('/api/ria/macro', {method: 'PUT', headers: Object.assign({'Content-Type': 'application/json'}, apiHeaders()), credentials: 'same-origin',
+      body: JSON.stringify(Object.assign({file: file.name}, p.sheet))});
+    const j = await r.json().catch(()=>({}));
+    if(!r.ok){ riaMx.msg = '⚠ ' + (j.error || 'The workbook could not be saved.'); return null; }
+    await riaMxLoad(true);
+    const c = j.meta.counts || {};
+    riaMx.msg = '✅ Loaded ' + file.name + ' — ' + RIA_MX_SHEETS.filter(s=>s[0] !== 'about').map(s=>s[1] + ' ' + (c[{thennow: 'thenNow', mvmprobability: 'mvmProb', mvmbands: 'mvmBands'}[s[0]] || s[0]] || 0)).join(' · ') + '.';
+    return j;
+  } catch(e){ riaMx.msg = '⚠ ' + (e && e.message || e); return null; }
+  finally { riaMx.busy = false; }
+}
+/* the template: every sheet with its headers; only the suggested valuation bands are filled in (the firm edits them) */
+function riaMxTemplate(){
+  const metrics = ['Nifty 50 Close', 'Nifty 50 P/E', 'Nifty 50 P/B', 'Implied ROE (settings only: Better when / Tolerance %)', 'Bank credit growth YoY %', 'Bank deposit growth YoY %',
+    'India 10Y G-Sec yield %', 'Brent crude futures USD/bbl', 'RBI policy repo rate %'];
+  const better = ['Neutral', 'Lower', 'Lower', 'Higher', 'Higher', 'Higher', 'Lower', 'Lower', 'Lower'];
+  return downloadXlsx([
+    {name: 'About', rows: [['Field', 'Value'], ['Source', ''], ['As of', ''], ['Note', 'Dates as dd-mm-yyyy or Excel dates; percentages as numbers (12.5 = 12.5%). Leave a sheet out and RIA AI says “Not in uploaded macro sheet”.']]},
+    {name: 'ThenNow', rows: [['Metric', 'Then date', 'Then value', 'Now date', 'Now value', 'Better when', 'Tolerance %']].concat(metrics.map((m, i)=>[m, '', '', '', '', better[i], '']))},
+    {name: 'MVM', rows: [['Date', 'MVM %']]},
+    {name: 'MVM_Probability', rows: [['MVM %', 'Up probability %']]},
+    {name: 'MVM_Bands', rows: [['State', 'From %', 'To %'], ['Expensive', 15, ''], ['Fair Value Plus', 5, 15], ['Fair Value', -5, 5], ['Attractive', -15, -5], ['Undervalued', '', -15]]},
+    {name: 'Gold', rows: [['Date', 'Premium/Discount %']]},
+    {name: 'Earnings', rows: [['Index', 'Horizon', 'Period', 'Revenue %', 'Operating Profit %', 'PAT %']].concat(
+      ['Nifty 500', 'Nifty 100', 'Nifty Midcap 150', 'Nifty Smallcap 250'].flatMap(ix=>['Quarterly', '1Y', '3Y CAGR'].map(h=>[ix, h, '', '', '', ''])))},
+    {name: 'Regimes', rows: [['From', 'To', 'Label', 'S&P 500 %', 'Nifty 500 %']]},
+  ], 'Market_Valuation_Macro_Template.xlsx');
+}
+function renderSettingsMacro(){
+  if(!riaMx.at){ riaMxLoad().then(()=>riaMxRefresh()); return `<div class="empty">Loading the market valuation & macro workbook…</div>`; }
+  const admin = typeof isAdmin === 'function' && isAdmin(), m = riaMx.meta, sh = riaMx.sheet || {}, c = (m && m.counts) || {};
+  const cnt = k => ({thennow: c.thenNow, mvm: c.mvm, mvmprobability: c.mvmProb, mvmbands: c.mvmBands, gold: c.gold, earnings: c.earnings, regimes: c.regimes, about: m && (m.source || m.asOf) ? 1 : 0})[k] || 0;
+  const missing = RIA_MX_SHEETS.filter(s=>!cnt(s[0]));
+  const last = (sh.mvm || []).slice(-1)[0], gl = (sh.gold || []).slice(-1)[0];
+  return `
+    <div class="section-title" style="margin-top:0">Market Valuation & Macro Data (RIA AI)</div>
+    <p style="color:var(--muted);font-size:13px;margin-top:0">RIA AI answers “market valuation”, “MVM”, “then and now macro”, “gold vs equity valuation”, “up market probability”, “index earnings growth”,
+      “US 10Y yield vs returns” and “alpha strategy comparison” from this workbook plus live Yahoo Finance series (Nifty 50, Brent, US 10Y, S&P 500, Nifty 500, USD/INR, gold ETF).
+      Every figure carries its As-of date and source; anything not in the workbook reads “Not in uploaded macro sheet” — nothing is estimated. The MVM valuation state is matched to the
+      <b>policy-valuation-matrix</b> from the MVM_Bands sheet only. Kept on the server beside the data, never in git.</p>
+    ${kpiCards([{label: 'MVM (latest)', value: last ? (last[1] > 0 ? '+' : '') + last[1] + '%' : '—'}, {label: 'Gold vs equity', value: gl ? (gl[1] > 0 ? '+' : '') + gl[1] + '%' : '—'},
+      {label: 'Workbook as of', value: m ? (m.asOf ? fmtDate(m.asOf) : fmtDate(m.uploadedAt)) : '—'}, {label: 'Sheets missing', value: m ? missing.length : RIA_MX_SHEETS.length}])}
+    <div class="row" style="gap:8px;flex-wrap:wrap;margin:12px 0">
+      ${admin ? `<button class="btn primary" id="mxUploadBtn" ${riaMx.busy ? 'disabled' : ''} onclick="riaMxPick()">⬆ Upload macro workbook (.xlsx)</button>` : ''}
+      <button class="btn ghost" id="mxTemplateBtn" onclick="riaMxTemplate()">⬇ Download template</button></div>
+    ${admin ? '' : '<div class="small-note">Only an administrator uploads the workbook.</div>'}
+    ${riaMx.msg ? `<div class="card" id="mxAdminMsg" style="padding:10px 12px;margin-bottom:12px;white-space:pre-line;font-size:13px">${esc(riaMx.msg)}</div>` : ''}
+    ${m ? `<div class="small-note">From <b>${esc(m.file)}</b>${m.source ? ' · Source: ' + esc(m.source) : ''}, uploaded ${esc(fmtDate(m.uploadedAt))}${m.uploadedBy ? ' by ' + esc(m.uploadedBy) : ''}.</div>` : ''}
+    <div class="table-wrap" style="margin-top:8px"><table class="table" id="mxSheets"><thead><tr><th>Sheet</th><th>Feeds</th><th>Rows</th></tr></thead><tbody>
+      ${RIA_MX_SHEETS.map(s=>`<tr><td><b>${esc(s[1])}</b></td><td>${esc(s[2])}</td><td>${cnt(s[0]) ? riaN(cnt(s[0])) : '<span style="color:var(--muted)">Not in uploaded macro sheet</span>'}</td></tr>`).join('')}
+    </tbody></table></div>
+    ${(sh.thenNow || []).length ? `<div class="section-title">Then & Now (as uploaded)</div><div class="table-wrap"><table class="table" id="mxThenNow"><thead><tr><th>Metric</th><th>Then</th><th>Now</th><th>Better when</th></tr></thead><tbody>
+      ${sh.thenNow.map(r=>`<tr><td>${esc(r.metric)}</td><td>${r.then ?? ''} <span class="small-note">${esc(r.thenDate ? fmtDate(r.thenDate) : '')}</span></td><td>${r.now ?? ''} <span class="small-note">${esc(r.nowDate ? fmtDate(r.nowDate) : '')}</span></td><td>${esc(r.better || '')}</td></tr>`).join('')}
+    </tbody></table></div>` : ''}
+    ${(sh.mvmBands || []).length ? `<div class="small-note" style="margin-top:8px">Valuation bands: ${esc(sh.mvmBands.map(b=>b.state + ' ' + (b.from == null ? '' : b.from + '%') + ' to ' + (b.to == null ? '' : b.to + '%')).join(' · '))}</div>` : ''}`;
+}
+
 /* 📎 stages the file beside the input, like any chat: the advisor types what they want of it (or nothing, for the full research) and sends both together. */
 const riaUpIcon = k => /pdf/i.test(k || '') ? '📄' : /csv/i.test(k || '') ? '🧾' : '📊';
 const riaUpSize = b => { b = Number(b) || 0; return b >= 1048576 ? (Math.round(b / 1048576 * 10) / 10) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB'; };
@@ -67261,6 +67722,14 @@ async function riaEngRun(e, q){
     } else if(e.kind === 'rebalance'){
       j = await riaEngPost('portfolio/rebalance', Object.assign({client_id: id}, e.params));
       actions.push({label: '🧩 Model portfolio for ' + name, act: {t: 'eng', kind: 'build', id, profile: j.risk_profile, horizon: j.horizon}});
+    }
+    if(e.kind === 'build' || e.kind === 'rebalance'){
+      /* the firm's market backdrop (MVM, its band, gold vs equity) under an allocation answer — context, never the reason for a step */
+      const bd = await riaMacroBackdrop();
+      if(bd){
+        j = Object.assign({}, j, {answer: (j.answer || '') + '\n\n_📊 ' + bd + ' Context only — the allocation above follows the risk profile and the model portfolio._'});
+        actions.push({label: '📊 Market Valuation & Macro Outlook', act: {t: 'say', text: 'market valuation & macro outlook'}});
+      }
     } else if(e.kind === 'book'){
       j = await riaEngPost('book/report', {});
     } else if(e.kind === 'plan'){
@@ -67341,6 +67810,123 @@ function riaEngAct(a){
    finds no stock or fund in, or any question while the engine is down, is
    answered the way it always was.
    ===================================================================== */
+/* =====================================================================
+   MARKET VALUATION, MACRO & ASSET-ALLOCATION INSIGHTS (03-12-2026)
+
+   "market valuation", "MVM", "then and now macro", "gold vs equity
+   valuation", "up market probability", "index earnings growth", "US 10Y
+   yield vs returns", "alpha strategy comparison": answered by the Python
+   engine (ria_engine/research/macro.py) from the firm's macro workbook
+   (Setup → Market Valuation & Macro Data) and live Yahoo series, every
+   figure with its "As of · Source" line; anything the workbook lacks reads
+   "Not in uploaded macro sheet". The page draws the seven charts and the
+   "Market Valuation & Macro Outlook" PDF. Increase / Add and Trim / Reduce
+   only; advisor approval before anything is acted on.
+   ===================================================================== */
+const RIA_MACRO_TOPICS = [
+  /then\s*(and|&|n|vs\.?)\s*now|macro\s+(comparison|snapshot|data|indicators?|dashboard)|india\s+macro/i,
+  /\bmvm\b|(market\s+)?valuation\s+monitor/i,
+  /(up|down)[- ]?market\s+probabilit\w*|probabilit\w*\s+of\s+(an?\s+)?(up|down)|up\s*(vs\.?|versus|or)\s*down\s+market/i,
+  /\bgold\s*(vs\.?|versus|relative|valuation|to\s+equity|premium|discount|allocation\s+(framework|model))|gold.{0,20}equity\s+valuation/i,
+  /\b(index|corporate|nifty)\s+earnings|earnings\s+(growth|matrix)/i,
+  /\bus\s*10\s*-?\s*y(ea)?r?\b|treasury\s+yields?|bond\s+yields?.{0,20}(market\s+)?returns?|yield\s+regimes?/i,
+  /alpha\s+(strateg\w*|consistency|magnitude|spectrum)|strategy\s+spectrum|consistency\s+(vs\.?|versus|and)\s+magnitude|flexi\s*(cap)?\s*(vs\.?|->|→|to)\s*(special|contra)/i,
+];
+const RIA_MACRO_FULL = /\bmarket\s+valuations?\b(?!\s+(action\s+)?matrix)|macro\s+(outlook|report|view|update)|valuation\s*(&|and)\s*macro|asset[- ]allocation\s+(backdrop|view|outlook)/i;
+function riaMacroAsks(q){
+  const t = String(q || '');
+  return t.length <= 300 && (RIA_MACRO_FULL.test(t) || RIA_MACRO_TOPICS.some(rx=>rx.test(t)));
+}
+function riaMacroMatrix(){
+  const p = typeof bossSopById === 'function' ? bossSopById('policy-valuation-matrix') : null;
+  return p && Array.isArray(p.s) ? p.s.slice(0, 10).map(x=>String(x || '').slice(0, 600)) : [];
+}
+/* one bot turn: the heading, then each section's words with its chart under them, then sources and the disclaimers */
+function riaMacroTurn(j){
+  const W = s => riaActionWords(s || '');
+  const focus = j.focus || [], secs = (j.sections || []).filter(s=>focus.includes(s.id));
+  const charts = [], flow = [];
+  const head = String(j.answer || '').split('\n\n**')[0];
+  flow.push({md: W(head)});
+  secs.forEach(s=>{
+    flow.push({md: '**' + s.title + '**\n' + W(s.text)});
+    if(s.chart){ charts.push(s.chart); flow.push({chart: charts.length - 1}); }
+  });
+  flow.push({md: ['_' + (j.sources || '') + '_', '', '_' + (j.disclaimer || '') + '_', '', '_' + (j.governance || RIA_GOVERNANCE) + '_'].join('\n')});
+  const actions = (j.actions || []).map(a=>({label: a.label, act: {t: 'say', text: a.q}}));
+  actions.unshift({label: '📄 Market Valuation & Macro Outlook (PDF)', act: {t: 'macropdf'}});
+  actions.push({label: '☰ Main Menu', act: {t: 'menu'}});
+  return {content: W(j.answer || ''), charts, flow, actions, engine: 'macro',
+    macro: {sections: j.sections || [], focus, sources: j.sources, disclaimer: j.disclaimer, governance: j.governance, state: j.state || {}}};
+}
+async function riaMacroRun(q){
+  if(!(await riaEngStatus())) return null;
+  ai.phase = 'RIA AI is reading the market valuation & macro data'; aiDrawPanel();
+  try {
+    const j = await riaEngPost('macro', {q, matrix: riaMacroMatrix()});
+    if(!j || !j.handled) return null;
+    riaPushBot(riaMacroTurn(j));
+  } catch(err){
+    if(err.status === 503){ riaEng.up = false; return null; }      // the engine stopped meanwhile: the other routes answer
+    riaPushBot({content: '⚠ ' + (err.message || 'The market valuation & macro outlook could not be prepared.')});
+  }
+  return {};
+}
+/* The one-line market backdrop for an allocation / rebalancing answer (MVM, its band, gold vs equity), or null. */
+async function riaMacroBackdrop(){
+  try {
+    const j = await riaEngPost('macro', {q: 'asset allocation backdrop', backdrop: true, matrix: riaMacroMatrix()});
+    return j && j.handled && j.state && j.state.backdrop ? j.state.backdrop : null;
+  } catch(e){ return null; }
+}
+/* ---- the "Market Valuation & Macro Outlook" PDF: all seven sections, whatever the chat showed ---- */
+function riaMacroMdBlocks(text){
+  const out = [], lines = String(text || '').split('\n');
+  const clean = s => riaPdfClean(String(s || '').replace(/^_+|_+$/g, '').replace(/\[policy-valuation-matrix\]\s*/g, 'Policy valuation matrix: '));
+  const arrowWord = c => ({'▲': 'Favourable', '▼': 'Unfavourable', '═': 'Steady'})[c] || c;
+  for(let i = 0; i < lines.length; i++){
+    const l = lines[i];
+    if(/^\s*\|.*\|\s*$/.test(l) && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1])){
+      const cells = r => r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c=>c.trim());
+      const head = cells(l), rows = [];
+      i += 2;
+      while(i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])){ const c = cells(lines[i]); if(c.some(x=>x)) rows.push(c.map(x=>clean(arrowWord(x)))); i++; }
+      i--;
+      out.push({t: 'table', cols: head.map((h, k)=>({label: clean(h) || (k === head.length - 1 ? 'Change' : ''), w: k ? 1 : 1.7, bold: !k})), rows});
+    } else if(/^\s*[-*•]\s+/.test(l)) out.push({t: 'bullet', text: clean(l.replace(/^\s*[-*•]\s+/, '')), size: 9.4});
+    else if(l.trim()) out.push({t: 'p', text: clean(l), size: /^_/.test(l.trim()) ? 8.4 : 9.6, gray: /^_/.test(l.trim()) ? 0.38 : undefined});
+  }
+  return out;
+}
+function riaMacroPdfBlocks(m){
+  const today = new Date().toISOString().slice(0, 10), st = m.state || {};
+  const b = [{t: 'cover', firm: 'Finowise · Freedom LifeX', tagline: 'RIA AI · Advisor desk', title: 'Market Valuation & Macro Outlook', subtitle: 'As on ' + fmtDate(today),
+    name: 'Advisors & Investment Committee', nameNote: 'Internal — for advisor use; not a recommendation',
+    meta: [['MVM', st.mvm != null ? riaMacroPct(st.mvm) + (st.mvmDate ? ' (' + fmtDate(st.mvmDate) + ')' : '') : 'Not in uploaded macro sheet'],
+      ['Valuation state', st.band || 'Not in uploaded macro sheet'], ['Probability of an up move', st.prob != null ? st.prob + '%' : 'Not in uploaded macro sheet'],
+      ['Gold vs equity', st.gold != null ? riaMacroPct(st.gold) + ' — ' + (st.goldZone || '') : 'Not in uploaded macro sheet']],
+    note: riaPdfClean(m.sources || '')}];
+  if(st.backdrop) b.push({t: 'note', title: 'Market backdrop', text: riaPdfClean(st.backdrop)});
+  (m.sections || []).forEach((s, i)=>{
+    if(i) b.push({t: 'gap', h: 4});
+    b.push({t: 'band', text: riaPdfClean(s.title)});
+    riaMacroMdBlocks(riaActionWords(s.text)).forEach(x=>b.push(x));
+    if(s.chart){ b.push({t: 'h3', text: riaPdfClean(s.chart.title), keep: s.chart.kind === 'heat' ? 140 : 250}); b.push({t: 'macro', ch: s.chart}); }
+  });
+  b.push({t: 'band', text: 'Sources, disclaimers & approval'});
+  b.push({t: 'p', text: riaPdfClean(m.sources || ''), size: 9});
+  b.push({t: 'note', tone: 'warn', title: 'Disclaimer', text: riaPdfClean(m.disclaimer || '')});
+  b.push({t: 'note', title: 'Advisor approval', text: riaPdfClean(m.governance || RIA_GOVERNANCE) + ' Allocation language is Increase / Add and Trim / Reduce only; no transaction is placed from this report.'});
+  return b;
+}
+function riaMacroPdf(ti){
+  const t = ai.turns[ti], m = t && t.macro; if(!m) return null;
+  const file = 'Market_Valuation_Macro_Outlook_' + new Date().toISOString().slice(0, 10) + '.pdf';
+  const blocks = riaMacroPdfBlocks(m);
+  downloadPdf(blocks, file, {title: 'Finowise · Freedom LifeX — Market Valuation & Macro Outlook',
+    footer: 'Generated by RIA AI from the firm’s macro workbook and live market data. Human advisor approval required before execution.'});
+  return {filename: file, blocks: blocks.length};
+}
 const RIA_RES_ASK = /\b(analy[sz]e|analysis|deep[- ]?dive|kaisa\s+(?:hai|h|he|rahega|lagta)|kaisi\s+(?:hai|h|he)|outlook|fundamentals?|valuation|vs\.?|versus|v\/s|compare|comparison|screen(?:er)?|low debt|debt[- ]?free|high (?:roe|roce)|top quartile|quartile record|overvalued|undervalued|weak|kamzor|mehenge|stocks?\s+(?:with|having|jinke|jinka)|market\s+(?:update|pulse|summary|brief|mood|cues|today|aaj|kaisa|kaise|ka haal)|pre[- ]?market|aaj\s+(?:ka\s+)?market|markets?\s+today|fii|dii|fpi|institutional flows?|sectors?\s+(?:performance|today|aaj|wise|update)|sectoral|(?:nifty|sensex|bank nifty)\s+(?:aaj|today|kaisa|kaise|update|level)|nav|cagr|drawdown|returns?\s+of|rsi|macd|adx|[0-9]+\s*(?:\/\s*[0-9]+\s*)?(?:dma|ema|sma)|dma|technicals?|support|resistance|intraday|vwap|pivots?|atr|breakout|breakdown|stop[- ]?loss|(?:trade|technical)\s+setup|setup\s+(?:batao|bataiye|dikhao|kya))\b/i;
 const RIA_RES_NOT = /\b(portfolio analysis|portfolio ka|branch|allocation|drift|current vs target|target allocation|sips?|mandate|nominee|kyc|report|pms|aif|rebalanc\w*|financial plan|goal plan|risk analysis|sharpe|beta|harvest\w*|ltcg|hold\s*\/\s*reduce|iska|iski|inka|clutter|micro)\b/i;
 async function riaResIntent(q){
@@ -83549,6 +84135,7 @@ const SETTINGS_CATEGORIES = [
     ['sops','SOP Library','manageFields','tab','The procedures an adviser is shown inside a review.'],
     ['sopguides','SOP Visual Guides (RIA AI)','manageFields','tab','The read-only decks RIA AI shows under an SOP answer — which guides have theirs, and adding them (administrators only).'],
     ['trendlyne','Trendlyne Stock Scores (RIA AI)','manageFields','tab','The firm’s Trendlyne export that RIA AI rates demat-statement stocks from — Durability, Quality, Valuation, Technical (administrators only).'],
+    ['macro','Market Valuation & Macro Data (RIA AI)','manageFields','tab','The firm’s macro & valuation workbook — Then & Now, MVM and its bands, up-probability, gold vs equity, index earnings, US 10Y regimes — that RIA AI’s market valuation answers and PDF are drawn from (upload: administrators only).'],
     ['allocdrafts','Asset Allocation Drafts','manageFields','tab','The standing wording on an allocation \u2014 objective and conclusion.'],
   ]},
   {id:'forms', label:'Forms & Fields', icon:'\ud83d\udcd0', tabs:[
@@ -83674,6 +84261,7 @@ const SETTINGS_TAB_VIEWS = {
   sops: ()=>renderSettingsSops(),
   sopguides: ()=>renderSettingsSopGuides(),
   trendlyne: ()=>renderSettingsTrendlyne(),
+  macro: ()=>renderSettingsMacro(),
   cifconfig: ()=>renderSettingsCifConfig(),
   templatesettings: ()=>campTemplatesTab(),
   schememaster: ()=>viewSchemeMaster(), multiproduct: ()=>viewMultiProductMaster(),

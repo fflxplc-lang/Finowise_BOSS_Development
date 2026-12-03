@@ -20,6 +20,7 @@ Endpoints (JSON in, JSON out):
   POST /portfolios                  {client_ids?}                    → saved model portfolios
   POST /client/history              {client_id}                      → past analyses
   POST /research                   {q, client_id?, upload?, trendlyne, quotes?, stores, user} → stock / fund research (research/router.py)
+  POST /macro                      {q, macro, matrix?, quotes?, full?} → market valuation & macro insights (research/macro.py)
   POST /financial-plan              {client_ids | client_id, goals?, children?, monthly_expenses?, members?, assumptions?, stores, user}
                                     → the family's 14-section financial plan (saved as kind 'financial_plan')
 
@@ -36,6 +37,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import analysis as an
 from . import book
 from . import financial_plan
+from .research import macro
 from .research import router as research
 from . import db as dbmod
 from . import normalize
@@ -148,6 +150,9 @@ class Engine:
     def research(self, req):
         return research.answer(req, self.store)
 
+    def macro(self, req):
+        return macro.answer(req, self.store)
+
     def portfolios(self, req):
         ids = req.get('client_ids')
         return {'portfolios': self.store.portfolios(ids if isinstance(ids, list) else None)}
@@ -166,6 +171,7 @@ ROUTES = {
     ('POST', '/client/history'): lambda e, r: e.client_history(r),
     ('POST', '/financial-plan'): lambda e, r: e.financial_plan(r),
     ('POST', '/research'): lambda e, r: e.research(r),
+    ('POST', '/macro'): lambda e, r: e.macro(r),
 }
 
 

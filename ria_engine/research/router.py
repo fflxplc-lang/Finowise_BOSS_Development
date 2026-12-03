@@ -10,6 +10,7 @@ from .. import normalize
 from . import answers as A
 from . import cache
 from . import data as D
+from . import macro as MACRO
 from . import mf as MF
 from . import pulse as P
 from .text import GOVERNANCE, lang_of, tidy
@@ -164,7 +165,7 @@ def answer(req, store=None):
     ctx = _holdings(req, stores)
     first = req.get('quotes') is None
     out, meta, mode, ents = None, {}, None, []
-    if NOT_RESEARCH.search(q):
+    if NOT_RESEARCH.search(q) or MACRO.asks(q):         # market valuation / macro questions are answered by /macro
         return {'handled': False}
     if P.ASK.search(q) or INDEX_WORDS.match(_clean_frag(q) or '-'):
         if first:
