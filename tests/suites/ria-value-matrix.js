@@ -9,8 +9,16 @@
    risk profile, quartiles, returns — in chat and in a PDF drawn like the
    firm's other RIA AI PDFs.
 
+   Auto-fill (04-12-2026): what BOSS sources itself need not be uploaded —
+   scheme returns computed from AMFI NAV history (a local fake of AMFI's
+   NAVAll.txt and mfapi.in; no test reaches the internet), AMC / category /
+   type from the scheme master or AMFI's list, and the firm quartile sheet.
+   An uploaded value wins; every figure carries its source.
+
    Steps:
-     1. nothing uploaded: the report says so and estimates nothing.
+     1. nothing uploaded: the report is built from BOSS's own sources only —
+        returns from NAV, category from AMFI, the firm quartile sheet — and
+        says the look-through and framework need the workbook.
      2. Setup tab: the template, then a synthetic workbook through the tab's
         own reader; counts and the preview.
      3. the report: every figure checked against hand-worked numbers (the
@@ -25,6 +33,31 @@
    Synthetic data only (ZZ names). */
 const path = require('path');
 const fs = require('fs');
+const http = require('http');
+const DATA_PORT = Number(process.env.BOSS_PORT || 3000) + 311;
+/* AMFI's NAV file, with its own headings: a SEBI category, then a fund house, then that house's schemes */
+const NAVALL = ['Scheme Code;ISIN Div Payout/ ISIN Growth;ISIN Div Reinvestment;Scheme Name;Plan;Option;Net Asset Value;Date', '',
+  'Open Ended Schemes(Equity Scheme - Flexi Cap Fund)', '', 'PPFAS Mutual Fund', '',
+  '122640;INF879O01027;-;Parag Parikh Flexi Cap Fund - Regular Plan - Growth;Regular;Growth;78.1234;28-Nov-2026', '', 'ZZ One Mutual Fund', '',
+  '900001;INF000ZZ0001;-;ZZ Flexicap Fund - Regular Plan - Growth;Regular;Growth;31.0000;28-Nov-2026',
+  'Open Ended Schemes(Equity Scheme - Large & Mid Cap Fund)', '', 'ZZ Two Mutual Fund', '',
+  '900002;INF000ZZ0002;-;ZZ Large & Mid Cap Fund - Direct Plan - Growth;Direct;Growth;40.0000;28-Nov-2026'].join('\n');
+/* a NAV growing at a steady rate from `from` to 28-Nov-2026, newest first as mfapi.in gives it */
+function history(rate, from){
+  const out = [], d0 = Date.UTC(from, 0, 1), d1 = Date.UTC(2026, 10, 28), day = 86400000;
+  for(let t = d0; t <= d1; t += day){ const dt = new Date(t);
+    out.push({date: String(dt.getUTCDate()).padStart(2, '0') + '-' + String(dt.getUTCMonth() + 1).padStart(2, '0') + '-' + dt.getUTCFullYear(), nav: (10 * Math.pow(1 + rate, (t - d0) / (365.25 * day))).toFixed(4)}); }
+  return out.reverse();
+}
+const MFAPI = {'122640': history(0.15, 2013), '900001': history(0.10, 2016), '900002': history(0.08, 2019)};
+const hits = [];
+const data = http.createServer((req, res) => {
+  const u = new URL(req.url, 'http://x'); hits.push(u.pathname);
+  if(u.pathname === '/NAVAll.txt'){ res.setHeader('Content-Type', 'text/plain'); return res.end(NAVALL); }
+  const m = u.pathname.match(/^\/mf\/(\d+)$/);
+  if(m && MFAPI[m[1]]){ res.setHeader('Content-Type', 'application/json'); return res.end(JSON.stringify({meta: {scheme_code: m[1], fund_house: 'ZZ meta house'}, data: MFAPI[m[1]], status: 'SUCCESS'})); }
+  res.statusCode = 404; res.end('{}');
+});
 const {suite} = require('../lib/harness');
 const {xlsxBook} = require('../lib/xlsx-write');
 const BAD = /\b(Buy|BUY|buy|Sell|SELL|sell)\b/;
@@ -40,7 +73,15 @@ const SEED = async () => {
   h(a, 'ZZ Flexicap Fund - Regular Plan - Growth', 70000, 'INF000ZZ0001');
   h(a, 'ZZ Large & Mid Cap Fund Direct Growth', 30000);
   h(a, 'ZZ Unlisted Opportunities Fund', 10000);
-  await save('clients'); await save('platformHoldings');
+  /* a second client, for the report with no workbook: a real scheme of the firm's quartile sheet and a ZZ one */
+  const b = mk('Zzvm Parikhson', 'Moderate');
+  h(b, 'Parag Parikh Flexi Cap Fund - Regular Plan - Growth', 50000);
+  h(b, 'ZZ Flexicap Fund - Regular Plan - Growth', 50000, 'INF000ZZ0001');
+  /* the scheme master knows the unlisted fund's category and house */
+  const amc = {id: uid('AMC'), name: 'ZZ AMC Three', createdAt: new Date().toISOString()};
+  DB.amcs.push(amc);
+  DB.schemes.push({id: uid('SCH'), schemeName: 'ZZ Unlisted Opportunities Fund', amcId: amc.id, category: 'Small Cap', createdAt: new Date().toISOString()});
+  await save('clients'); await save('platformHoldings'); await save('amcs'); await save('schemes');
   return a.id;
 };
 
@@ -79,6 +120,8 @@ suite(async t => {
   const has = (a, s) => { if(a.content.indexOf(s) < 0) throw new Error('"' + s + '" not in\n' + a.content.slice(0, 2500)); };
   let cid;
 
+  await new Promise(r => data.listen(DATA_PORT, '127.0.0.1', r));
+  data.unref();   // the fake feed never keeps the suite's process alive
   await t.home();
   await t.step('seed: an Aggressive ZZ client with three holdings (one by ISIN, one by name only, one not in the sheet)', async () => {
     cid = await t.eval(SEED);
@@ -86,14 +129,33 @@ suite(async t => {
     return 'client ' + cid;
   });
 
-  await t.step('1. nothing uploaded: the report says the workbook is missing and estimates nothing', async () => {
+  await t.step('1. nothing uploaded: BOSS fills what it can source (NAV returns, AMFI category, firm quartile sheet) and says what needs the workbook', async () => {
     const g = await t.eval(async () => (await fetch('/api/ria/value-matrix', {headers: apiHeaders()})).json());
     if(g.meta) throw new Error('a workbook is already there');
-    const a = await ask('value matrix report Zzvm Rameshwar');
+    const a = await ask('value matrix report Zzvm Parikhson');
     if(a.engine !== 'valuematrix') throw new Error('engine ' + a.engine + ': ' + a.content.slice(0, 500));
-    has(a, 'has not been uploaded yet'); has(a, 'Setup → Value Matrix Data (RIA AI)');
-    if(/%/.test(a.content)) throw new Error('a figure was given without the workbook');
-    return a.content.split('\n')[0];
+    has(a, 'The **Value Matrix workbook** has not been uploaded'); has(a, 'Setup → Value Matrix Data (RIA AI)');
+    /* category and type from AMFI's own headings */
+    has(a, '| Parag Parikh Flexi Cap Fund - Regular Plan - Growth | Equity | Flexi Cap |');
+    /* 15% and 10% a year, half each: 1Y ≈ 12.5%, 3Y and 5Y the same */
+    if(!/\*\*Portfolio returns \(weighted by today’s allocation\):\*\* 1Y 12\.(4|5)\d% · 3Y 12\.50% · 5Y 12\.50%/.test(a.content)) throw new Error('returns: ' + a.content.slice(0, 2500));
+    has(a, 'Returns — Computed from AMFI NAV (as on 28 Nov 2026): 2;'); has(a, 'Category / MF type / AMC — AMFI scheme list: 2;'); has(a, 'Quartiles — 1 from the firm quartile sheet (calendar years)');
+    has(a, 'Asset / market cap / sectors / themes — Not in the uploaded Value Matrix sheet; no data vendor connected');
+    if(/Market cap \(equity\)|Look-through|Asset allocation \(look-through\)/.test(a.content)) throw new Error('a look-through figure without the workbook');
+    if(!hits.includes('/mf/122640') || !hits.includes('/mf/900001')) throw new Error('NAV history not read: ' + hits.join());
+    /* the PDF: the firm quartile sheet's years, calendar-year returns, the sources page */
+    const r = await t.eval(async () => {
+      const ti = ai.turns.map((x, i) => x.vm ? i : -1).filter(i => i >= 0).pop();
+      const real = downloadPdf; let got = null;
+      downloadPdf = (blocks, file, opts) => { got = {blocks, raw: pdfRender(blocks, opts)}; };
+      try { await riaVmPdf(ti); } finally { downloadPdf = real; }
+      return (got.raw.match(/\((?:\\.|[^\\)])*\) Tj/g) || []).map(s => s.slice(1, -4).replace(/\\([0-7]{3})/g, (m, o) => String.fromCharCode(parseInt(o, 8))).replace(/\\(.)/g, '$1')).join(' ');
+    });
+    const want = [/Value Matrix workbook not uploaded/, /2021 Q1 · 2022 Q4 · 2023 YTD Q4/, /Firm quartile sheet/i, /Calendar year/i, /CY2025/, /15\.00%/, /Since launch/i, /Data sources/,
+      /Computed from AMFI NAV/, /NAV as on 28 Nov 2026/, /Not uploaded/];
+    const miss = want.filter(x => !x.test(r));
+    if(miss.length) throw new Error('PDF missing ' + miss.join(' ') + '\n' + r.slice(0, 2500));
+    return 'returns from NAV, category from AMFI, quartiles from the firm sheet; look-through and framework left out';
   });
 
   await t.step('2. Setup tab: the template, then a synthetic workbook through the tab’s own reader', async () => {
@@ -110,7 +172,13 @@ suite(async t => {
     if(!r.meta || r.meta.source !== 'ZZ Value Research' || r.meta.asOf !== '2026-11-30' || c.schemes !== 3 || c.sectors !== 3 || c.themes !== 3 || c.returns !== 7 || c.framework !== fw.length - 1
       || /Not in the uploaded sheet/.test(r.table) || !/ZZ Balanced Advantage Fund/.test(r.schemes) || !/65\.1 \/ 14\.8 \/ 20\.1/.test(r.schemes) || !/^✅ Loaded/.test(r.msg))
       throw new Error(JSON.stringify(r).slice(0, 1500));
-    return 'template: 6 sheets, framework rows listed with no values; upload: ' + JSON.stringify(c);
+    const k = await t.eval(async () => { await riaVmAutoCheck(); await new Promise(r => setTimeout(r, 200));
+      return {map: (document.getElementById('vmAutoMap') || {}).innerText || '', table: (document.getElementById('vmAutoTable') || {}).innerText || ''}; });
+    if(!/Computed from AMFI NAV history/.test(k.map) || !/Upload only — no data vendor connected/.test(k.map)) throw new Error('auto map: ' + k.map);
+    const line = n => (k.table.split('\n').find(l => l.indexOf(n) === 0) || '');
+    if(!/900001\tFlexi Cap\tZZ One Mutual Fund\t(9\.9\d|10\.\d\d)%\t10\.00%\t10\.00%\tUploaded/.test(line('ZZ Flexicap Fund Regular Growth'))
+      || !/Not matched/.test(line('ZZ Balanced Advantage Fund'))) throw new Error('auto table:\n' + k.table);
+    return 'template: 6 sheets, framework rows listed with no values; upload: ' + JSON.stringify(c) + '; auto-fill check shown';
   });
 
   t.section('the report');
@@ -122,7 +190,9 @@ suite(async t => {
     if(a.engine !== 'valuematrix') throw new Error('engine ' + a.engine + ': ' + a.content.slice(0, 600));
     has(a, '## Value Matrix report — Zzvm Rameshwar');
     has(a, 'Risk profile: **Aggressive**'); has(a, 'across 3 holdings'); has(a, '90.9% of the value matched');
-    has(a, '| ZZ Unlisted Opportunities Fund ⚠ |');
+    has(a, '| ZZ Unlisted Opportunities Fund ⚠ | Equity | Small Cap |');
+    has(a, 'Category / MF type / AMC — Uploaded: 2 · Scheme master: 1;');
+    has(a, 'Returns — Uploaded: 2 · Not available: 1; benchmark, category average and rank: uploaded only');
     has(a, '| ZZ Flexicap Fund - Regular Plan - Growth | Equity | Flexi Cap |');
     has(a, '| ZZ Large & Mid Cap Fund Direct Growth | Equity | Large & Mid Cap |');
     /* 0.7 × 97 + 0.3 × 95; invits 0.3 × 2; debt 3 */
@@ -181,7 +251,7 @@ suite(async t => {
     const want = [/Value Matrix Portfolio Review/, /Zzvm Rameshwar/, /Risk profile: Aggressive/, /Review summary/, /Portfolio summary/, /Mutual fund category wise allocation/, /AMC wise allocation/,
       /Asset allocation and market cap break-up \(scheme wise\)/, /portfolio level/, /Macro-economic sector allocation/, /Portfolio market cap allocation/, /1\. Portfolio.s equity allocation review/,
       /2\. Portfolio.s market cap tilt review/, /3\. Portfolio.s sectoral tilt review/, /Subject to review/, /Scheme quartile ranking/, /Important points to remember/, /Portfolio returns/,
-      /Portfolio \(weighted\)/, /1\.94%/, /5\.16%/, /Trailing returns/, /Disclaimer · Advisor approval/, /human advisor/, /Trim \/ Reduce/, /59\.5%/, /40\.5%/];
+      /Portfolio \(weighted\)/, /1\.94%/, /5\.16%/, /Returns . ZZ Flexicap Fund Regular Growth/, /TRAILING/, /Data sources/, /Disclaimer · Advisor approval/, /human advisor/, /Trim \/ Reduce/, /59\.5%/, /40\.5%/];
     const miss = want.filter(x => !x.test(r.text));
     if(!/^Value_Matrix_Zzvm_Rameshwar_\d{4}-\d{2}-\d{2}\.pdf$/.test(r.file) || r.types[0] !== 'cover' || r.pages < 4 || miss.length)
       throw new Error('missing ' + miss.join(' ') + ' ' + JSON.stringify({file: r.file, pages: r.pages, types: r.types}) + '\n' + r.text.slice(0, 1500));

@@ -67685,13 +67685,13 @@ function renderSettingsMacro(){
    scheme's equity portion, with a "Broader Market" row), Returns (trailing and calendar-year), and Framework (the firm's
    valuation-based equity % and market-cap mix per risk profile, sector / theme stance, settings). Fund data only: the
    client's holdings stay in BOSS and are matched to it here, in the browser. Anything not in the workbook is said so. */
-const riaVm = {meta: null, sheet: null, at: 0, msg: '', busy: false};
+const riaVm = {meta: null, sheet: null, at: 0, msg: '', busy: false, check: null};
 const RIA_VM_SHEETS = [
   ['about', 'About', 'Source and As-of date of the workbook'],
-  ['schemes', 'Schemes', 'Each scheme: AMC, category, asset split, market-cap split, net equity, quartiles, framework score'],
+  ['schemes', 'Schemes', 'Each scheme: asset split, market-cap split, net equity, score (upload only); AMC / category / quartiles optional — auto-filled'],
   ['sectors', 'Sectors', 'Macro-economic sector weights of each scheme’s equity portion + the Broader Market row'],
   ['themes', 'Themes', 'Key themes (FMCG, Auto, IT, Financial Services …) of each scheme’s equity + the Broader Market row'],
-  ['returns', 'Returns', 'Trailing (1M … 15Y) and calendar-year returns: scheme, benchmark, category average, rank'],
+  ['returns', 'Returns', 'Benchmark, category average and rank (upload only); scheme returns optional — RIA AI computes them from AMFI NAV'],
   ['framework', 'Framework', 'Valuation-based equity % and market-cap mix per risk profile, theme stance, settings'],
 ];
 const RIA_VM_PROFILES = ['Conservative', 'Moderately Conservative', 'Moderate', 'Moderately Aggressive', 'Aggressive'];
@@ -67808,7 +67808,8 @@ function riaVmTemplate(){
   fw.push(['Setting', 'Single AMC limit %', '', 40, '', '']);
   return downloadXlsx([
     {name: 'About', rows: [['Field', 'Value'], ['Source', ''], ['As of', ''],
-      ['Note', 'Percentages as numbers (12.5 = 12.5%). Sectors / Themes / market cap are % of a scheme’s equity portion. Quartiles as Q1–Q4. Theme Stance values: OW, NW or UW. Equity tolerance in percentage points (blank = 1). Any sheet left out reads “not in the uploaded Value Matrix sheet” in the report — nothing is estimated.']]},
+      ['Note', 'Percentages as numbers (12.5 = 12.5%). Sectors / Themes / market cap are % of a scheme’s equity portion. Quartiles as Q1–Q4. Theme Stance values: OW, NW or UW. Equity tolerance in percentage points (blank = 1). Any sheet left out reads “not in the uploaded Value Matrix sheet” in the report — nothing is estimated.'],
+      ['Auto-filled', 'Optional — RIA AI fills them where blank: AMC, SEBI Category, MF Type (scheme master / AMFI), scheme returns (computed from AMFI NAV), quartiles (firm quartile sheet). A value you enter always wins. Benchmark, category average, rank, composition and the Framework are upload only.']]},
     {name: 'Schemes', rows: [['Scheme Name', 'ISIN', 'AMC', 'SEBI Category', 'MF Type', 'Equity %', 'Foreign Equity %', 'Gold/Commodities %', 'InvITs %', 'Debt & Others %',
       'Large Cap %', 'Mid Cap %', 'Small Cap %', 'Net Equity Latest %', 'Net Equity 24M Avg %', 'Quartile 1Y', 'Quartile 3Y', 'Quartile 5Y', 'Framework Score (0-10)', 'Remarks', 'Comments']]},
     {name: 'Sectors', rows: [['Scheme Name', 'ISIN'].concat(RIA_VM_SECTORS), ['Broader Market', '']]},
@@ -67816,6 +67817,38 @@ function riaVmTemplate(){
     {name: 'Returns', rows: [['Scheme Name', 'ISIN', 'Row'].concat(RIA_VM_PERIODS), ['Broader Market', '', 'Benchmark']]},
     {name: 'Framework', rows: fw},
   ], 'Value_Matrix_Data_Template.xlsx');
+}
+const RIA_VM_AUTO_ROWS = [
+  ['Scheme returns (1M – 15Y, since launch, CYTD, calendar years)', 'Computed from AMFI NAV history (mfapi.in) for any scheme the Returns sheet leaves out'],
+  ['AMC, SEBI category, MF type', 'Scheme master in BOSS, else AMFI’s scheme list, else BOSS’s name rules'],
+  ['Quartiles', 'Firm quartile sheet in BOSS (calendar years) beside any uploaded 1Y / 3Y / 5Y quartiles'],
+  ['Benchmark, category average, rank', 'Upload only — not in AMFI’s feed'],
+  ['Asset split, market cap, net equity, sectors, themes', 'Upload only — no data vendor connected (Value Research / Morningstar / ACE MF can be added later)'],
+  ['Valuation framework', 'Upload only — firm policy (Framework sheet)']];
+async function riaVmAutoCheck(){
+  const list = ((riaVm.sheet && riaVm.sheet.schemes) || []).filter(x=>!riaVmBroad(x.name)).map(x=>({name: x.name, isin: x.isin || ''}))
+    .concat((DB.schemes || []).filter(x=>x && !x.deletedAt && x.schemeName).map(x=>({name: x.schemeName, isin: riaVmIsin(x.isin)}))).slice(0, 60);
+  riaVm.check = {busy: true, rows: []}; riaVmRefresh();
+  const auto = await riaVmAutoFetch(list);
+  const rets = (riaVm.sheet && riaVm.sheet.returns) || [];
+  riaVm.check = {busy: false, status: auto.status, rows: list.map(q=>{ const a = auto.get(riaVmAutoKey(q.name, q.isin)), up = rets.some(x=>riaVmNorm(x.scheme) === riaVmNorm(q.name) && /^(scheme|fund)/i.test(x.row));
+    return {name: q.name, code: a && a.code, cat: a && a.category, amc: a && a.amc, r: a && a.returns || {}, asOf: a && a.asOf, ret: up ? RIA_VM_SRC.up : a && a.returns ? RIA_VM_SRC.nav : 'Not available', fq: riaVmFirmQ(q.name)}; })};
+  riaVmRefresh();
+}
+function riaVmAutoHtml(){
+  const k = riaVm.check;
+  return `<div class="section-title">Auto-filled by RIA AI</div>
+    <p style="color:var(--muted);font-size:13px;margin-top:0">What BOSS can source itself need not be in the workbook. An uploaded value always wins; every auto-filled figure is labelled with its source in the report.</p>
+    <div class="table-wrap"><table class="table" id="vmAutoMap"><thead><tr><th>Figures</th><th>Filled from</th></tr></thead><tbody>
+      ${RIA_VM_AUTO_ROWS.map(r=>`<tr><td><b>${esc(r[0])}</b></td><td>${esc(r[1])}</td></tr>`).join('')}</tbody></table></div>
+    <div class="row" style="gap:8px;flex-wrap:wrap;margin:12px 0"><button class="btn ghost" id="vmAutoCheckBtn" ${k && k.busy ? 'disabled' : ''} onclick="riaVmAutoCheck()">⟳ Check auto-fill for the sheet’s schemes</button></div>
+    ${k && k.busy ? '<div class="small-note">Reading AMFI…</div>' : ''}
+    ${k && !k.busy ? (k.status && !k.status.ok ? `<div class="card" id="vmAutoMsg" style="padding:10px 12px">⚠ Auto-fill unavailable: ${esc(k.status.message)}</div>`
+      : !k.rows.length ? '<div class="empty">No scheme to check — upload the workbook or add schemes to the scheme master.</div>'
+      : `<div class="table-wrap"><table class="table" id="vmAutoTable"><thead><tr><th>Scheme</th><th>AMFI code</th><th>Category</th><th>Fund house</th><th>1Y</th><th>3Y</th><th>5Y</th><th>Returns from</th><th>Firm quartile sheet</th></tr></thead><tbody>
+        ${k.rows.map(r=>`<tr><td>${esc(r.name)}</td><td>${esc(r.code || 'Not matched')}</td><td>${esc(r.cat || '')}</td><td>${esc(r.amc || '')}</td><td>${riaVmP2(r.r['1Y'])}</td><td>${riaVmP2(r.r['3Y'])}</td><td>${riaVmP2(r.r['5Y'])}</td>
+          <td>${esc(r.ret)}${r.ret === RIA_VM_SRC.nav && r.asOf ? ' <span class="small-note">(' + esc(fmtDate(r.asOf)) + ')</span>' : ''}</td><td>${esc(r.fq ? r.fq.text : 'Not in the sheet')}</td></tr>`).join('')}
+      </tbody></table></div>`) : ''}`;
 }
 function renderSettingsValueMatrix(){
   if(!riaVm.at){ riaVmLoad().then(()=>riaVmRefresh()); return `<div class="empty">Loading the Value Matrix workbook…</div>`; }
@@ -67839,6 +67872,7 @@ function renderSettingsValueMatrix(){
     <div class="table-wrap" style="margin-top:8px"><table class="table" id="vmSheets"><thead><tr><th>Sheet</th><th>Feeds</th><th>Rows</th></tr></thead><tbody>
       ${RIA_VM_SHEETS.map(s=>`<tr><td><b>${esc(s[1])}</b></td><td>${esc(s[2])}</td><td>${cnt(s[0]) ? riaN(cnt(s[0])) : '<span style="color:var(--muted)">Not in the uploaded sheet</span>'}</td></tr>`).join('')}
     </tbody></table></div>
+    ${riaVmAutoHtml()}
     ${(sh.schemes || []).length ? `<div class="section-title">Schemes (first 10 as uploaded)</div><div class="table-wrap"><table class="table" id="vmSchemes"><thead><tr><th>Scheme</th><th>Category</th><th>Equity %</th><th>Debt %</th><th>Large / Mid / Small</th><th>Quartile 1Y / 3Y / 5Y</th></tr></thead><tbody>
       ${sh.schemes.slice(0, 10).map(s=>`<tr><td>${esc(s.name)}</td><td>${esc(s.category || '')}</td><td>${s.eq ?? ''}</td><td>${s.debt ?? ''}</td><td>${[s.large, s.mid, s.small].map(v=>v ?? '–').join(' / ')}</td><td>${[s.q1, s.q3, s.q5].map(v=>v || '–').join(' / ')}</td></tr>`).join('')}
     </tbody></table></div>` : ''}`;
@@ -67877,17 +67911,71 @@ const riaVmP = v => v == null || !isFinite(v) ? '–' : (Math.round(v * 10) / 10
 const riaVmP2 = v => v == null || !isFinite(v) ? '–' : (Math.round(v * 100) / 100).toFixed(2) + '%';
 const riaVmPP = v => v == null || !isFinite(v) ? '–' : (v > 0 ? '+' : '') + (Math.round(v * 10) / 10).toFixed(1) + '%';
 function riaVmProfileKey(p){ return String(p || '').toLowerCase().replace(/[^a-z]+/g, ' ').replace(/\bmoderately\b/, 'moderate').trim(); }
+/* ---- What BOSS fills itself (04-12-2026): returns computed from AMFI NAV history, the fund house and SEBI category from
+   the scheme master or AMFI's scheme list, and the firm's quartile sheet. An uploaded value always wins; each figure
+   carries where it came from. Portfolio composition (asset, market cap, net equity, sectors, themes), benchmark /
+   category average / rank and the Framework stay upload-only: BOSS has no source for them. */
+const RIA_VM_SRC = {up: 'Uploaded', nav: 'Computed from AMFI NAV', amfi: 'AMFI scheme list', master: 'Scheme master', rules: 'BOSS name rules', qsheet: 'Firm quartile sheet'};
+const riaVmAutoCache = new Map();
+const riaVmAutoKey = (name, isin) => isin ? 'i:' + isin : 'n:' + riaVmNorm(name);
+/* scheme names and ISINs only go to the server (and on to AMFI / mfapi.in) — nothing about the client */
+async function riaVmAutoFetch(items){
+  const fresh = Date.now() - 30 * 60000, want = [], seen = new Set();
+  (items || []).forEach(q=>{ const k = riaVmAutoKey(q.name, q.isin); const h = riaVmAutoCache.get(k);
+    if(!seen.has(k) && !(h && h.at > fresh)){ seen.add(k); want.push({name: q.name, isin: q.isin || ''}); } });
+  let status = {ok: true};
+  for(let i = 0; i < want.length; i += 60){
+    try {
+      const r = await fetch('/api/ria/value-matrix/auto', {method: 'POST', headers: Object.assign({'Content-Type': 'application/json'}, apiHeaders()), credentials: 'same-origin',
+        body: JSON.stringify({items: want.slice(i, i + 60)})});
+      const j = r.ok ? await r.json() : {ok: false, message: 'the server answered ' + r.status};
+      if(!j.ok){ status = {ok: false, message: j.message || 'AMFI could not be read'}; break; }
+      (j.results || []).forEach(x=>riaVmAutoCache.set(riaVmAutoKey(x.name, x.isin), {at: Date.now(), v: x}));
+    } catch(e){ status = {ok: false, message: 'AMFI could not be read'}; break; }
+  }
+  const out = new Map();
+  (items || []).forEach(q=>{ const h = riaVmAutoCache.get(riaVmAutoKey(q.name, q.isin)); if(h && !h.v.missing) out.set(riaVmAutoKey(q.name, q.isin), h.v); });
+  out.status = status;
+  return out;
+}
+/* the BOSS scheme master's row for a holding: by ISIN, else by name without plan / option words */
+function riaVmMaster(name, isin){
+  const list = (DB.schemes || []).filter(x=>x && !x.deletedAt && x.schemeName);
+  const k = riaVmNorm(name);
+  const sc = (isin && list.find(x=>String(x.isin || x.ISIN || '').toUpperCase() === isin)) || list.find(x=>riaVmNorm(x.schemeName) === k);
+  if(!sc) return null;
+  const amc = (typeof amcName === 'function' && sc.amcId && amcName(sc.amcId) !== '—') ? amcName(sc.amcId) : (typeof schemeAmcNameOn === 'function' ? schemeAmcNameOn(sc) : '');
+  const category = String(sc.category || sc.fundCategory || '').trim();
+  const cls = category ? riaClassOf(riaCategoryOf(category)) : '';
+  return {amc: amc && !/^[A-Z]{2,5}-[A-Z0-9]{6,}$/.test(amc) ? amc : '', category, type: cls && cls !== 'Unclassified' ? cls : ''};
+}
+/* the firm's quartile sheet: the scheme's last three calendar years, as the sheet ranks them */
+function riaVmFirmQ(name){
+  if(typeof riaQ !== 'function' || typeof riaQFind !== 'function') return null;
+  const q = riaQ(), r = q && riaQFind(name); if(!r) return null;
+  const n = q.years.length, Qs = ['–', 'Q1', 'Q2', 'Q3', 'Q4'];
+  const last = [n - 3, n - 2, n - 1].filter(i=>i >= 0).map(i=>riaQYear(q, i) + ' ' + Qs[r.ranks[i] || 0]);
+  return last.some(t=>!/–$/.test(t)) ? {text: last.join(' · '), sheet: r.name} : null;
+}
+/* A hook for a paid data vendor (Value Research / Morningstar / ACE MF) to fill portfolio composition. None is connected:
+   until one is, composition comes only from the uploaded workbook. */
+function riaVmVendorFill(){ return null; }
 /* every figure the chat answer and the PDF show, worked out once */
-function riaVmCompute(c, vm){
+function riaVmCompute(c, vm, auto){
   const sh = vm.sheet || {}, fw = sh.framework || [];
   const pos = riaPositions(c).filter(p=>numVal(p.current) > 0);
   const total = pos.reduce((s, p)=>s + numVal(p.current), 0);
   const findScheme = riaVmMatcher(sh.schemes), findSector = riaVmMatcher(sh.sectors), findTheme = riaVmMatcher(sh.themes);
+  auto = auto || new Map();
   const rows = pos.map(p=>{
-    const s = findScheme(p.scheme, riaVmIsin(p.isin));
-    const cat = (s && s.category) || (p.cat && p.cat.label) || 'Unclassified';
-    return {p, s, name: p.scheme, value: numVal(p.current), pct: total ? numVal(p.current) / total * 100 : 0,
-      type: (s && s.type) || p.cls || 'Unclassified', cat, amc: (s && s.amc) || p.amc || 'Other',
+    const isin = riaVmIsin(p.isin), s = findScheme(p.scheme, isin), au = auto.get(riaVmAutoKey(p.scheme, isin)) || null, ms = riaVmMaster(p.scheme, isin);
+    /* each field: the upload, then the scheme master, then AMFI's list, then BOSS's own name rules */
+    const pick = (up, m, a, rules) => up ? [up, RIA_VM_SRC.up] : m ? [m, RIA_VM_SRC.master] : a ? [a, RIA_VM_SRC.amfi] : rules ? [rules, RIA_VM_SRC.rules] : null;
+    const cat = pick(s && s.category, ms && ms.category, au && au.category, p.cat && p.cat.label) || ['Unclassified', '—'];
+    const typ = pick(s && s.type, ms && ms.type, au && au.type, p.cls && p.cls !== 'Unclassified' ? p.cls : '') || ['Unclassified', '—'];
+    const amc = pick(s && s.amc, ms && ms.amc, au && au.amc, p.amc) || ['Other', '—'];
+    return {p, s, au, name: p.scheme, value: numVal(p.current), pct: total ? numVal(p.current) / total * 100 : 0,
+      type: typ[0], cat: cat[0], amc: amc[0], src: {type: typ[1], cat: cat[1], amc: amc[1]}, fq: riaVmFirmQ(p.scheme),
       sec: s ? findSector(s.name, s.isin) : null, th: s ? findTheme(s.name, s.isin) : null};
   }).sort((a, b)=>b.value - a.value);
   const group = key => { const m = new Map(); rows.forEach(r=>m.set(r[key], (m.get(r[key]) || 0) + r.value));
@@ -67939,19 +68027,36 @@ function riaVmCompute(c, vm){
   const rets = sh.returns || [];
   const retRow = (s, kind) => s ? rets.find(x=>(x.isin && s.isin ? x.isin === s.isin : riaVmNorm(x.scheme) === riaVmNorm(s.name)) && new RegExp(kind, 'i').test(x.row)) : null;
   const periods = ['1Y', '3Y', '5Y'];
+  rows.forEach(r=>{ const up = retRow(r.s, '^scheme|^fund');
+    r.ret = up ? up.v : r.au && r.au.returns ? r.au.returns : null; r.retSrc = up ? RIA_VM_SRC.up : r.ret ? RIA_VM_SRC.nav : ''; });
   const wret = (kind, per) => { const a = wavg(matched, r=>{ const x = retRow(r.s, kind); return x && x.v[per] != null ? x.v[per] : null; }); return a && a.w >= mTotal * 0.5 ? a.v : null; };
+  const wport = per => { const a = wavg(rows, r=>r.ret && r.ret[per] != null ? r.ret[per] : null); return a && a.w >= total * 0.5 ? {v: a.v, cover: a.w / total * 100} : null; };
   const broadRet = rets.find(x=>riaVmBroad(x.scheme));
-  const returns = rets.length ? periods.map(per=>({per, port: wret('^scheme|^fund', per), comp: wret('bench', per), broad: broadRet && broadRet.v[per] != null ? broadRet.v[per] : null})) : null;
-  const trailing = rets.length ? matched.map(r=>({name: r.s.name, rows: ['^scheme|^fund', 'bench', 'categ', 'rank', 'schemes|no\\.? of|count'].map(k=>retRow(r.s, k)).filter(Boolean)})).filter(x=>x.rows.length) : [];
-  const quart = matched.filter(r=>/equity|hybrid/i.test(r.type) || r.s.q1 || r.s.q3 || r.s.q5);
+  const returns = rets.length || rows.some(r=>r.ret) ? periods.map(per=>{ const p = wport(per);
+    return {per, port: p ? p.v : null, cover: p ? p.cover : 0, comp: wret('bench', per), broad: broadRet && broadRet.v[per] != null ? broadRet.v[per] : null}; }) : null;
+  const trailing = rows.map(r=>{
+    const up = r.s ? ['^scheme|^fund', 'bench', 'categ', 'rank', 'schemes|no\\.? of|count'].map(k=>retRow(r.s, k)).filter(Boolean).map(x=>Object.assign({src: RIA_VM_SRC.up}, x)) : [];
+    if(!up.some(x=>/^(scheme|fund)/i.test(x.row)) && r.au && r.au.returns) up.unshift({row: 'Scheme (computed from AMFI NAV)', v: r.au.returns, src: RIA_VM_SRC.nav});
+    return {name: r.s ? r.s.name : r.name, asOf: r.au && r.au.asOf, rows: up};
+  }).filter(x=>x.rows.length);
+  const quart = rows.filter(r=>/equity|hybrid/i.test(r.type) || (r.s && (r.s.q1 || r.s.q3 || r.s.q5)) || r.fq);
   const hybrid = matched.filter(r=>/hybrid|balanced|multi|arbitrage|savings/i.test(r.type + ' ' + r.cat));
+  /* where each figure came from, counted for the reader */
+  const tally = f => { const m = {}; rows.forEach(r=>{ const k = f(r); if(k) m[k] = (m[k] || 0) + 1; }); return Object.entries(m).map(([k, n])=>k + ': ' + n).join(' · '); };
+  const navAsOf = rows.map(r=>r.au && r.au.asOf).filter(Boolean).sort().pop() || '';
+  const sources = [
+    ['Category / MF type / AMC', tally(r=>r.src.cat !== '—' ? r.src.cat : 'Not found')],
+    ['Returns', tally(r=>r.retSrc ? r.retSrc + (r.retSrc === RIA_VM_SRC.nav && r.au && r.au.asOf ? ' (as on ' + fmtDate(r.au.asOf) + ')' : '') : 'Not available') + '; benchmark, category average and rank: uploaded only'],
+    ['Quartiles', tally(r=>r.s && (r.s.q1 || r.s.q3 || r.s.q5) ? 'Uploaded (1Y / 3Y / 5Y)' : null) + (rows.some(r=>r.fq) ? (rows.some(r=>r.s && (r.s.q1 || r.s.q3 || r.s.q5)) ? ' · ' : '') + rows.filter(r=>r.fq).length + ' from the firm quartile sheet (calendar years)' : '') || 'not available'],
+    ['Asset / market cap / sectors / themes', mTotal ? matched.length + ' scheme' + (matched.length > 1 ? 's' : '') + ' uploaded' + (riaVmVendorFill() ? '' : '; no data vendor connected') : 'Not in the uploaded Value Matrix sheet; no data vendor connected'],
+    ['Valuation framework', fw.length ? 'Uploaded (Framework sheet)' : 'Not in the uploaded Value Matrix sheet']];
   const amcs = group('amc'), topAmc = amcs[0];
   const obs = [];
   if(topAmc && topAmc.pct > amcLimit) obs.push('Single AMC exposure above ' + amcLimit + '% (' + topAmc.label + ' ' + riaVmP(topAmc.pct) + ').');
   if(asset && !(asset.feq > 0)) obs.push('No holding in foreign equities. They provide diversification during domestic uncertainties.');
   if(asset && !(asset.gold > 0)) obs.push('No allocation to gold. Gold helps diversify the portfolio and can bring stability during domestic and global market uncertainty.');
   const unmatched = rows.filter(r=>!r.s);
-  if(unmatched.length) obs.push(unmatched.length + ' holding' + (unmatched.length > 1 ? 's' : '') + ' (' + riaVmP(100 - (total ? mTotal / total * 100 : 0)) + ' of value) not in the uploaded Value Matrix sheet, so left out of the look-through figures.');
+  if(unmatched.length && (sh.schemes || []).length) obs.push(unmatched.length + ' holding' + (unmatched.length > 1 ? 's' : '') + ' (' + riaVmP(100 - (total ? mTotal / total * 100 : 0)) + ' of value) not in the uploaded Value Matrix sheet, so left out of the look-through figures.');
   const summary = [];
   if(equity) summary.push(['Equity Allocation', equity.state === 'Higher' ? 'Overweight in Equity' : equity.state === 'Lower' ? 'Underweight in Equity' : 'In line with the valuation framework',
     equity.state === 'Higher' ? 'Reduce allocation to equity' : equity.state === 'Lower' ? 'Increase allocation to equity' : 'Hold the present allocation']);
@@ -67962,8 +68067,9 @@ function riaVmCompute(c, vm){
       rv ? 'Review the opposing themes' : mg ? 'Scope of optimisation' : 'Hold']); }
   return {c, name: clientDisplayName(c), profile, total, rows, matched, mTotal, coverage: total ? mTotal / total * 100 : 0, unmatched,
     byType: group('type'), byCat: group('cat'), amcs, asset, mcap, mcB, mcF, sectors: sectorRows, tilt, thr, equity, cap, returns, trailing, quart, hybrid, obs, summary,
-    meta: vm.meta || {}, fwHas: fw.length > 0};
+    meta: vm.meta || {}, fwHas: fw.length > 0, sheetUp: !!(sh.schemes || []).length, sources, navAsOf, autoStatus: auto.status || {ok: true}};
 }
+function riaVmAutoItems(c){ return riaPositions(c).filter(p=>numVal(p.current) > 0 && !/\(platform sleeve\)|^Unclassified holdings/.test(p.scheme)).map(p=>({name: p.scheme, isin: riaVmIsin(p.isin)})); }
 function riaVmNarrative(x){
   const e = x.equity; if(!e) return '';
   const who = 'For ' + (/^[aeiou]/i.test(x.profile) ? 'an ' : 'a ') + x.profile + ' risk profile investor, the current equity allocation of ' + riaVmP(e.now);
@@ -67988,7 +68094,7 @@ const RIA_VM_POINTS = ['A scheme may not look attractive on its own yet still fi
   'Money built through SIPs should be reviewed less often, always against the horizon, the scheme category and the goal it serves.',
   'Exit load, tax and other costs must be weighed before any switch.'];
 const RIA_VM_DISCLAIMER = 'This document is private and confidential and is meant only for the intended recipient. It is for understanding and internal discussion. Scheme data (asset split, market cap, sectors, '
-  + 'quartiles, returns) is as given in the firm’s monthly Value Matrix workbook; reasonable care has been taken but its accuracy or completeness is not guaranteed — please see the respective AMC website. '
+  + 'quartiles, returns) is as given in the firm’s monthly Value Matrix workbook, or where not given, computed from AMFI NAV history (mfapi.in) and read from the firm’s quartile sheet and scheme master; reasonable care has been taken but its accuracy or completeness is not guaranteed — please see the respective AMC website. '
   + 'Past performance may or may not be sustained in future and is not a guarantee of future returns. Mutual fund investments are subject to market risks, read all scheme related documents carefully.';
 async function riaVmAnswer(intent){
   const vm = await riaVmLoad();
@@ -68004,13 +68110,7 @@ async function riaVmAnswer(intent){
   }
   const c = intent.client;
   riaSetActiveClient(c);
-  if(!vm.sheet || !(vm.sheet.schemes || []).length){
-    ai.turns.push({role: 'assistant', engine: 'valuematrix', content: 'The **Value Matrix workbook** has not been uploaded yet, so ' + clientDisplayName(c) + '’s report cannot be built — nothing is estimated without it.\n\n'
-      + 'An administrator uploads it under **Setup → Value Matrix Data (RIA AI)** (the template is there).', actions: [{label: '↗ Open Value Matrix Data', act: {t: 'screen', view: 'settings'}}].concat(acts),
-      clients: [{id: c.id, name: clientDisplayName(c)}]});
-    return {};
-  }
-  const x = riaVmCompute(c, vm);
+  const x = riaVmCompute(c, vm, await riaVmAutoFetch(riaVmAutoItems(c)));
   if(!x.total){
     ai.turns.push({role: 'assistant', engine: 'valuematrix', content: clientDisplayName(c) + ' has no holding with a current value in BOSS, so there is no portfolio to review.', actions: acts,
       clients: [{id: c.id, name: clientDisplayName(c)}]});
@@ -68020,10 +68120,13 @@ async function riaVmAnswer(intent){
   const L = [];
   L.push('## Value Matrix report — ' + x.name);
   L.push('Risk profile: **' + (x.profile || 'not on record') + '** · Portfolio value **' + M(x.total) + '** across ' + x.rows.length + ' holding' + (x.rows.length > 1 ? 's' : '')
-    + ' · Value Matrix data as on **' + asOf + '** · ' + riaVmP(x.coverage) + ' of the value matched to the sheet.');
+    + (x.sheetUp ? ' · Value Matrix data as on **' + asOf + '** · ' + riaVmP(x.coverage) + ' of the value matched to the sheet.' : '.'));
+  if(!x.sheetUp) L.push('\n> The **Value Matrix workbook** has not been uploaded, so the asset / market-cap / sector look-through and the framework review are not in this report — nothing is estimated. '
+    + 'What BOSS sources itself is filled in: returns computed from AMFI NAV, category and fund house, and the firm quartile sheet. An administrator uploads the workbook under **Setup → Value Matrix Data (RIA AI)**.');
+  if(!x.autoStatus.ok) L.push('\n_Auto-fill unavailable just now (' + x.autoStatus.message + '); only uploaded figures are shown._');
   if(x.summary.length){ L.push('\n**Review summary**\n\n| Parameter | Current positioning | Actionable |\n|---|---|---|'); x.summary.forEach(r=>L.push('| ' + r.join(' | ') + ' |')); }
   L.push('\n**Portfolio summary**\n\n| Scheme | Type | Category | Value | % |\n|---|---|---|---:|---:|');
-  x.rows.slice(0, 12).forEach(r=>L.push('| ' + r.name + (r.s ? '' : ' ⚠') + ' | ' + r.type + ' | ' + r.cat + ' | ' + M(r.value) + ' | ' + riaVmP(r.pct) + ' |'));
+  x.rows.slice(0, 12).forEach(r=>L.push('| ' + r.name + (r.s || !x.sheetUp ? '' : ' ⚠') + ' | ' + r.type + ' | ' + r.cat + ' | ' + M(r.value) + ' | ' + riaVmP(r.pct) + ' |'));
   if(x.rows.length > 12) L.push('| … ' + (x.rows.length - 12) + ' more in the PDF | | | | |');
   if(x.asset) L.push('\n**Asset allocation (look-through):** Equity ' + riaVmP(x.asset.eq) + ' · Foreign equity ' + riaVmP(x.asset.feq) + ' · Gold/Commodities ' + riaVmP(x.asset.gold)
     + ' · InvITs ' + riaVmP(x.asset.invit) + ' · Debt & others ' + riaVmP(x.asset.debt));
@@ -68035,8 +68138,12 @@ async function riaVmAnswer(intent){
   if(x.tilt){ L.push('\n**3. Sectoral tilt**\n\n| Theme | Existing | Broader | Stance | Framework | Comment |\n|---|---:|---:|---|---|---|');
     x.tilt.forEach(t=>L.push('| ' + t.theme + ' | ' + riaVmP(t.ex) + ' | ' + riaVmP(t.br) + ' | ' + t.st + ' | ' + (t.fw || '–') + ' | ' + t.comment + ' |')); }
   else L.push('\n**3. Sectoral tilt** — not in the uploaded Value Matrix sheet (needs the Themes sheet with its Broader Market row).');
+  if(x.returns && x.returns.some(r=>r.port != null)) L.push('\n**Portfolio returns (weighted by today’s allocation):** ' + x.returns.map(r=>r.per + ' ' + riaVmP2(r.port)).join(' · ')
+    + (x.returns.some(r=>r.broad != null) ? ' — broader benchmark ' + x.returns.map(r=>r.per + ' ' + riaVmP2(r.broad)).join(' · ') : ''));
   if(x.obs.length) L.push('\n**Review observations**\n' + x.obs.map(o=>'- ' + o).join('\n'));
-  L.push('\n_The PDF carries every section: category and AMC split, scheme-wise asset and market-cap break-up, sectors vs the broader market, quartiles and returns. ' + RIA_GOVERNANCE + '_');
+  L.push('\n**Data sources:** ' + x.sources.map(r=>r[0] + ' — ' + r[1]).join('; ') + '.');
+  L.push('\n_' + (x.sheetUp ? 'The PDF carries every section: category and AMC split, scheme-wise asset and market-cap break-up, sectors vs the broader market, quartiles and returns. '
+    : 'The PDF carries the summary, category and AMC split, quartiles, returns and the data sources. ') + RIA_GOVERNANCE + '_');
   ai.turns.push({role: 'assistant', engine: 'valuematrix', content: riaActionWords(L.join('\n')), vm: {clientId: c.id},
     actions: [{label: '📄 Value Matrix report (PDF)', act: {t: 'vmpdf'}}].concat(acts), clients: [{id: c.id, name: clientDisplayName(c)}]});
   return {};
@@ -68047,8 +68154,10 @@ function riaVmPdfBlocks(x){
   const none = what => ({t: 'note', tone: 'warn', title: 'Not in the uploaded Value Matrix sheet', text: what});
   const b = [{t: 'cover', firm: 'Finowise · Freedom LifeX', tagline: 'RIA AI · Value Matrix', title: 'Value Matrix Portfolio Review', subtitle: 'Prepared ' + today,
     name: x.name, nameNote: 'Risk profile: ' + (x.profile || 'not on record'),
-    meta: [['Portfolio value', M(x.total)], ['Holdings', String(x.rows.length)], ['Value Matrix data as on', asOf], ['Matched to the sheet', P(x.coverage) + ' of value']],
-    note: 'Scheme data from the firm’s monthly Value Matrix workbook' + (x.meta.source ? ' (' + riaPdfClean(x.meta.source) + ')' : '') + '; holdings from BOSS.'}];
+    meta: [['Portfolio value', M(x.total)], ['Holdings', String(x.rows.length)], ['Value Matrix data as on', x.sheetUp ? asOf : 'Not uploaded'], x.sheetUp ? ['Matched to the sheet', P(x.coverage) + ' of value'] : ['Returns as on', x.navAsOf ? fmtDate(x.navAsOf) : '–']],
+    note: (x.sheetUp ? 'Scheme data from the firm’s monthly Value Matrix workbook' + (x.meta.source ? ' (' + riaPdfClean(x.meta.source) + ')' : '') : 'Value Matrix workbook not uploaded')
+      + '; returns computed from AMFI NAV where not uploaded; holdings from BOSS. Sources on the last page.'}];
+  if(!x.sheetUp) b.push({t: 'note', tone: 'warn', title: 'Value Matrix workbook not uploaded', text: 'The asset / market-cap / sector look-through and the review against the valuation framework need the workbook and are left out — nothing is estimated. Filled from BOSS’s own sources: returns (AMFI NAV), category and fund house, and the firm quartile sheet.'});
   /* Review summary first: the headline */
   b.push({t: 'band', text: 'Review summary', sub: 'Where the portfolio stands against the valuation framework for the risk profile, and what it calls for.'});
   if(x.summary.length) b.push({t: 'table', cols: [{label: 'Parameter', w: 1.1, bold: true}, {label: 'Current positioning', w: 1.6}, {label: 'Actionable', w: 1.5}], rows: x.summary.map(r=>r.map(riaPdfClean))});
@@ -68057,8 +68166,8 @@ function riaVmPdfBlocks(x){
   /* 1. Portfolio summary */
   b.push({t: 'band', text: 'Portfolio summary', sub: 'Current value as in BOSS; type and category from the Value Matrix sheet where the scheme is matched.'});
   b.push({t: 'table', size: 8, cols: [{label: 'Sr', w: 0.35}, {label: 'Scheme name', w: 2.6, bold: true}, {label: 'MF type', w: 0.8}, {label: 'Scheme category', w: 1.2}, {label: 'Current value', w: 1}, {label: '% of portfolio', w: 0.8}],
-    rows: x.rows.map((r, i)=>[String(i + 1), riaPdfClean(r.name) + (r.s ? '' : ' *'), riaPdfClean(r.type), riaPdfClean(r.cat), M(r.value), P(r.pct)]).concat([['', 'Total', '', '', M(x.total), '100.0%']])});
-  if(x.unmatched.length) b.push({t: 'p', size: 8, gray: true, text: '* Not in the uploaded Value Matrix sheet — left out of the look-through figures below.'});
+    rows: x.rows.map((r, i)=>[String(i + 1), riaPdfClean(r.name) + (r.s || !x.sheetUp ? '' : ' *'), riaPdfClean(r.type), riaPdfClean(r.cat), M(r.value), P(r.pct)]).concat([['', 'Total', '', '', M(x.total), '100.0%']])});
+  if(x.unmatched.length && x.sheetUp) b.push({t: 'p', size: 8, gray: true, text: '* Not in the uploaded Value Matrix sheet — left out of the look-through figures below.'});
   b.push({t: 'h3', text: 'Mutual fund category wise allocation'});
   b.push({t: 'table', cols: [{label: 'Scheme category', w: 2.4, bold: true}, {label: 'Current value', w: 1}, {label: '% of portfolio', w: 1}], rows: x.byCat.map(g=>[riaPdfClean(g.label), M(g.value), P(g.pct)])});
   b.push({t: 'h3', text: 'MF type', keep: 160}); b.push({t: 'donutTable', items: x.byType.map(g=>({label: riaPdfClean(g.label), value: Math.round(g.value), display: M(g.value)})), valueLabel: 'Value', centre: P(x.byType[0] ? x.byType[0].pct : 0), centreNote: x.byType[0] ? riaPdfClean(x.byType[0].label) : ''});
@@ -68104,11 +68213,13 @@ function riaVmPdfBlocks(x){
     b.push({t: 'p', size: 8, gray: true, text: RIA_VM_TILT_RULES.replace('THR', String(x.thr))});
   } else b.push(none('Needs the Themes sheet with its Broader Market row.'));
   /* 5. Quartiles */
-  b.push({t: 'band', text: 'Scheme quartile ranking as per valuation framework', sub: 'Equity and hybrid schemes; quartiles and score as given in the Value Matrix sheet.'});
-  if(x.quart.length) b.push({t: 'table', size: 8, cols: [{label: 'Name of the scheme', w: 2.2, bold: true}, {label: '% of portfolio', w: 0.8}, {label: '1Y', w: 0.45}, {label: '3Y', w: 0.45}, {label: '5Y', w: 0.45},
-    {label: 'Score', w: 0.7}, {label: 'Remarks', w: 0.9}, {label: 'Comments', w: 1.4}],
-    rows: x.quart.map(r=>[riaPdfClean(r.name), P(r.pct), r.s.q1 || '–', r.s.q3 || '–', r.s.q5 || '–', r.s.score == null ? '–' : String(r.s.score) + ' / 10', riaPdfClean(riaActionWords(r.s.remarks || '–')), riaPdfClean(riaActionWords(r.s.comment || '–'))])});
-  else b.push(none('No equity or hybrid scheme of this client is in the Schemes sheet.'));
+  b.push({t: 'band', text: 'Scheme quartile ranking as per valuation framework', sub: '1Y / 3Y / 5Y quartiles and score as uploaded; the firm quartile sheet’s last three calendar years (Q1 top … Q4 bottom) beside them.'});
+  if(x.quart.length){ const S = r => r.s || {};
+    b.push({t: 'table', size: 7.6, cols: [{label: 'Name of the scheme', w: 2.1, bold: true}, {label: '% of portfolio', w: 0.75}, {label: '1Y', w: 0.42}, {label: '3Y', w: 0.42}, {label: '5Y', w: 0.42},
+    {label: 'Score', w: 0.6}, {label: 'Firm quartile sheet (calendar years)', w: 1.7}, {label: 'Remarks', w: 1.1}],
+    rows: x.quart.map(r=>[riaPdfClean(r.name), P(r.pct), S(r).q1 || '–', S(r).q3 || '–', S(r).q5 || '–', S(r).score == null ? '–' : String(S(r).score) + ' / 10', r.fq ? r.fq.text : 'Not in the sheet',
+      riaPdfClean(riaActionWords([S(r).remarks, S(r).comment].filter(Boolean).join(' — ') || '–'))])}); }
+  else b.push(none('No equity or hybrid scheme of this client is in the Schemes sheet or the firm quartile sheet.'));
   if(x.hybrid.some(r=>r.s.netEq != null || r.s.netEq24 != null)){
     b.push({t: 'h3', text: 'Hybrid schemes — net equity'});
     b.push({t: 'table', cols: [{label: 'Scheme', w: 2.2, bold: true}, {label: 'Net equity (latest)', w: 1}, {label: 'Net equity (24m avg)', w: 1}, {label: 'Quartile 1Y / 3Y / 5Y', w: 1.2}],
@@ -68117,19 +68228,27 @@ function riaVmPdfBlocks(x){
   b.push({t: 'h3', text: 'Important points to remember while reviewing the portfolio'});
   RIA_VM_POINTS.forEach(p=>b.push({t: 'bullet', text: p}));
   /* 6. Returns */
-  b.push({t: 'band', text: 'Portfolio returns', sub: 'Trailing returns of the matched schemes weighted by today’s allocation; benchmarks likewise. Pre-tax, illustrative.'});
+  b.push({t: 'band', text: 'Portfolio returns', sub: 'Each scheme’s trailing return (uploaded, else computed from AMFI NAV) weighted by today’s allocation; benchmarks as uploaded. Up to 1 year absolute, beyond it CAGR. Pre-tax, illustrative.'});
   if(x.returns && x.returns.some(r=>r.port != null)){
     b.push({t: 'table', cols: [{label: 'Returns', w: 1.6, bold: true}].concat(x.returns.map(r=>({label: r.per.replace('Y', ' Year'), w: 1}))),
-      rows: [['Portfolio (weighted)'].concat(x.returns.map(r=>riaVmP2(r.port))), ['Broader benchmark'].concat(x.returns.map(r=>riaVmP2(r.broad))), ['Composite benchmark'].concat(x.returns.map(r=>riaVmP2(r.comp)))]});
+      rows: [['Portfolio (weighted)'].concat(x.returns.map(r=>riaVmP2(r.port))), ['Share of value covered'].concat(x.returns.map(r=>r.port == null ? '–' : riaVmP(r.cover))),
+        ['Broader benchmark'].concat(x.returns.map(r=>r.broad == null ? 'Not uploaded' : riaVmP2(r.broad))), ['Composite benchmark'].concat(x.returns.map(r=>r.comp == null ? 'Not uploaded' : riaVmP2(r.comp)))]});
     x.trailing.slice(0, 8).forEach(tr=>{
-      const keys = RIA_VM_PERIODS.filter(k=>tr.rows.some(r=>r.v[k] != null)).slice(0, 9);
-      if(!keys.length) return;
-      b.push({t: 'h3', text: 'Trailing returns — ' + riaPdfClean(tr.name), keep: 90});
-      b.push({t: 'table', size: 7.4, cols: [{label: 'Row', w: 1.4, bold: true}].concat(keys.map(k=>({label: k, w: 0.6}))),
-        rows: tr.rows.map(r=>[riaPdfClean(r.row)].concat(keys.map(k=>r.v[k] == null ? '–' : /rank|schemes|no\.? of|count/i.test(r.row) ? String(Math.round(r.v[k])) : riaVmP2(r.v[k]))))});
+      const has = k => tr.rows.some(r=>r.v[k] != null);
+      const trail = ['1M', '3M', '6M', '1Y', '3Y', '5Y', '7Y', '10Y', '15Y', 'Since Inception'].filter(has).slice(0, 9);
+      const cal = ['CYTD'].concat([...new Set(tr.rows.flatMap(r=>Object.keys(r.v).filter(k=>/^CY\d{4}$/.test(k))))].sort().reverse()).filter(has).slice(0, 8);
+      if(!trail.length && !cal.length) return;
+      const cell = (r, k) => r.v[k] == null ? '–' : /rank|schemes|no\.? of|count/i.test(r.row) ? String(Math.round(r.v[k])) : riaVmP2(r.v[k]);
+      b.push({t: 'h3', text: 'Returns — ' + riaPdfClean(tr.name) + (tr.rows.some(r=>r.src === RIA_VM_SRC.nav) && tr.asOf ? ' (NAV as on ' + fmtDate(tr.asOf) + ')' : ''), keep: 140});
+      [[trail, 'Trailing'], [cal, 'Calendar year']].forEach(([keys, head])=>{ if(!keys.length) return;
+        b.push({t: 'table', size: 7.2, cols: [{label: head, w: 1.6, bold: true}].concat(keys.map(k=>({label: k === 'Since Inception' ? 'Since launch' : k, w: 0.6}))),
+          rows: tr.rows.filter(r=>keys.some(k=>r.v[k] != null)).map(r=>[riaPdfClean(r.row)].concat(keys.map(k=>cell(r, k))))}); });
     });
     b.push({t: 'p', size: 8, gray: true, text: 'Past performance may or may not be sustained in future and is not a guarantee of future returns. The weighted figure applies today’s allocation to each scheme’s trailing return; actual returns differ with the timing of inflows and outflows, rebalancing and costs.'});
-  } else b.push(none('Needs the Returns sheet (Scheme rows for the client’s schemes and a Broader Market row).'));
+  } else b.push(none('No return is available: the schemes are not in the Returns sheet and AMFI’s NAV history could not be matched or read.'));
+  /* where each figure came from */
+  b.push({t: 'band', text: 'Data sources', sub: 'An uploaded value always wins; what BOSS fills itself is labelled.'});
+  b.push({t: 'table', cols: [{label: 'Figures', w: 1.3, bold: true}, {label: 'Source', w: 3}], rows: x.sources.map(r=>[r[0], riaPdfClean(r[1])])});
   /* close */
   b.push({t: 'band', text: 'Disclaimer & approval'});
   b.push({t: 'note', tone: 'warn', title: 'Disclaimer · Advisor approval', text: RIA_VM_DISCLAIMER + ' ' + RIA_GOVERNANCE + ' Allocation language is Increase / Add, Hold and Trim / Reduce only; no transaction is placed from this report.'});
@@ -68139,8 +68258,7 @@ async function riaVmPdf(ti){
   const t = ai.turns[ti], id = t && t.vm && t.vm.clientId; if(!id) return null;
   const c = riaPersonById(id); if(!c || !bossCanSeeClient(c)) return null;
   const vm = await riaVmLoad();
-  if(!vm.sheet) return null;
-  const x = riaVmCompute(c, vm);
+  const x = riaVmCompute(c, vm, await riaVmAutoFetch(riaVmAutoItems(c)));
   const file = 'Value_Matrix_' + String(x.name || 'Client').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '') + '_' + new Date().toISOString().slice(0, 10) + '.pdf';
   const blocks = riaVmPdfBlocks(x);
   downloadPdf(blocks, file, {title: 'Finowise · Freedom LifeX — Value Matrix Portfolio Review', footer: RIA_PDF_FOOT});

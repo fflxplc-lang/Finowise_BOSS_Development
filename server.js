@@ -2315,8 +2315,18 @@ async function navList() {
     /* AMFI's columns are read from its header line: the file once had 6 (… Scheme Name;Net Asset Value;Date) and now
        has 8 (… Scheme Name;Plan;Option;Net Asset Value;Date). The plan and option, when given, say direct / growth. */
     let col = { nav: 4, date: 5, plan: -1, option: -1 };
+    /* The file's own headings: "Open Ended Schemes(Equity Scheme - Flexi Cap Fund)" opens a SEBI category, and a
+       line with no ';' under it names the fund house of the rows that follow (04-12-2026, for Value Matrix). */
+    let amc = '', cat = '';
     String(await res.text()).split(/\r?\n/).forEach((line) => {
       const f = line.split(';');
+      if (f.length === 1) {
+        const t = line.trim();
+        if (!t) return;
+        const m = /schemes?\s*\((.+)\)\s*$/i.exec(t);
+        if (m) { cat = m[1].trim(); amc = ''; } else if (t.length <= 120) amc = t;
+        return;
+      }
       if (/^\s*scheme code\s*;/i.test(line)) {
         const h = f.map((x) => x.trim().toLowerCase());
         const at = (re) => h.findIndex((x) => re.test(x));
@@ -2330,7 +2340,7 @@ async function navList() {
       if (!isFinite(nav)) return;
       const name = f[3].trim();
       const plan = col.plan >= 0 ? String(f[col.plan] || '') : '', option = col.option >= 0 ? String(f[col.option] || '') : '';
-      rows.push({ code: f[0].trim(), isin: [f[1].trim(), f[2].trim()].filter((x) => x && x !== '-'), name, nav, date: String(f[col.date] || '').trim(),
+      rows.push({ code: f[0].trim(), isin: [f[1].trim(), f[2].trim()].filter((x) => x && x !== '-'), name, nav, date: String(f[col.date] || '').trim(), amc, cat,
         toks: new Set(navTokens(name)), direct: /\bdirect\b/i.test(name + ' ' + plan),
         growth: /growth/i.test(name + ' ' + option) && !/idcw|dividend|bonus/i.test(name + ' ' + option) });
     });
@@ -3433,19 +3443,88 @@ const NSE_FIIDII_URL = process.env.CRM_NSE_FIIDII_URL || 'https://www.nseindia.c
 const NSE_HOSTS = /^(www\.)?nseindia\.(com|in)$|^127\.0\.0\.1$|^localhost$/;
 const mfHistCache = new Map();
 let fiiDiiCache = null;
-async function mfHistory(code) {
+const mfDateMs = (d) => { const m = /^(\d{2})-(\d{2})-(\d{4})$/.exec(String(d || '')); return m ? Date.UTC(+m[3], +m[2] - 1, +m[1]) : NaN; };
+/* the whole history (newest first, as mfapi.in gives it) and the scheme's meta; kept 12 hours */
+async function mfHistoryFull(code) {
   const hit = mfHistCache.get(code);
-  if (hit && Date.now() - hit.at < 12 * 3600 * 1000) return hit.v;
+  if (hit && Date.now() - hit.at < 12 * 3600 * 1000) return hit;
   const r = await fetch(MFAPI_URL + '/mf/' + encodeURIComponent(code), { headers: { 'User-Agent': 'Finowise-CRM/1.0', Accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
   if (!r.ok) throw new Error('mfapi.in answered ' + r.status);
   const j = await r.json();
-  const cut = Date.now() - 6 * 366 * 864e5;
-  const toMs = (d) => { const m = /^(\d{2})-(\d{2})-(\d{4})$/.exec(String(d || '')); return m ? Date.UTC(+m[3], +m[2] - 1, +m[1]) : NaN; };
-  const v = (Array.isArray(j && j.data) ? j.data : []).filter(x => x && toMs(x.date) >= cut).map(x => [x.date, x.nav]);
-  if (!v.length) throw new Error('mfapi.in had no NAV history for scheme ' + code);
-  mfHistCache.set(code, { at: Date.now(), v });
+  const all = (Array.isArray(j && j.data) ? j.data : []).filter(x => x && isFinite(mfDateMs(x.date)) && isFinite(parseFloat(x.nav))).map(x => [x.date, x.nav]);
+  if (!all.length) throw new Error('mfapi.in had no NAV history for scheme ' + code);
+  const m = j && j.meta && typeof j.meta === 'object' ? j.meta : {};
+  const v = { at: Date.now(), all, meta: { fundHouse: String(m.fund_house || '').slice(0, 120), type: String(m.scheme_type || '').slice(0, 80), category: String(m.scheme_category || '').slice(0, 120) } };
+  mfHistCache.set(code, v);
   return v;
 }
+async function mfHistory(code) {
+  const cut = Date.now() - 6 * 366 * 864e5;
+  const v = (await mfHistoryFull(code)).all.filter(x => mfDateMs(x[0]) >= cut);
+  if (!v.length) throw new Error('mfapi.in had no NAV history for scheme ' + code);
+  return v;
+}
+/* VALUE MATRIX AUTO-FILL (04-12-2026). What BOSS can source itself for a scheme, so the monthly workbook need not
+   carry it: the AMFI code, fund house and SEBI category (AMFI's NAV file), and trailing / calendar-year returns worked
+   out from the NAV history (mfapi.in). Up to a year the return is absolute, beyond it a CAGR; a period the history does
+   not reach is left out, never estimated. Benchmark, category average and rank are not in these feeds. Scheme names and
+   ISINs only go out — nothing about a client. */
+function vmSplitCat(c) {
+  const m = /^\s*([A-Za-z ]+?)\s+Schemes?\s*-\s*(.+?)\s*$/i.exec(String(c || ''));
+  if (!m) return { type: '', category: String(c || '').trim().slice(0, 80) };
+  const type = m[1].trim().replace(/\b\w/g, (x) => x.toUpperCase());
+  return { type: /^(Equity|Debt|Hybrid)$/i.test(type) ? type : type.replace(/ Oriented$/i, ''), category: m[2].replace(/\s+Fund$/i, '').trim().slice(0, 80) };
+}
+function vmReturns(all) {
+  const D = 864e5, pts = all.map((x) => [mfDateMs(x[0]), parseFloat(x[1])]).filter((p) => isFinite(p[0]) && p[1] > 0).sort((a, b) => a[0] - b[0]);
+  if (pts.length < 2) return null;
+  const first = pts[0], last = pts[pts.length - 1];
+  /* the last NAV on or before a day — only when the history reaches back to it (within 10 days) */
+  const at = (ms) => {
+    if (ms < first[0] - 10 * D) return null;
+    let lo = 0, hi = pts.length - 1, k = -1;
+    while (lo <= hi) { const mid = (lo + hi) >> 1; if (pts[mid][0] <= ms) { k = mid; lo = mid + 1; } else hi = mid - 1; }
+    return k < 0 ? (first[0] - ms <= 10 * D ? first : null) : (ms - pts[k][0] <= 10 * D ? pts[k] : null);
+  };
+  const r2 = (x) => Math.round(x * 100) / 100;
+  const ago = (months) => { const d = new Date(last[0]); d.setUTCMonth(d.getUTCMonth() - months); return d.getTime(); };
+  const out = {};
+  [['1M', 1], ['3M', 3], ['6M', 6], ['1Y', 12], ['3Y', 36], ['5Y', 60], ['7Y', 84], ['10Y', 120], ['15Y', 180]].forEach(([k, mo]) => {
+    const p = at(ago(mo)); if (!p) return;
+    const ratio = last[1] / p[1];
+    out[k] = r2(mo <= 12 ? (ratio - 1) * 100 : (Math.pow(ratio, 12 / mo) - 1) * 100);
+  });
+  const yrs = (last[0] - first[0]) / (365.25 * D);
+  if (yrs > 0.05) out['Since Inception'] = r2(yrs >= 1 ? (Math.pow(last[1] / first[1], 1 / yrs) - 1) * 100 : (last[1] / first[1] - 1) * 100);
+  const ly = new Date(last[0]).getUTCFullYear();
+  const ye = (y) => at(Date.UTC(y, 11, 31));
+  const p0 = ye(ly - 1); if (p0 && p0 !== last) out.CYTD = r2((last[1] / p0[1] - 1) * 100);
+  for (let y = ly - 1; y >= ly - 10; y--) { const a = ye(y - 1), b = ye(y); if (a && b && b[0] > a[0]) out['CY' + y] = r2((b[1] / a[1] - 1) * 100); }
+  return { v: out, asOf: new Date(last[0]).toISOString().slice(0, 10), from: new Date(first[0]).toISOString().slice(0, 10) };
+}
+app.post('/api/ria/value-matrix/auto', checkApiKey, async (req, res) => {
+  if (!signedInUser(req)) return res.status(401).json({ error: 'not signed in' });
+  const items = (Array.isArray((req.body || {}).items) ? req.body.items : []).slice(0, 60)
+    .map((q) => ({ name: macroTxt(q && q.name, 140), isin: vmIsin(q && q.isin) })).filter((q) => q.name || q.isin);
+  let list;
+  try { list = await navList(); } catch (e) {
+    return res.set('Cache-Control', 'no-store').json({ ok: false, message: e && e.name === 'TimeoutError' ? 'AMFI did not answer in time' : 'the AMFI NAV list could not be read' });
+  }
+  const results = await riaPool(items, 4, async (q) => {
+    const hit = navMatch(list, q);
+    if (!hit) return { name: q.name, isin: q.isin, missing: true };
+    const o = Object.assign({ name: q.name, isin: q.isin, code: hit.code, scheme: hit.name, amc: hit.amc || '' }, vmSplitCat(hit.cat), { nav: hit.nav, navDate: hit.date });
+    try {
+      const h = await mfHistoryFull(hit.code);
+      const r = vmReturns(h.all);
+      if (r) { o.returns = r.v; o.asOf = r.asOf; o.historyFrom = r.from; }
+      if (!o.amc && h.meta.fundHouse) o.amc = h.meta.fundHouse;
+      if (!o.category && h.meta.category) Object.assign(o, vmSplitCat(h.meta.category));
+    } catch (e) { o.returnsError = 'NAV history could not be read (' + String(e && e.message || 'mfapi.in').slice(0, 80) + ')'; }
+    return o;
+  });
+  res.set('Cache-Control', 'no-store').json({ ok: true, source: 'AMFI NAVAll · mfapi.in', fetchedAt: list.fetchedAt, results });
+});
 async function riaFund(names) {
   const list = await navList();
   let hit = null;
