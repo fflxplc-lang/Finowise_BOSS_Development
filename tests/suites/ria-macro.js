@@ -65,8 +65,13 @@ const SERIES = {
 };
 const QUOTES = {'^NSEI': 25349.7, 'BZ=F': 89.37};
 const hits = [];
+/* NSE's index list and RBI's home page (macro auto-fill), on the same fake server: run.sh points CRM_NSE_INDICES_URL and CRM_RBI_URL here */
+const NSE = {timestamp: '03-Dec-2026 15:30', data: [{index: 'NIFTY NEXT 50', pe: '30.1', pb: '5.2'}, {index: 'NIFTY 50', last: 25349.7, pe: '22.40', pb: '3.40', dy: '1.3'}]};
+const RBI = '<html><body><div class="current-rates"><table><tr><td>Policy Repo Rate</td><td>: 5.25%</td></tr><tr><td>Standing Deposit Facility Rate</td><td>: 5.00%</td></tr></table></div></body></html>';
 const yahoo = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x'), m = u.pathname.match(/^\/v8\/finance\/chart\/(.+)$/), sym = m && decodeURIComponent(m[1]);
+  if(u.pathname === '/api/allIndices'){ hits.push('NSE'); res.setHeader('Content-Type', 'application/json'); return res.end(JSON.stringify(NSE)); }
+  if(u.pathname === '/rbi/'){ hits.push('RBI'); res.setHeader('Content-Type', 'text/html'); return res.end(RBI); }
   hits.push(sym + ' ' + u.searchParams.get('interval'));
   res.setHeader('Content-Type', 'application/json');
   if(u.searchParams.get('interval') === '1mo' && SERIES[sym]) return res.end(JSON.stringify(chartJson(sym, SERIES[sym])));
@@ -144,8 +149,16 @@ suite(async t => {
       const miss = (a.content.match(/Not in uploaded macro sheet/g) || []).length;
       if(a.engine !== 'macro' || miss < 6 || /−6%|Attractive|66\.0%/.test(a.content) || a.ids.join() !== 'yields,strategy')
         throw new Error(JSON.stringify({miss, ids: a.ids, c: a.content.slice(0, 1500)}));
-      if(!/US 10Y Treasury yield: \*\*4\.30%\*\*/.test(a.content) || !/Live: Yahoo Finance/.test(a.content)) throw new Error(a.content.slice(0, 2500));
-      return miss + ' × "Not in uploaded macro sheet"; only the live US 10Y chart and the illustrative spectrum drawn';
+      if(!/US 10Y Treasury yield: \*\*4\.30%\*\*/.test(a.content) || !/Live: Yahoo Finance, NSE, RBI/.test(a.content)) throw new Error(a.content.slice(0, 2500));
+      // auto-fill: what BOSS can read fills the empty "Now", labelled; credit, deposits and the G-Sec stay as the upload left them (empty)
+      const auto = [/\| Nifty 50 Close \| Not in uploaded macro sheet \| \*\*25,349\.70 \(live\)\*\* \|/, /\| Nifty 50 P\/E \(×\) \| Not in uploaded macro sheet \| \*\*22\.40 \(live\)\*\* \|/,
+        /\| Nifty 50 P\/B \(×\) \| Not in uploaded macro sheet \| \*\*3\.40 \(live\)\*\* \|/, /\| Nifty 50 implied ROE \(%\) \| Not in uploaded macro sheet \| \*\*15\.2%\*\* \|/,
+        /\| RBI policy repo rate \| Not in uploaded macro sheet \| \*\*5\.25% \(live\)\*\* \|/, /\| US 10Y Treasury yield \| Not in uploaded macro sheet \| \*\*4\.30% \(live\)\*\* \|/,
+        /\| Brent crude futures \(USD\/bbl\) \| Not in uploaded macro sheet \| \*\*89\.37 \(live\)\*\* \|/, /\| India 10Y G-Sec yield \| Not in uploaded macro sheet \| \*\*Not in uploaded macro sheet\*\* \|/,
+        /\| Bank credit growth \(YoY\) \| Not in uploaded macro sheet \| \*\*Not in uploaded macro sheet\*\* \|/, /Nifty 50 P\/E \(×\), Nifty 50 P\/B \(×\): NSE/, /RBI policy repo rate: RBI/];
+      const am = auto.filter(r => !r.test(a.content));
+      if(am.length) throw new Error('auto-fill missing ' + am.join(' ') + '\n' + a.content.slice(0, 2500));
+      return miss + ' × "Not in uploaded macro sheet"; Nifty, P/E, P/B, Brent, repo and US 10Y auto-filled and labelled; only the live US 10Y chart and the illustrative spectrum drawn';
     });
 
     await t.step('3. Setup tab: the template, then a synthetic workbook through the tab’s own reader', async () => {
@@ -162,7 +175,16 @@ suite(async t => {
       const c = (r.meta || {}).counts || {};
       if(!r.meta || r.meta.source !== 'ZZ Research' || r.meta.asOf !== '2026-11-23' || c.thenNow !== 9 || c.mvm < 250 || c.mvmProb !== 8 || c.mvmBands !== 5 || c.gold !== 203 || c.earnings !== 12 || c.regimes !== 3
         || /Not in uploaded macro sheet/.test(r.table) || !/Nifty 50 P\/E/.test(r.then) || !/^✅ Loaded/.test(r.msg)) throw new Error(JSON.stringify(r).slice(0, 1500));
-      return 'template: 8 sheets, bands pre-filled, no numbers; upload: ' + JSON.stringify(c);
+      if(!tpl.sheets.find(s => s.name === 'ThenNow').rows.some(r => r[0] === 'US 10Y Treasury yield %')) throw new Error('the template has no US 10Y row');
+      // the tab's auto-fill table: before a check it says so; after, the uploaded "Now" wins and only the US 10Y comes from RIA AI
+      const au = await t.eval(async () => { const before = (document.getElementById('mxAuto') || {}).innerText || '';
+        await riaMxAutoCheck(); await new Promise(r => setTimeout(r, 200));
+        return {before, after: Array.from(document.querySelectorAll('#mxAuto tbody tr')).map(tr => Array.from(tr.cells).map(c => c.innerText.trim()))}; });
+      const row = k => (au.after.find(r => r[0].startsWith(k)) || []).join(' | ');
+      if(!/Not checked yet/.test(au.before) || au.after.length !== 6 || !/^Nifty 50 P\/E \| 20\.65.*\| 22\.40 NSE · 03 Dec 2026 \| Uploaded$/.test(row('Nifty 50 P/E'))
+        || !/^RBI policy repo rate % \| 5\.5%.*\| 5\.25% RBI · .* \| Uploaded$/.test(row('RBI')) || !/^US 10Y Treasury yield % \| empty \| 4\.30% Yahoo Finance · monthly close · .* \| RIA AI \(Yahoo Finance\)$/.test(row('US 10Y')))
+        throw new Error(JSON.stringify(au));
+      return 'template: 8 sheets, bands pre-filled, no numbers, US 10Y row; upload: ' + JSON.stringify(c) + '; auto-fill table: uploaded wins, US 10Y from RIA AI';
     });
 
     await t.step('4. "market valuation": seven sections, Then & Now arrows, MVM → policy matrix, six charts in the DOM', async () => {
@@ -174,7 +196,9 @@ suite(async t => {
         /\| Brent crude futures \(USD\/bbl\) \| 75\.17 \| \*\*89\.37\*\* \| ▼ \|/, /\| RBI policy repo rate \| 6\.50% \| \*\*5\.50%\*\* \| ▲ \|/,
         /MVM is \*\*−6%\*\* as on 18-Nov-2026/, /Valuation state \(firm bands\): \*\*Attractive\*\*/, /\[policy-valuation-matrix\] Attractive \(/,
         /\*\*66\.0% probability of an up move\*\*/, /Gold vs equity is at \*\*\+29%\*\*.*Trim \/ Reduce Gold/, /Higher bond yield, lower return: in these windows the S&P 500 compounded/,
-        /Illustrative — not measured data/, /Sources — Macro sheet: ZZ Research, as of 23-Nov-2026/, /Index performance does not signify scheme performance/];
+        /Illustrative — not measured data/, /Sources — Macro sheet: ZZ Research, as of 23-Nov-2026/, /Index performance does not signify scheme performance/,
+        /\| US 10Y Treasury yield \| Not in uploaded macro sheet \| \*\*4\.30% \(live\)\*\* \|/, /RBI policy repo rate — live 5\.25% on \d\d-\w{3}-\d{4} \(RBI\)/,
+        /Nifty 50 P\/E \(×\) — live 22\.40 on 03-Dec-2026 \(NSE\)/];
       const miss = want.filter(r => !r.test(a.content));
       if(a.engine !== 'macro' || miss.length || order.some((p, i) => p < 0 || (i && p < order[i - 1]))) throw new Error('missing ' + miss.join(' ') + ' order ' + order + '\n' + a.content.slice(0, 3000));
       if(a.ids.join() !== 'mvm,prob,gold,earnings,yields,strategy') throw new Error(a.ids.join());

@@ -139,6 +139,39 @@ class ThenNowTest(unittest.TestCase):
         t = '\n'.join(M.then_now_lines(M.then_now(sh, q), sh))
         self.assertIn('| Brent crude futures (USD/bbl) | Not in uploaded macro sheet | **88.10 (live)** |', t)
 
+    def test_nse_rbi_and_us10y_fill_an_empty_now(self):
+        q = dict(live(), **{'MAC:NSEVAL': {'value': {'pe': 21.4, 'pb': 3.3, 'date': '2026-12-03'}, 'source': 'NSE', 'fetchedAt': '2026-12-03T10:00:00Z'},
+                            'MAC:REPO': {'value': {'repo': 5.25, 'date': '2026-12-04'}, 'source': 'RBI', 'fetchedAt': '2026-12-04T05:00:00Z'}})
+        # nothing uploaded: every figure BOSS can read is filled, labelled; the rest stay "Not in uploaded macro sheet"
+        rows = {r['key']: r for r in M.then_now({}, q)}
+        self.assertEqual((rows['pe']['now'], rows['pe']['src']), (21.4, 'live · NSE'))
+        self.assertEqual((rows['pb']['now'], rows['repo']['now'], rows['repo']['src']), (3.3, 5.25, 'live · RBI'))
+        self.assertEqual((rows['us10y']['now'], rows['us10y']['src']), (4.4, 'live · Yahoo Finance · monthly close'))
+        self.assertAlmostEqual(rows['roe']['now'], 3.3 / 21.4 * 100)
+        self.assertEqual(rows['roe']['src'], 'computed: P/B ÷ P/E (live)')
+        self.assertIsNone(rows['gsec']['now'])
+        self.assertIsNone(rows['credit']['now'])
+        t = '\n'.join(M.then_now_lines(M.then_now({}, q), {}))
+        for k in ('| Nifty 50 P/E (×) | Not in uploaded macro sheet | **21.40 (live)** |', '| RBI policy repo rate | Not in uploaded macro sheet | **5.25% (live)** |',
+                  '| US 10Y Treasury yield | Not in uploaded macro sheet | **4.40% (live)** |', '| India 10Y G-Sec yield | Not in uploaded macro sheet | **Not in uploaded macro sheet** |',
+                  'Nifty 50 P/E (×), Nifty 50 P/B (×): NSE', 'RBI policy repo rate: RBI'):
+            self.assertIn(k, t)
+        # the upload always wins; what BOSS read is only noted beside it
+        rows = {r['key']: r for r in M.then_now(SHEET, q)}
+        self.assertEqual((rows['pe']['now'], rows['pe']['src'], rows['repo']['now']), (20.65, 'uploaded', 5.50))
+        self.assertIn('live 5.25% on 04-Dec-2026 (RBI)', rows['repo']['live'])
+        self.assertEqual(rows['roe']['src'], 'computed: P/B ÷ P/E')
+        # a US 10Y row in the sheet is not taken for the India G-Sec, nor the other way round
+        sh = dict(SHEET, thenNow=SHEET['thenNow'] + [{'metric': 'US 10Y Treasury yield %', 'then': 3.8, 'now': 4.2}])
+        rows = {r['key']: r for r in M.then_now(sh, q)}
+        self.assertEqual((rows['us10y']['now'], rows['us10y']['src'], rows['gsec']['now']), (4.2, 'uploaded', 7.20))
+        self.assertEqual(rows['us10y']['arrow'], '▼')
+
+    def test_a_failed_nse_or_rbi_read_is_not_estimated(self):
+        q = dict(live(), **{'MAC:NSEVAL': {'error': 'NSE answered 403'}, 'MAC:REPO': {'error': 'RBI did not answer'}})
+        rows = {r['key']: r for r in M.then_now({}, q)}
+        self.assertEqual([rows[k]['now'] for k in ('pe', 'pb', 'roe', 'repo')], [None] * 4)
+
     def test_nothing_uploaded(self):
         t = '\n'.join(M.then_now_lines(M.then_now({}, {}), {}))
         self.assertIn('Not in uploaded macro sheet', t)

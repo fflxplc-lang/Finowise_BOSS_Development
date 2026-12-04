@@ -3628,6 +3628,62 @@ async function marketSeries(symbol) {
   return (r.timestamp || []).map((t, i) => [new Date(t * 1000 + 330 * 60000).toISOString().slice(0, 10), marketRound((q.close || [])[i] != null ? q.close[i] : (adj || [])[i], 4)])
     .filter(p => p[1] != null && isFinite(p[1]) && p[1] > 0);
 }
+/* Macro auto-fill (04-12-2026): the two Then & Now figures Yahoo does not carry. NSE's index list gives the Nifty 50
+   P/E and P/B (kept 3 hours); RBI's home page states the policy repo rate (kept 12 hours). Each is read as published,
+   range-checked, and never estimated: a failed read is "not available" and the engine falls back to its last good one.
+   The URLs move for the tests (CRM_NSE_INDICES_URL, CRM_RBI_URL). Nothing about a client is sent. */
+const NSE_INDICES_URL = process.env.CRM_NSE_INDICES_URL || 'https://www.nseindia.com/api/allIndices';
+const RBI_URL = process.env.CRM_RBI_URL || 'https://www.rbi.org.in/';
+const RBI_HOSTS = /^([a-z0-9-]+\.)?rbi\.org\.in$|^127\.0\.0\.1$|^localhost$/;
+const macroAutoCache = {};
+const MONS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+function macroDay(t) {           // "04-Dec-2026 15:30" / "04-12-2026" / "2026-12-04" → 2026-12-04
+  const s = String(t || ''); let m = /(\d{1,2})[-\s/]([A-Za-z]{3})[a-z]*[-\s/](\d{4})/.exec(s);
+  if (m && MONS[m[2].toLowerCase()] !== undefined) return new Date(Date.UTC(+m[3], MONS[m[2].toLowerCase()], +m[1])).toISOString().slice(0, 10);
+  m = /(\d{4})-(\d{2})-(\d{2})/.exec(s); if (m) return m[0];
+  m = /(\d{2})[-/](\d{2})[-/](\d{4})/.exec(s); return m ? m[3] + '-' + m[2] + '-' + m[1] : null;
+}
+async function macroFetch(url, hosts, accept, cookie) {
+  const h = { 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64)', Accept: accept, 'Accept-Language': 'en-IN,en;q=0.9' };
+  if (cookie) h.Cookie = cookie;
+  if (hosts === NSE_HOSTS) h.Referer = 'https://www.nseindia.com/';
+  const r = await fetch(url, { headers: h, signal: AbortSignal.timeout(12000) });
+  let host = ''; try { host = new URL(r.url || url).hostname; } catch (e) { host = ''; }
+  if (!hosts.test(host)) throw new Error('redirected to an unexpected host');
+  return r;
+}
+async function nseNiftyValuation() {
+  const c = macroAutoCache.nse; if (c && Date.now() - c.at < 3 * 3600 * 1000) return c.v;
+  let r = await macroFetch(NSE_INDICES_URL, NSE_HOSTS, 'application/json,text/plain,*/*');
+  if ((r.status === 401 || r.status === 403) && /nseindia\./.test(NSE_INDICES_URL)) {
+    // NSE hands its API out only to a visitor who has opened the site once: take its cookies from the home page and ask again
+    const home = await macroFetch('https://www.nseindia.com/', NSE_HOSTS, 'text/html,*/*');
+    const ck = (typeof home.headers.getSetCookie === 'function' ? home.headers.getSetCookie() : []).map(x => String(x).split(';')[0]).join('; ');
+    r = await macroFetch(NSE_INDICES_URL, NSE_HOSTS, 'application/json,text/plain,*/*', ck);
+  }
+  if (!r.ok) throw new Error('NSE answered ' + r.status);
+  const j = await r.json();
+  const row = (Array.isArray(j && j.data) ? j.data : []).find(x => x && /^nifty\s*50$/i.test(String(x.index || x.indexSymbol || '').trim()));
+  if (!row) throw new Error('NSE gave no NIFTY 50 row');
+  const pe = macroNum(row.pe), pb = macroNum(row.pb);
+  if (pe === null || pb === null || pe < 5 || pe > 80 || pb < 0.5 || pb > 20) throw new Error('NSE gave no usable P/E and P/B');
+  const v = { value: { pe, pb, date: macroDay(j.timestamp) || new Date().toISOString().slice(0, 10) }, source: 'NSE', fetchedAt: new Date().toISOString() };
+  macroAutoCache.nse = { at: Date.now(), v };
+  return v;
+}
+async function rbiRepoRate() {
+  const c = macroAutoCache.rbi; if (c && Date.now() - c.at < 12 * 3600 * 1000) return c.v;
+  const r = await macroFetch(RBI_URL, RBI_HOSTS, 'text/html,*/*');
+  if (!r.ok) throw new Error('RBI answered ' + r.status);
+  const txt = String(await r.text()).slice(0, 2000000).replace(/<[^>]*>/g, ' ').replace(/&nbsp;|&#160;/gi, ' ').replace(/\s+/g, ' ');
+  const m = /Policy\s+Repo\s+Rate\s*[:\-–]?\s*(\d{1,2}(?:\.\d{1,2})?)\s*%/i.exec(txt);
+  const repo = m ? Number(m[1]) : null;
+  if (repo === null || !(repo > 0 && repo < 20)) throw new Error('RBI’s page did not state the policy repo rate');
+  const v = { value: { repo, date: new Date().toISOString().slice(0, 10) }, source: 'RBI', fetchedAt: new Date().toISOString() };
+  macroAutoCache.rbi = { at: Date.now(), v };
+  return v;
+}
+const MACRO_VALUE = { 'MAC:NSEVAL': nseNiftyValuation, 'MAC:REPO': rbiRepoRate };
 /* Only these live symbols are read for the macro answer, whatever the engine asks. */
 const MACRO_LIVE = { 'MAC:NIFTY': ['quote', '^NSEI'], 'MAC:BRENT': ['quote', 'BZ=F'], 'MAC:TNX': ['series', '^TNX'], 'MAC:SPX': ['series', '^GSPC'],
   'MAC:N500': ['series', '^CRSLDX'], 'MAC:USDINR': ['series', 'INR=X'], 'MAC:GOLDBEES': ['series', 'GOLDBEES.NS'], 'MAC:NIFTYM': ['series', '^NSEI'] };
@@ -3645,6 +3701,7 @@ app.post('/api/ria/engine/macro', checkApiKey, async (req, res) => {
     const quotes = {};
     await riaPool(need, 4, async (n) => {
       const key = String((n && n.key) || ''), live = MACRO_LIVE[key];
+      if (MACRO_VALUE[key]) { try { quotes[key] = await MACRO_VALUE[key](); } catch (e) { quotes[key] = { error: String(e && e.message || 'did not answer').slice(0, 120) }; } return; }
       if (!live) return;
       try {
         if (live[0] === 'series') {
@@ -3660,6 +3717,24 @@ app.post('/api/ria/engine/macro', checkApiKey, async (req, res) => {
     r = await riaEngineCall('POST', '/macro', Object.assign(body, { quotes }), 60000);
   }
   res.set('Cache-Control', 'no-store').status(r.status).json(r.body);
+});
+/* GET /api/ria/macro/auto (signed in): what RIA AI can fill in Then & Now by itself right now, for the Setup tab. */
+app.get('/api/ria/macro/auto', checkApiKey, async (req, res) => {
+  if (!signedInUser(req)) return res.status(401).json({ error: 'not signed in' });
+  const now = () => new Date().toISOString();
+  const quote = async (sym) => { const q = await marketQuote(sym); if (!q || q.price == null) throw new Error('no price for ' + sym); return { value: q.price, date: macroDay(q.time), source: MARKET_SOURCE }; };
+  const one = async (fn) => { try { return await fn(); } catch (e) { return { error: String(e && e.message || 'did not answer').slice(0, 120) }; } };
+  const [nifty, brent, us10y, nse, rbi] = await Promise.all([
+    one(() => quote('^NSEI')), one(() => quote('BZ=F')),
+    one(async () => {
+      const s = await marketSeries('^TNX'); if (!s.length) throw new Error('no history for ^TNX');
+      const vals = s.map(p => p[1]).sort((a, b) => a - b), div = vals[Math.floor(vals.length / 2)] > 20 ? 10 : 1, last = s[s.length - 1];
+      return { value: marketRound(last[1] / div, 2), date: last[0], source: MARKET_SOURCE + ' · monthly close' };
+    }),
+    one(nseNiftyValuation), one(rbiRepoRate)]);
+  const v = (x, k) => x.error ? { error: x.error } : { value: x.value[k], date: x.value.date, source: x.source };
+  res.set('Cache-Control', 'no-store').json({ ok: true, checkedAt: now(),
+    rows: { nifty, pe: v(nse, 'pe'), pb: v(nse, 'pb'), brent, repo: v(rbi, 'repo'), us10y } });
 });
 app.post('/api/ria/engine/portfolios', checkApiKey, riaEngineRoute('/portfolios', { needsData: false, clientIds: true }));
 app.post('/api/ria/engine/client/history', checkApiKey, async (req, res) => {

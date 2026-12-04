@@ -67523,10 +67523,41 @@ function renderSettingsTrendlyne(){
    The firm's macro & valuation workbook, one sheet per figure (About, ThenNow, MVM, MVM_Probability, MVM_Bands, Gold,
    Earnings, Regimes). Read here in the browser, sent as plain rows, kept on the server beside the data (never in git).
    Any sheet may be missing: what it would have drawn reads "Not in uploaded macro sheet" in RIA AI. */
-const riaMx = {meta: null, sheet: null, at: 0, msg: '', busy: false};
+const riaMx = {meta: null, sheet: null, at: 0, msg: '', busy: false, auto: null};
+/* Then & Now figures RIA AI fills by itself when the uploaded sheet leaves "Now" empty (04-12-2026). The upload always wins. */
+const RIA_MX_AUTO = [['nifty', 'Nifty 50 Close', /nifty.*(close|level)/i, 2, ''], ['pe', 'Nifty 50 P/E', /\bp\s*\/?\s*e\b|price\s*(to|\/)\s*earn/i, 2, ''],
+  ['pb', 'Nifty 50 P/B', /\bp\s*\/?\s*b\b|price\s*(to|\/)\s*book/i, 2, ''], ['brent', 'Brent crude futures USD/bbl', /brent|crude/i, 2, ''],
+  ['repo', 'RBI policy repo rate %', /repo/i, 2, '%'], ['us10y', 'US 10Y Treasury yield %', /\bus\b.*10|10\s*-?\s*y.*\bus\b|treasury/i, 2, '%']];
+async function riaMxAutoCheck(){
+  riaMx.auto = {busy: true}; riaMxRefresh();
+  try { const r = await fetch('/api/ria/macro/auto', {headers: apiHeaders(), credentials: 'same-origin'}); const j = r.ok ? await r.json() : null;
+    riaMx.auto = j && j.rows ? j : {error: 'The check did not answer' + (r.ok ? '.' : ' (' + r.status + ').')}; }
+  catch(e){ riaMx.auto = {error: 'The check could not run (' + (e && e.message || 'network') + ').'}; }
+  riaMxRefresh();
+}
+function riaMxAutoHtml(sh){
+  const a = riaMx.auto, up = sh.thenNow || [];
+  const upRow = (k, rx)=>up.find(r=>rx.test(String(r.metric || '')) && !/implied|roe/i.test(String(r.metric || '')) && !(k === 'pe' && /p\s*\/?\s*b|book/i.test(r.metric)));
+  return `<div class="section-title">Auto-filled by RIA AI</div>
+    <p class="small-note" style="margin-top:0">When the uploaded Then &amp; Now sheet leaves “Now” empty, RIA AI reads it itself: Nifty 50 close and Brent (Yahoo Finance), Nifty 50 P/E and P/B (NSE),
+      RBI policy repo rate (RBI) and US 10Y Treasury yield (Yahoo Finance, monthly close). The upload always wins; implied ROE is then worked out as P/B ÷ P/E. Bank credit and deposit growth, India 10Y G-Sec,
+      MVM, the up-probability curve and the gold premium come from the upload only. Nothing is estimated: a feed that does not answer reads “not available”.</p>
+    <div class="row" style="gap:8px;margin:6px 0 8px"><button class="btn ghost" id="mxAutoBtn" ${a && a.busy ? 'disabled' : ''} onclick="riaMxAutoCheck()">${a && a.busy ? 'Checking the feeds…' : '🔄 Check auto-fill now'}</button>
+      ${a && a.checkedAt ? `<span class="small-note">Checked ${esc(new Date(a.checkedAt).toLocaleString('en-IN'))}</span>` : ''}</div>
+    ${a && a.error ? `<div class="small-note" style="color:var(--danger)">${esc(a.error)}</div>` : ''}
+    <div class="table-wrap"><table class="table" id="mxAuto"><thead><tr><th>Metric</th><th>Uploaded “Now”</th><th>RIA AI read</th><th>Used in the report</th></tr></thead><tbody>
+      ${RIA_MX_AUTO.map(([k, label, rx, dec, unit])=>{
+        const u = upRow(k, rx), un = u && u.now != null ? u.now : null, x = a && a.rows ? a.rows[k] : null;
+        const read = !x ? '<span style="color:var(--muted)">Not checked yet</span>' : x.error ? `<span style="color:var(--muted)">Not available — ${esc(x.error)}</span>`
+          : `${esc(Number(x.value).toLocaleString('en-IN', {minimumFractionDigits: dec, maximumFractionDigits: dec}) + unit)} <span class="small-note">${esc(x.source || '')}${x.date ? ' · ' + esc(fmtDate(x.date)) : ''}</span>`;
+        const used = un != null ? 'Uploaded' : x && !x.error ? 'RIA AI (' + esc(String(x.source || '').split(' · ')[0]) + ')' : !x ? 'RIA AI, when the feed answers' : 'Not in uploaded macro sheet';
+        return `<tr><td>${esc(label)}</td><td>${un != null ? esc(String(un) + unit) + (u.nowDate ? ` <span class="small-note">${esc(fmtDate(u.nowDate))}</span>` : '') : '<span style="color:var(--muted)">empty</span>'}</td><td>${read}</td><td><b>${used}</b></td></tr>`;
+      }).join('')}
+    </tbody></table></div>`;
+}
 const RIA_MX_SHEETS = [
   ['about', 'About', 'Source and As-of date of the workbook'],
-  ['thennow', 'ThenNow', 'Then & Now table (Nifty P/E, P/B, credit, deposits, G-Sec, Brent, repo)'],
+  ['thennow', 'ThenNow', 'Then & Now table (Nifty P/E, P/B, credit, deposits, G-Sec, Brent, repo, US 10Y); empty “Now” values RIA AI can read are auto-filled'],
   ['mvm', 'MVM', 'Market Valuation Monitor series'],
   ['mvmprobability', 'MVM_Probability', 'Up-move probability curve'],
   ['mvmbands', 'MVM_Bands', 'Valuation bands → policy-valuation-matrix'],
@@ -67636,8 +67667,8 @@ async function riaMxUpload(file){
 /* the template: every sheet with its headers; only the suggested valuation bands are filled in (the firm edits them) */
 function riaMxTemplate(){
   const metrics = ['Nifty 50 Close', 'Nifty 50 P/E', 'Nifty 50 P/B', 'Implied ROE (settings only: Better when / Tolerance %)', 'Bank credit growth YoY %', 'Bank deposit growth YoY %',
-    'India 10Y G-Sec yield %', 'Brent crude futures USD/bbl', 'RBI policy repo rate %'];
-  const better = ['Neutral', 'Lower', 'Lower', 'Higher', 'Higher', 'Higher', 'Lower', 'Lower', 'Lower'];
+    'India 10Y G-Sec yield %', 'Brent crude futures USD/bbl', 'RBI policy repo rate %', 'US 10Y Treasury yield %'];
+  const better = ['Neutral', 'Lower', 'Lower', 'Higher', 'Higher', 'Higher', 'Lower', 'Lower', 'Lower', 'Lower'];
   return downloadXlsx([
     {name: 'About', rows: [['Field', 'Value'], ['Source', ''], ['As of', ''], ['Note', 'Dates as dd-mm-yyyy or Excel dates; percentages as numbers (12.5 = 12.5%). Leave a sheet out and RIA AI says “Not in uploaded macro sheet”.']]},
     {name: 'ThenNow', rows: [['Metric', 'Then date', 'Then value', 'Now date', 'Now value', 'Better when', 'Tolerance %']].concat(metrics.map((m, i)=>[m, '', '', '', '', better[i], '']))},
@@ -67659,7 +67690,7 @@ function renderSettingsMacro(){
   return `
     <div class="section-title" style="margin-top:0">Market Valuation & Macro Data (RIA AI)</div>
     <p style="color:var(--muted);font-size:13px;margin-top:0">RIA AI answers “market valuation”, “MVM”, “then and now macro”, “gold vs equity valuation”, “up market probability”, “index earnings growth”,
-      “US 10Y yield vs returns” and “alpha strategy comparison” from this workbook plus live Yahoo Finance series (Nifty 50, Brent, US 10Y, S&P 500, Nifty 500, USD/INR, gold ETF).
+      “US 10Y yield vs returns” and “alpha strategy comparison” from this workbook plus live series (Yahoo Finance: Nifty 50, Brent, US 10Y, S&P 500, Nifty 500, USD/INR, gold ETF; NSE: Nifty 50 P/E and P/B; RBI: repo rate).
       Every figure carries its As-of date and source; anything not in the workbook reads “Not in uploaded macro sheet” — nothing is estimated. The MVM valuation state is matched to the
       <b>policy-valuation-matrix</b> from the MVM_Bands sheet only. Kept on the server beside the data, never in git.</p>
     ${kpiCards([{label: 'MVM (latest)', value: last ? (last[1] > 0 ? '+' : '') + last[1] + '%' : '—'}, {label: 'Gold vs equity', value: gl ? (gl[1] > 0 ? '+' : '') + gl[1] + '%' : '—'},
@@ -67676,6 +67707,7 @@ function renderSettingsMacro(){
     ${(sh.thenNow || []).length ? `<div class="section-title">Then & Now (as uploaded)</div><div class="table-wrap"><table class="table" id="mxThenNow"><thead><tr><th>Metric</th><th>Then</th><th>Now</th><th>Better when</th></tr></thead><tbody>
       ${sh.thenNow.map(r=>`<tr><td>${esc(r.metric)}</td><td>${r.then ?? ''} <span class="small-note">${esc(r.thenDate ? fmtDate(r.thenDate) : '')}</span></td><td>${r.now ?? ''} <span class="small-note">${esc(r.nowDate ? fmtDate(r.nowDate) : '')}</span></td><td>${esc(r.better || '')}</td></tr>`).join('')}
     </tbody></table></div>` : ''}
+    ${riaMxAutoHtml(sh)}
     ${(sh.mvmBands || []).length ? `<div class="small-note" style="margin-top:8px">Valuation bands: ${esc(sh.mvmBands.map(b=>b.state + ' ' + (b.from == null ? '' : b.from + '%') + ' to ' + (b.to == null ? '' : b.to + '%')).join(' · '))}</div>` : ''}`;
 }
 

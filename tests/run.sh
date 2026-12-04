@@ -48,6 +48,7 @@ startsrv(){
       CRM_NAV_URL="http://127.0.0.1:$(($PORT + 311))/NAVAll.txt" \
       CRM_MFAPI_URL="http://127.0.0.1:$(($PORT + 311))" CRM_NSE_FIIDII_URL="http://127.0.0.1:$(($PORT + 311))/api/fiidiiTradeReact" \
       CRM_MARKET_URL="http://127.0.0.1:$(($PORT + 317))" \
+      CRM_NSE_INDICES_URL="http://127.0.0.1:$(($PORT + 317))/api/allIndices" CRM_RBI_URL="http://127.0.0.1:$(($PORT + 317))/rbi/" \
       CRM_MARKET_CACHE_SECONDS=0 \
       RIA_ENGINE_PORT=$(($PORT + 400)) RIA_ENGINE_TOKEN= \
       exec node server.js ) > "$WORK/server.log" 2>&1 &

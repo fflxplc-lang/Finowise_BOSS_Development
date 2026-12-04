@@ -5,7 +5,8 @@ Two sources, each labelled on every figure:
      data and sends it as `macro`): Then & Now snapshots, the Market Valuation Monitor (MVM) series, its up-probability
      curve and valuation bands, the gold relative-valuation series, the index earnings matrix and the US 10Y regimes.
   2. Live series Node reads from Yahoo Finance (cached): Nifty 50 and Brent quotes; monthly history of the US 10Y yield,
-     the S&P 500, the Nifty 500, USD/INR, a gold ETF and the Nifty 50.
+     the S&P 500, the Nifty 500, USD/INR, a gold ETF and the Nifty 50. Plus the Nifty 50 P/E and P/B from NSE and the
+     policy repo rate from RBI. These fill an empty "Now" in Then & Now (the upload always wins), each labelled.
 
 Nothing is estimated. A field the workbook does not have is shown as "Not in uploaded macro sheet"; a live series the
 feed did not give is shown as not available. Two calls, as for research: the first (no `quotes`) says which live
@@ -209,6 +210,7 @@ THEN_NOW = [  # key, label, better when, how the uploaded metric is recognised, 
     ('gsec', 'India 10Y G-Sec yield', 'lower', r'g\s*-?\s*sec|gilt|india.*10\s*y', 2, '%'),
     ('brent', 'Brent crude futures (USD/bbl)', 'lower', r'brent|crude', 2, ''),
     ('repo', 'RBI policy repo rate', 'lower', r'repo', 2, '%'),
+    ('us10y', 'US 10Y Treasury yield', 'lower', r'\bus\b.*10|10\s*-?\s*y.*\bus\b|treasury', 2, '%'),
 ]
 
 
@@ -233,6 +235,32 @@ def _better(v, default):
     return 'lower' if s.startswith('low') else 'higher' if s.startswith('high') else 'neutral' if s.startswith(('neu', 'none', '-')) else default
 
 
+def _auto(key, quotes):
+    """What BOSS read itself for a Then & Now row's "Now": (value, date, source) or None. Never estimated."""
+    q = quotes or {}
+    qk = {'nifty': 'MAC:NIFTY', 'brent': 'MAC:BRENT'}.get(key)
+    if qk:
+        d = q.get(qk) or {}
+        lq = d.get('quote') or {}
+        if lq.get('price') is None:
+            return None
+        return float(lq['price']), _d(str(lq.get('time') or '')[:10]), (d.get('source') or 'Yahoo Finance') + (' · last good fetch' if d.get('stale') else '')
+    vk = {'pe': ('MAC:NSEVAL', 'pe'), 'pb': ('MAC:NSEVAL', 'pb'), 'repo': ('MAC:REPO', 'repo')}.get(key)
+    if vk:
+        d = q.get(vk[0]) or {}
+        v = _f((d.get('value') or {}).get(vk[1]))
+        if v is None:
+            return None
+        return v, _d((d.get('value') or {}).get('date')) or _d(str(d.get('fetchedAt') or '')[:10]), (d.get('source') or '') + (' · last good fetch' if d.get('stale') else '')
+    if key == 'us10y':
+        d = q.get('MAC:TNX') or {}
+        pts = tnx(_series(d.get('series')))
+        if not pts:
+            return None
+        return pts[-1][1], pts[-1][0], (d.get('source') or 'Yahoo Finance') + ' · monthly close' + (' · last good fetch' if d.get('stale') else '')
+    return None
+
+
 def then_now(macro, quotes):
     up = (macro or {}).get('thenNow') or []
     got = {}
@@ -244,37 +272,41 @@ def then_now(macro, quotes):
             if re.search(rx, m, re.I) and not re.search(r'implied|roe', m, re.I):
                 if key == 'pe' and re.search(r'p\s*/?\s*b|book', m, re.I):
                     continue
+                if key == 'gsec' and re.search(r'\bus\b|treasury', m, re.I):
+                    continue
                 got[key] = r
                 break
     rows = []
     for key, label, better, rx, dec, unit in THEN_NOW:
         if key == 'roe':
-            pe, pb = got.get('pe') or {}, got.get('pb') or {}
-            t, n = implied_roe(_f(pb.get('then')), _f(pe.get('then'))), implied_roe(_f(pb.get('now')), _f(pe.get('now')))
-            # an "Implied ROE" row may set its tolerance or direction; its values are never used — it is always P/B ÷ P/E
-            cfg = next((r for r in up if re.search(r'implied|\broe\b', str(r.get('metric') or ''), re.I)), {})
-            tol = _f(cfg.get('tol'))
-            rows.append({'key': key, 'label': label, 'then': t, 'now': n, 'thenDate': _d(pe.get('thenDate')), 'nowDate': _d(pe.get('nowDate')),
-                         'arrow': arrow(t, n, _better(cfg.get('better'), 'higher'), TOL if tol is None else tol), 'dec': dec, 'unit': unit,
-                         'src': 'computed: P/B ÷ P/E' if t is not None or n is not None else None})
+            rows.append(None)            # P/B ÷ P/E, worked out below from the P/E and P/B rows as they end up
             continue
         r = got.get(key) or {}
         b = _better(r.get('better'), better)
         tol = _f(r.get('tol'))
         t, n = _f(r.get('then')), _f(r.get('now'))
         td, nd = _d(r.get('thenDate')), _d(r.get('nowDate'))
-        src = 'uploaded' if r else None
-        live = {'nifty': 'MAC:NIFTY', 'brent': 'MAC:BRENT'}.get(key)
-        lq = ((quotes or {}).get(live) or {}).get('quote') if live else None
+        src = 'uploaded' if n is not None or t is not None else None
         live_note = None
-        if lq and lq.get('price') is not None:
-            if n is None:
-                n, nd, src = float(lq['price']), _d(str(lq.get('time') or '')[:10]), 'live · Yahoo Finance'
+        a = _auto(key, quotes)
+        if a:
+            if n is None:            # the upload always wins; a figure BOSS read fills only an empty "Now"
+                n, nd, src = a[0], a[1], 'live · ' + a[2]
             else:
-                live_note = 'live %s on %s (Yahoo Finance)' % (_n(float(lq['price']), dec), day(_d(str(lq.get('time') or '')[:10])))
+                live_note = 'live %s%s on %s (%s)' % (_n(a[0], dec), unit, day(a[1]), a[2])
         rows.append({'key': key, 'label': label, 'then': t, 'now': n, 'thenDate': td, 'nowDate': nd, 'arrow': arrow(t, n, b, TOL if tol is None else tol),
                      'dec': dec, 'unit': unit, 'src': src, 'live': live_note, 'better': b})
-    return rows
+    by = {x['key']: x for x in rows if x}
+    pe, pb = by.get('pe') or {}, by.get('pb') or {}
+    t, n = implied_roe(pb.get('then'), pe.get('then')), implied_roe(pb.get('now'), pe.get('now'))
+    # an "Implied ROE" row may set its tolerance or direction; its values are never used — it is always P/B ÷ P/E
+    cfg = next((r for r in up if re.search(r'implied|\broe\b', str(r.get('metric') or ''), re.I)), {})
+    tol = _f(cfg.get('tol'))
+    live = any(str(x.get('src') or '').startswith('live') for x in (pe, pb) if n is not None)
+    roe = {'key': 'roe', 'label': next(l for k, l, *_ in THEN_NOW if k == 'roe'), 'then': t, 'now': n, 'thenDate': pe.get('thenDate'), 'nowDate': pe.get('nowDate'),
+           'arrow': arrow(t, n, _better(cfg.get('better'), 'higher'), TOL if tol is None else tol), 'dec': 1, 'unit': '%',
+           'src': ('computed: P/B ÷ P/E' + (' (live)' if live else '')) if t is not None or n is not None else None}
+    return [roe if x is None else x for x in rows]
 
 
 def _cell(v, dec, unit):
@@ -309,8 +341,12 @@ def then_now_lines(rows, macro):
     live = [r['label'] + ' — ' + r['live'] for r in rows if r.get('live')]
     if live:
         notes.append('Live today: ' + '; '.join(live) + '.')
-    if any(r['src'] and r['src'].startswith('live') for r in rows):
-        notes.append('(live) = not in the uploaded sheet; the latest quote from Yahoo Finance.')
+    auto = {}
+    for r in rows:
+        if r['src'] and r['src'].startswith('live'):
+            auto.setdefault(r['src'][len('live · '):], []).append(r['label'])
+    if auto:
+        notes.append('(live) = not in the uploaded sheet; read by BOSS itself — ' + '; '.join('%s: %s' % (', '.join(v), k) for k, v in auto.items()) + '.')
     return out + [''] + ['_%s_' % n for n in notes]
 
 
@@ -619,7 +655,8 @@ TITLES = {'thennow': '1 · Then & Now — Nifty 50 & India Macro', 'mvm': '2 · 
           'strategy': '7 · Strategy Spectrum — Alpha Consistency vs Magnitude'}
 
 LIVE = [('MAC:NIFTY', 'quote', '^NSEI'), ('MAC:BRENT', 'quote', 'BZ=F'), ('MAC:TNX', 'series', '^TNX'), ('MAC:SPX', 'series', '^GSPC'),
-        ('MAC:N500', 'series', '^CRSLDX'), ('MAC:USDINR', 'series', 'INR=X'), ('MAC:GOLDBEES', 'series', 'GOLDBEES.NS'), ('MAC:NIFTYM', 'series', '^NSEI')]
+        ('MAC:N500', 'series', '^CRSLDX'), ('MAC:USDINR', 'series', 'INR=X'), ('MAC:GOLDBEES', 'series', 'GOLDBEES.NS'), ('MAC:NIFTYM', 'series', '^NSEI'),
+        ('MAC:NSEVAL', 'value', 'NIFTY 50'), ('MAC:REPO', 'value', 'repo')]
 
 
 def need():
@@ -631,7 +668,7 @@ def _live(req, store):
     got, out = req.get('quotes') or {}, {}
     for key, kind, _ in LIVE:
         qd = got.get(key)
-        good = qd and (qd.get('quote') if kind == 'quote' else qd.get('series'))
+        good = qd and qd.get({'quote': 'quote', 'series': 'series'}.get(kind, 'value'))
         if good:
             out[key] = qd
             cache.put(store, 'macro', key, qd)
@@ -652,7 +689,12 @@ def sources_line(macro, live):
         parts.append('Macro sheet: %s' % NOT_IN.lower().replace('not in uploaded', 'none uploaded —') + ' (' + SETUP + ')')
     if live:
         t = max((str(v.get('fetchedAt') or '') for v in live.values()), default='')
-        parts.append('Live: Yahoo Finance%s%s' % ((' · fetched ' + day(_d(t[:10]))) if t else '', ' (some series from the last good fetch)' if any(v.get('stale') for v in live.values()) else ''))
+        names = []
+        for v in live.values():
+            n = v.get('source') or 'Yahoo Finance'
+            if n not in names:
+                names.append(n)
+        parts.append('Live: %s%s%s' % (', '.join(names), (' · fetched ' + day(_d(t[:10]))) if t else '', ' (some series from the last good fetch)' if any(v.get('stale') for v in live.values()) else ''))
     else:
         parts.append('Live: the feed did not answer')
     return 'Sources — ' + ' · '.join(parts)
