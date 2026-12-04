@@ -1258,6 +1258,68 @@ app.put('/api/ria/macro', checkApiKey, (req, res) => {
   res.json({ ok: true, meta: sheet.meta });
 });
 
+/* THE FIRM'S VALUE MATRIX WORKBOOK (04-12-2026)
+
+   Setup → Value Matrix Data: an administrator uploads, once a month, the
+   scheme-level data a client's Value Matrix review is built from — each
+   scheme's asset split, market-cap split, sector and theme weights, net
+   equity, quartiles, framework score and trailing / calendar-year returns,
+   with the firm's valuation framework (equity % and market-cap mix per risk
+   profile, sector / theme stance). Kept beside data.json (outside git;
+   deploys never touch it). Fund data only — nothing about a client: the
+   client's holdings stay in BOSS and are matched to it in the browser. */
+const VM_FILE = path.join(path.dirname(DB_FILE), 'value-matrix.json');
+function vmRead() { try { const j = JSON.parse(fs.readFileSync(VM_FILE, 'utf8')); return j && typeof j === 'object' ? j : null; } catch (e) { return null; } }
+const vmIsin = (v) => { const t = String(v || '').trim().toUpperCase(); return /^IN[A-Z0-9]{10}$/.test(t) ? t : ''; };
+const vmQ = (v) => { const m = String(v || '').trim().toUpperCase().match(/^Q?([1-4])$/); return m ? 'Q' + m[1] : ''; };
+function vmMap(o) {
+  const out = {};
+  if (!o || typeof o !== 'object') return out;
+  Object.keys(o).slice(0, 40).forEach(k => { const key = macroTxt(k, 40), n = macroNum(o[k]); if (key && n !== null) out[key] = n; });
+  return out;
+}
+function vmClean(b) {
+  const pct = (v) => { const n = macroNum(v); return n === null ? null : Math.max(-100, Math.min(200, n)); };
+  return {
+    schemes: (Array.isArray(b.schemes) ? b.schemes : []).slice(0, 5000).map(r => r && typeof r === 'object' ? {
+      name: macroTxt(r.name, 140), isin: vmIsin(r.isin), amc: macroTxt(r.amc, 80), category: macroTxt(r.category, 80), type: macroTxt(r.type, 40),
+      eq: pct(r.eq), feq: pct(r.feq), gold: pct(r.gold), invit: pct(r.invit), debt: pct(r.debt), large: pct(r.large), mid: pct(r.mid), small: pct(r.small),
+      netEq: pct(r.netEq), netEq24: pct(r.netEq24), q1: vmQ(r.q1), q3: vmQ(r.q3), q5: vmQ(r.q5),
+      score: (() => { const n = macroNum(r.score); return n === null ? null : Math.max(0, Math.min(10, n)); })(),
+      remarks: macroTxt(r.remarks, 60), comment: macroTxt(r.comment, 200) } : null).filter(r => r && r.name),
+    sectors: (Array.isArray(b.sectors) ? b.sectors : []).slice(0, 5000).map(r => r && typeof r === 'object' ? { scheme: macroTxt(r.scheme, 140), isin: vmIsin(r.isin), v: vmMap(r.v) } : null)
+      .filter(r => r && r.scheme && Object.keys(r.v).length),
+    themes: (Array.isArray(b.themes) ? b.themes : []).slice(0, 5000).map(r => r && typeof r === 'object' ? { scheme: macroTxt(r.scheme, 140), isin: vmIsin(r.isin), v: vmMap(r.v) } : null)
+      .filter(r => r && r.scheme && Object.keys(r.v).length),
+    returns: (Array.isArray(b.returns) ? b.returns : []).slice(0, 25000).map(r => r && typeof r === 'object' ? { scheme: macroTxt(r.scheme, 140), isin: vmIsin(r.isin), row: macroTxt(r.row, 40), v: vmMap(r.v) } : null)
+      .filter(r => r && r.scheme && Object.keys(r.v).length),
+    framework: (Array.isArray(b.framework) ? b.framework : []).slice(0, 500).map(r => r && typeof r === 'object' ? {
+      section: macroTxt(r.section, 40), item: macroTxt(r.item, 60), profile: macroTxt(r.profile, 40), value: macroNum(r.value), text: macroTxt(r.text, 20),
+      upper: macroNum(r.upper), lower: macroNum(r.lower) } : null).filter(r => r && r.section && r.item),
+  };
+}
+app.get('/api/ria/value-matrix', checkApiKey, (req, res) => {
+  if (!signedInUser(req)) return res.status(401).json({ error: 'not signed in' });
+  res.set('Cache-Control', 'no-store').json(vmRead() || { meta: null });
+});
+app.put('/api/ria/value-matrix', checkApiKey, (req, res) => {
+  const user = signedInUser(req);
+  if (!user || user.role !== 'admin') return res.status(403).json({ error: 'Only an admin can replace the Value Matrix workbook.' });
+  const b = req.body || {};
+  const sheet = vmClean(b);
+  const counts = { schemes: sheet.schemes.length, sectors: sheet.sectors.length, themes: sheet.themes.length, returns: sheet.returns.length, framework: sheet.framework.length };
+  if (!counts.schemes) return res.status(400).json({ error: 'The workbook has no Schemes sheet rows (Scheme Name with its asset / market-cap split). Nothing was replaced.' });
+  sheet.meta = { file: macroTxt(b.file || 'value matrix workbook', 160), source: macroTxt(b.source, 120), asOf: macroDate(b.asOf), uploadedAt: new Date().toISOString(),
+    uploadedBy: user.name || user.email || '', counts };
+  try {
+    fs.mkdirSync(path.dirname(VM_FILE), { recursive: true });
+    const tmp = VM_FILE + '.' + process.pid + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(sheet));
+    fs.renameSync(tmp, VM_FILE);
+  } catch (e) { return res.status(500).json({ error: 'The workbook could not be saved.' }); }
+  res.json({ ok: true, meta: sheet.meta });
+});
+
 // GET /api/storage/:key -> { key, value } | 404
 app.get('/api/storage/:key', checkApiKey, (req, res) => {
   const value = store[req.params.key];
