@@ -61594,7 +61594,16 @@ function riaDashIntent(q){
       'month','quarter','year','total','current','overall','firm']);
     riaDashPlatforms().forEach(p=>String(p).toLowerCase().split(/[^a-z0-9]+/).forEach(x=>{ if(x.length > 1) skip.add(x); }));
     const text = ' ' + t.toLowerCase().replace(/[^a-z0-9\u0900-\u097f]+/g, ' ') + ' ';
-    const named = bossClientsNamedIn(t).some(c=>riaNameWords(c).some(w=>w.length > 1 && !skip.has(w) && text.indexOf(' ' + w + ' ') >= 0));
+    /* Named means the whole name ("Anand Zzwath ka live AUM"), or its first word said as a client's
+       ("Anand ka live AUM", "Anand's SIP") — not one word of somebody's name that happens to be in
+       the sentence ("which platform contributes the highest share" against 3,000 names). */
+    const named = bossClientsNamedIn(t).some(c=>{
+      const ws = riaNameWords(c).filter(w=>w.length > 1);
+      if(!ws.length || !ws.some(w=>!skip.has(w))) return false;
+      if(ws.every(w=>text.indexOf(' ' + w + ' ') >= 0)) return true;
+      const f = ws[0];
+      return !skip.has(f) && new RegExp(' ' + f.replace(/[^a-z0-9]/g, '') + ' (ka|ki|ke|s|ji|sir|madam) ').test(text);
+    });
     if(named) return null;
   }
   return {cards};

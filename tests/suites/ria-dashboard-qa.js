@@ -25,6 +25,8 @@ const SEED = async () => {
   const a = mk('ZZ Qa Equity'), b = mk('ZZ Qa Debt'), c = mk('ZZ Qa Hybrid'), d = mk('ZZ Qa Other');
   /* A client whose name shares a word with a platform, as "Anand Wath" did with Anand Rathi. */
   const e = mk('Anand Zzwath');
+  /* Real books hold names made of everyday words; one word of a name in the sentence is not the client being asked about. */
+  mk('Share Zzkumar'); mk('Highest Zzlal'); mk('Amount Zzdevi');
   const tx = (cl, amount, productCategory, transactionType) => DB.transactions.push({id: uid('TXN'), clientId: cl.id, amount, status: 'Completed',
     transactionType: transactionType || 'Purchase', productCategory, platform: 'BSE StAR MF', createdAt: new Date().toISOString(), createdBy: currentUser});
   tx(a, 300000, 'Equity'); tx(b, 100000, 'Debt'); tx(c, 50000, 'Hybrid'); tx(d, 25000, 'PMS'); tx(e, 40000, 'Equity');
@@ -64,7 +66,7 @@ suite(async t => {
   const dash = a => { if(a.engine !== 'dashboard') throw new Error('not answered from the Dashboard (engine ' + a.engine + '):\n' + a.content.slice(0, 600)); };
   let k;
 
-  await t.step('seed a small book: five clients, three platform SIPs, one open and one completed DBT entry', async () => {
+  await t.step('seed a small book: eight clients (three named with everyday words), three platform SIPs, one open and one completed DBT entry', async () => {
     await t.eval(SEED);
     await fresh();
     k = await card();
@@ -147,7 +149,7 @@ suite(async t => {
 
   await t.step('a named client, a report, opening the Dashboard and a process question are not taken over', async () => {
     const out = [];
-    for(const q of ['Anand Zzwath ka live AUM kitna hai', 'Live AUM branch-wise report in excel', 'dashboard kholo', 'nominee update kaise kare', 'what is the total firm AUM?']){
+    for(const q of ['Anand Zzwath ka live AUM kitna hai', 'Share Zzkumar ka live SIP kitna hai', 'Highest ka live AUM', 'Live AUM branch-wise report in excel', 'dashboard kholo', 'nominee update kaise kare', 'what is the total firm AUM?']){
       await fresh();
       const a = await ask(q);
       if(a.engine === 'dashboard' || a.engine === 'glossary') throw new Error('"' + q + '" was answered from the ' + a.engine + ':\n' + a.content.slice(0, 300));
