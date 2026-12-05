@@ -61567,14 +61567,153 @@ function aiCopy(i){
 const RIA_DASH_CARDS = {
   aum:        /\blive\s+aum\b|\baum\b.{0,60}\b(equity|debt|hybrid|others?|products?|platforms?|category|categories|dashboard)\b|\b(equity|debt|hybrid|others?|product|platform)\s+aum\b/i,
   sip:        /\blive\s+sips?\b|\bsips?\b.{0,60}\b(platforms?|dashboard)\b|\bplatforms?\b.{0,60}\bsips?\b/i,
-  clients:    /\bnumber\s+of\s+clients\b|\b(no\.?|number|count)\s+of\s+clients\b.{0,40}\bdashboard\b|\bclients?\s+(hold|holds|holding|have|having)\s+(equity|debt|hybrid|others?)\b|\b(equity|debt|hybrid|others?)\s+clients\b/i,
-  pipeline:   /\bbusiness\s+in\s+(the\s+)?pipeline\b|\bpipeline\b.{0,30}\bdbt\b|\bdbt\b.{0,30}\bpipeline\b/i,
+  clients:    /\bnumber\s+of\s+clients\b|\b(no\.?|number|count)\s+of\s+clients\b.{0,40}\bdashboard\b|\bclients?\s+(hold|holds|holding|have|having)\s+(equity|debt|hybrid|others?)\b|\b(equity|debt|hybrid|others?)\s+clients\b|\bclients?\b.{0,40}\b(each|per|by|every)\s+product(\s+categor\w*)?\b|\bproduct\s+categor\w*\b.{0,40}\bclients\b|\bhow\s+many\s+clients\b.{0,40}\b(in\s+total|total|overall|altogether|across)\b|\btotal\s+(number\s+of\s+)?clients\b.{0,40}\b(active|boss)\b/i,
+  pipeline:   /\bbusiness\s+in\s+(the\s+)?pipeline\b|\bpipeline\b.{0,30}\bdbt\b|\bdbt\b.{0,30}\bpipeline\b|\bbusiness\b.{0,40}\bpipeline\b|\bpipeline\b.{0,60}\b(lump\s*sum|sip|insurance|product|type)\b/i,
   growth:     /\bgrowth\s*(%|percent|percentage)|\bmonth\s+on\s+month\b|\bquarter\s+on\s+quarter\b|\byear\s+on\s+year\b|\b(qoq|yoy)\b/i,
-  revenue:    /\brevenue\b.{0,60}\b(dashboard|admin|commission|rate\s+card)\b|\b(dashboard|admin|our|firm'?s?|hamara|hamari|humara|humari)\b.{0,40}\brevenue\b|^\s*(what\s+is\s+)?(the\s+)?(current\s+|total\s+)?revenue\s*\??\s*$/i,
+  revenue:    /\brevenue\b.{0,60}\b(dashboard|admin|commission|rate\s+card|generated|earned|transactions?\s+recorded|in\s+boss|from\s+(the\s+)?transactions?)\b|\b(company|firm)\s+(has\s+|have\s+)?(generated|earned)\b.{0,30}\brevenue\b|\b(dashboard|admin|our|firm'?s?|hamara|hamari|humara|humari)\b.{0,40}\brevenue\b|^\s*(what\s+is\s+)?(the\s+)?(current\s+|total\s+)?revenue\s*\??\s*$/i,
   compliance: /\bcompliance\s*(%|percent|percentage|score|rate)|\boverall\s+compliance\b|\bcompliance\b.{0,60}\bdashboard\b|\bdashboard\b.{0,60}\bcompliance\b/i,
 };
 const RIA_DASH_ALL = /\bdashboard\s+(summary|overview|figures|numbers|cards|snapshot)\b|\b(summary|overview|figures|numbers)\s+(of|on|from)\s+(the\s+)?(admin\s+)?dashboard\b|\bdashboard\s+(par|pe|mein|me)\s+(kya|kitna)\b/i;
 const RIA_DASH_NOT = /\b(report|excel|xlsx|csv|pdf|download|chart|graph|pie|plot|branch[- ]?wise|rm[- ]?wise|list\s+of)\b/i;
+/* ---- The modules' own summary cards (QA report 05-12-2026) ----
+   FQ / ISEQ / CIF forms, DWT, DST, DBT, Execution Tracker, Transaction Tracker, the compliance rules per client
+   (nominee, email, risk rating) and the book's portfolio value: each counted exactly as its own page counts it,
+   over the same records the page shows this account. A count question only; "how do I…" stays with the SOPs. */
+const RIA_MOD_COUNT = /\bhow\s+(many|much)\b|\bkitn[eai]\b|\bkitna\b|\bcount\b|\bnumber\s+of\b|\bstatus\b|\bsent\b|\breturned\b|\bsubmitted\b|\bcompleted\b|\bpending\b|\bplanned\b|\bmissed\b|\bsummary\b|\btotal\b|\bcurrently\b|\brecorded\b|\bwhich\b|\bpercent(age)?\b|%|\bvalue\b|\bkya\s+(hai|status)\b|\bshow\b|\bsplit\b|\bbreak\s*-?\s*down\b|\bdikha\w*\b|\bbatao\b/i;
+const RIA_MOD_PROCESS = /\bhow\s+(to|do\s+(i|we|you)|can|should|does)\b|\bkaise\b|\bprocess\b|\bsteps?\b|\bsop\b|\bprocedure\b|\bguide\b|\bwhat\s+is\s+(an?\s+|the\s+)?(fq|iseq|cif|dwt|dst|dbt)\b/i;
+const RIA_MOD_CARDS = {
+  fq:     /\bfq\b|\bfinancial\s+quotient\b/i,
+  iseq:   /\biseq\b|\binvestor\s+suitability\b/i,
+  cif:    /\bcif\b|\bclient\s+information\s+forms?\b/i,
+  dwt:    /\bdwt\b|\bdaily\s+work(ing)?\s+tracker\b/i,
+  dst:    /\bdst\b|\bdaily\s+service\s+tracker\b|\bservice\s+tasks?\b/i,
+  dbt:    /\bdbt\b|\bdaily\s+business\s+tracker\b|\bbusiness\b.{0,40}\bpipeline\b|\bpipeline\b.{0,40}\bbusiness\b|\bbusiness\s+logged\b/i,
+  alloc:  /\bexecution\s+tracker\b|\b(asset\s+)?allocations?\b.{0,60}\b(draft|accepted|awaiting|with\s+(the\s+)?client|client\s+query|created|prepared|status)\b/i,
+  txn:    /\btransaction\s+tracker\b|\btransactions?\b.{0,60}\b(recorded|goal\s+mapped|placed|allotted|not\s+started|stage)\b|\bgoal\s+mapped\b|\btotal\s+transaction\s+value\b/i,
+  rules:  /\b(nominee|nomination)s?\b.{0,60}\b(registered|registration|pending|recorded|missing|on\s+record)\b|\bemail(\s+address(es)?|\s+ids?)?\b.{0,60}\b(recorded|missing|on\s+record|captured)\b|\brisk\s+ratings?\b/i,
+  portfolio: /\b(total\s+)?portfolio\s+value\b|\btotal\s+invested\b|\binvested\s+amount\b|\b(overall|total)\s+(gain|loss|returns?)\b|\bgain\s+or\s+loss\b/i,
+};
+function riaModCards(q){
+  const t = String(q || '');
+  if(RIA_MOD_PROCESS.test(t) || !RIA_MOD_COUNT.test(t)) return [];
+  let ids = Object.keys(RIA_MOD_CARDS).filter(k=>RIA_MOD_CARDS[k].test(t));
+  /* a branch or a client named in a portfolio question is that scope's portfolio analysis, not the book's */
+  if(ids.includes('portfolio') && typeof riaBranchInQuestion === 'function' && riaBranchInQuestion(t)) ids = ids.filter(k=>k !== 'portfolio');
+  /* the Execution Tracker's allocations, not the firm's model allocation */
+  if(ids.includes('alloc') && !/\bhow\s+many\b|\bkitn[eai]\b|\bcount\b|\bnumber\s+of\b|\bexecution\s+tracker\b|\bstatus\b/i.test(t)) ids = ids.filter(k=>k !== 'alloc');
+  return ids;
+}
+function riaModWall(label){ return '**' + label + '**\nYour account cannot open this module, so RIA AI does not read its figures out either.'; }
+function riaModSection(id, q){
+  const n = riaDashCount;
+  if(id === 'fq' || id === 'iseq' || id === 'cif'){
+    const mod = FORM_MODULES.find(m=>m.cat === id.toUpperCase());
+    if(!mod) return '';
+    if(!can(mod.perm, 'view')) return riaModWall(mod.label);
+    const all = visibleRecords(formModuleRows(mod.cat), r=>r.owner, r=>r.branch);
+    const returned = all.filter(r=>r.answeredAt), opened = all.filter(r=>!r.answeredAt && r.openedAt);
+    const scores = returned.map(r=>Number(r.score)).filter(x=>!isNaN(x));
+    const avg = scores.length ? Math.round(scores.reduce((a,b)=>a+b,0) / scores.length * 10) / 10 : null;
+    const out = ['**' + mod.label + '** — as the ' + mod.label + ' page counts them', '', '| Card | Count |', '|---|---:|',
+      '| Sent or filled | ' + n(all.length) + ' |', '| Returned | ' + n(returned.length) + ' |', '| Opened, not returned | ' + n(opened.length) + ' |'];
+    if(mod.scored) out.push('| Average score | ' + (avg === null ? '—' : avg) + ' |');
+    else out.push('| Not opened yet | ' + n(all.length - returned.length - opened.length) + ' |');
+    if(mod.scored){
+      const bands = {}; returned.forEach(r=>{ const k = r.category || 'Not Categorized'; bands[k] = (bands[k] || 0) + 1; });
+      if(Object.keys(bands).length) out.push('', (id === 'iseq' ? 'Risk profile' : 'Bracket') + ' of those returned: ' + Object.keys(bands).map(k=>k + ' ' + n(bands[k])).join(' · ') + '.');
+    }
+    if(!all.length) out.push('', '_None has been sent or filled yet._');
+    return out.join('\n');
+  }
+  if(id === 'dwt'){
+    if(!can('DST','view') && !can('Meetings','view')) return riaModWall('DWT — Daily Working Tracker');
+    const st = dwtState(), dates = weekDates(st.weekStart), blocks = dwtBlocks(st.userId, dates);
+    const g = dwtGridConfig();
+    const done = blocks.filter(b=>b.status === 'Completed').length;
+    const missed = blocks.filter(b=>{ const s0 = b.plannedStart ? timeToMin(b.plannedStart) : null;
+      return dwtIsMissed(Object.assign({}, b, s0 == null ? {} : {_startMin: s0, _dur: b.durationMin || g.slot})); }).length;
+    const planMin = blocks.reduce((m, b)=>m + (b.plannedStart ? (b.durationMin || 0) : 0), 0);
+    const actMin = blocks.filter(b=>b.status === 'Completed').reduce((m, b)=>{
+      if(b.actualStart && b.actualEnd){ const d = timeToMin(b.actualEnd) - timeToMin(b.actualStart); if(d > 0) return m + d; }
+      return m + (b.plannedStart ? (b.durationMin || 0) : 0); }, 0);
+    const h = m => (Math.round(m / 6) / 10) + ' h';
+    const who = (DB.team.find(x=>x.id === st.userId) || {}).name || 'you';
+    return ['**DWT — Daily Working Tracker**, ' + who + ', week of ' + fmtDate(dates[0]) + ' to ' + fmtDate(dates[6]), '', '| Card | Value |', '|---|---:|',
+      '| Planned | ' + n(blocks.length) + ' |', '| Done | ' + n(done) + ' |', '| Missed | ' + n(missed) + ' |', '| Planned time | ' + h(planMin) + ' |', '| Done time | ' + h(actMin) + ' |',
+      '', '_The DWT is a person’s week: this is the week and the person the planner is set to, as its summary line shows._'].join('\n');
+  }
+  if(id === 'dst'){
+    const base = dstVisible(DB.tasks.filter(t=>!t.deletedAt && !t.parentTaskId)), credit = dstCompletedCredit();
+    const k = x => base.filter(t=>dstKpiMatch(t, x, credit)).length;
+    return ['**DST — Daily Service Tracker**', '', '| Card | Tasks |', '|---|---:|', '| Total | ' + n(base.length) + ' |', '| Pending | ' + n(k('pending')) + ' |',
+      '| In Progress | ' + n(k('progress')) + ' |', '| Completed | ' + n(k('completed')) + ' |', '| Cancelled | ' + n(k('cancelled')) + ' |', '| Overdue | ' + n(k('overdue')) + ' |',
+      '| Reassigned | ' + n(k('reassigned')) + ' |'].join('\n');
+  }
+  if(id === 'dbt'){
+    if(!can('Business','view')) return riaModWall('DBT — Daily Business Tracker');
+    const num = v => Number(String(v || '0').replace(/[^0-9.-]/g, '')) || 0;
+    const all = visibleBusiness(), live = all.filter(e=>!businessIsDeclined(e));
+    const total = live.reduce((x,e)=>x + num(e.amount), 0), done = live.filter(e=>e.status === 'Completed').reduce((x,e)=>x + num(e.amount), 0);
+    const pipe = live.filter(e=>e.status !== 'Completed').reduce((x,e)=>x + num(e.amount), 0);
+    const month = new Date().toISOString().slice(0, 7), mrows = live.filter(e=>((e.loggedDate || e.createdAt) || '').slice(0, 7) === month);
+    const proj = mrows.reduce((x,e)=>x + num(e.amount), 0), act = mrows.filter(e=>e.status === 'Completed').reduce((x,e)=>x + num(e.amount), 0);
+    const mname = new Date(month + '-01T00:00:00').toLocaleDateString('en-IN', {month:'long', year:'numeric'});
+    const out = ['**DBT — Daily Business Tracker**', '', '| Card | Value |', '|---|---:|', '| Total business logged | ' + money(total) + ' |', '| Completed | ' + money(done) + ' |',
+      '| Pipeline (not yet completed) | ' + money(pipe) + ' |', '| ' + mname + ': projected | ' + money(proj) + ' |', '| ' + mname + ': actual | ' + money(act) + ' |',
+      '| ' + mname + ': achievement | ' + (proj ? Math.round(act / proj * 100) + '%' : '—') + ' |'];
+    const declined = all.length - live.length;
+    out.push('', '_' + n(live.length) + ' entr' + (live.length === 1 ? 'y' : 'ies') + ' counted' + (declined ? '; ' + n(declined) + ' declined, left out of every figure' : '') + '._');
+    return out.join('\n');
+  }
+  if(id === 'alloc'){
+    if(!can('Recommendations','view')) return riaModWall('Execution Tracker');
+    const all = visibleFor(allocBusinessOnly(DB.recommendations.filter(r=>!r.deletedAt)), ALLOC_OWNER_FIELDS);
+    const c = st => all.filter(r=>r.status === st).length;
+    return ['**Execution Tracker** — asset allocations prepared', '', '| Card | Allocations |', '|---|---:|', '| Total | ' + n(all.length) + ' |', '| Draft | ' + n(c('Draft')) + ' |',
+      '| Awaiting Internal | ' + n(c('Pending Internal Approval')) + ' |', '| With Client | ' + n(c('Sent to Client')) + ' |', '| Accepted | ' + n(c('Client Accepted')) + ' |',
+      '| Client Query | ' + n(c('Client Query')) + ' |'].join('\n');
+  }
+  if(id === 'txn'){
+    if(!can('Transactions','view')) return riaModWall('Transaction Tracker');
+    const all = visibleFor(DB.transactions.filter(t=>!t.deletedAt), TXN_OWNER_FIELDS), leaves = txnBusinessOnly(all);
+    const total = leaves.reduce((x,t)=>x + numVal(t.amount), 0);
+    const out = ['**Transaction Tracker**', '', '| Card | Value |', '|---|---:|', '| Total value | ' + money(total) + ' |', '| Transactions recorded | ' + n(leaves.length) + ' |']
+      .concat(TXN_STAGES.map(st=>'| ' + st.label + ' | ' + n(leaves.filter(t=>txnStage(t) === st.id).length) + ' |'));
+    if(leaves.length && (leaves.length <= 10 || /\bwhich\b|\bwho\b|\bscheme\b|\bdetails?\b|\bclients?\b/i.test(String(q || '')))){
+      const rows = leaves.slice().sort((a,b)=>numVal(b.amount) - numVal(a.amount)).slice(0, 10);
+      out.push('', '| Client | Scheme | Amount | Type | Category | Goal | Stage |', '|---|---|---:|---|---|---|---|',
+        ...rows.map(t=>'| ' + [txnWhoName(t) || '—', txnSchemeLabel(t) || '—', money(numVal(t.amount)), t.transactionType || '—', t.productCategory || '—',
+          t.goalId ? (goalNameOf(t.goalId) || '—') : '—', txnStageAt(t).label].map(x=>String(x).replace(/\|/g, '/')).join(' | ') + ' |'));
+      if(leaves.length > rows.length) out.push('', '_The ' + rows.length + ' largest of ' + n(leaves.length) + '; the Transaction Tracker lists them all._');
+    }
+    return out.join('\n');
+  }
+  if(id === 'rules'){
+    const w = dashWidget('compliance');
+    if(!w || !dashMaySee(w)) return '**Client data on record**\nThe Compliance card is not on your Dashboard, so RIA AI does not read its rules out either.';
+    const k = dashCtx().comp, t = String(q || '');
+    const want = [[/\bnomin/i, /nominee/i], [/\bemail/i, /email/i], [/\brisk\s+rating/i, /risk\s+rating/i]].filter(([a])=>a.test(t)).map(([, b])=>b);
+    const rules = (k.rules || []).filter(r=>!want.length || want.some(rx=>rx.test(r.label)));
+    if(!rules.length) return '**Client data on record**\nNo such rule is configured for the Projects tracker (Setup → Projects → Auto-reflect Rules).';
+    const out = ['**Client data on record** — from the Compliance card’s rules', '', '| Rule | On record | Not yet | % on record |', '|---|---:|---:|---:|',
+      ...rules.map(r=>'| ' + r.label + ' | ' + n(r.ok) + ' | ' + n(r.of - r.ok) + ' | ' + r.pct + '% |')];
+    if(rules.some(r=>/risk\s+rating/i.test(r.label)))
+      out.push('', '_Risk rating is the ISEQ category on the client record. A risk profile typed or imported on the client is a separate field, so its counts can differ._');
+    out.push('', '_Measured across ' + n(k.clients || 0) + ' client' + (k.clients === 1 ? '' : 's') + ', the same base as the Dashboard’s Compliance %._');
+    return out.join('\n');
+  }
+  if(id === 'portfolio'){
+    if(!can('CMS','view')) return riaModWall('Portfolio value');
+    const clients = (typeof analyticsRecords === 'function' ? analyticsRecords('clients') : null) || [];
+    const pos = [].concat(...clients.map(riaPositions));
+    const total = pos.reduce((x,p)=>x + p.current, 0), inv = pos.reduce((x,p)=>x + p.invested, 0), g = total - inv;
+    return ['**Portfolio — visible book (' + n(clients.length) + ' client' + (clients.length === 1 ? '' : 's') + ')**', '', '| Figure | Value |', '|---|---:|',
+      '| Portfolio value | ' + money(total) + ' |', '| Invested amount | ' + money(inv) + ' |', '| Gain / loss | ' + money(g) + ' |',
+      '| Gain / loss % | ' + (inv ? (g >= 0 ? '+' : '') + Math.round(g / inv * 1000) / 10 + '%' : '—') + ' |',
+      '', '_Summed over every holding in the book, as RIA AI’s portfolio analysis does. Where a holding has no cost on record its invested amount counts as nil, which lifts the gain %. Live AUM on the Dashboard is a separate card._'].join('\n');
+  }
+  return '';
+}
 function riaDashPlatforms(){
   try { return [...new Set(dashCtx().book.map(r=>String(r.platform||'').trim()).filter(Boolean))]; } catch(e){ return []; }
 }
@@ -61584,6 +61723,11 @@ function riaDashIntent(q){
   if(typeof DASHBOARD_WIDGETS === 'undefined' || typeof dashCtx !== 'function') return null;
   let cards = Object.keys(RIA_DASH_CARDS).filter(k=>RIA_DASH_CARDS[k].test(t));
   if(!cards.length && RIA_DASH_ALL.test(t)) cards = ['aum','sip','clients','pipeline','growth','revenue','compliance'];
+  const mods = riaModCards(t);
+  /* DBT's own cards come first; the Dashboard's pipeline card then splits what is open by type */
+  if(mods.includes('dbt') && !cards.includes('pipeline')) cards.push('pipeline');
+  if(mods.includes('portfolio')) cards = cards.filter(k=>k !== 'aum');
+  cards = mods.map(k=>'mod:' + k).concat(cards);
   if(!cards.length) return null;
   /* A client named in the question is that client's question — but a platform's
      name ("Finowise", "Anand Rathi") is not a client's, nor are the card's own words:
@@ -61591,7 +61735,9 @@ function riaDashIntent(q){
   if(typeof bossClientsNamedIn === 'function'){
     const skip = new Set(['live','aum','sip','sips','number','client','clients','business','pipeline','dbt','growth','revenue','compliance',
       'dashboard','admin','equity','debt','hybrid','other','others','product','products','platform','platforms','lumpsum','insurance',
-      'month','quarter','year','total','current','overall','firm']);
+      'month','quarter','year','total','current','overall','firm','fq','iseq','cif','dwt','dst','forms','form','assessment','assessments','tracker',
+      'execution','allocation','allocations','asset','transaction','transactions','scheme','amount','goal','mapped','nominee','email','address','risk','rating',
+      'portfolio','value','invested','gain','loss','service','tasks','task','daily','working','activities','draft','status','kyc','mandate','company','boss']);
     riaDashPlatforms().forEach(p=>String(p).toLowerCase().split(/[^a-z0-9]+/).forEach(x=>{ if(x.length > 1) skip.add(x); }));
     const text = ' ' + t.toLowerCase().replace(/[^a-z0-9\u0900-\u097f]+/g, ' ') + ' ';
     /* Named means the whole name ("Anand Zzwath ka live AUM"), or its first word said as a client's
@@ -61659,6 +61805,10 @@ function riaDashSection(id, c, q){
     out.push('', '_Product counts the clients who hold one: a client holding Equity and Debt is one client under each, so the products add up to more than the total._');
     const uniq = typeof riaConsolidate === 'function' ? riaConsolidate(c.clients.slice()).length : n;
     if(uniq !== n) out.push('_The Dashboard counts client records (' + riaDashCount(n) + '). RIA AI’s client lists count each investor once, merging records filed under the same person, which is ' + riaDashCount(uniq) + '._');
+    if(/\bactive\b/i.test(String(q || ''))){
+      const withAum = new Set(c.aumRows.filter(r=>r.aum > 0).map(r=>r.clientId || r.id)).size, withSip = new Set(c.sipRows.filter(r=>r.sip > 0).map(r=>r.clientId || r.id)).size;
+      out.push('', 'Active: a client record carries no active / inactive flag in BOSS, so no “active clients” count is worked out. What the records do show: **' + riaDashCount(withAum) + '** client' + (withAum === 1 ? '' : 's') + ' with Live AUM and **' + riaDashCount(withSip) + '** with a live SIP.');
+    }
     return out.join('\n');
   }
   if(id === 'pipeline'){
@@ -61699,11 +61849,16 @@ function riaDashSection(id, c, q){
 }
 function riaDashAnswer(intent, q){
   const c = dashCtx();
-  const parts = intent.cards.map(id=>riaDashSection(id, c, q)).filter(Boolean);
+  const parts = intent.cards.map(id=>/^mod:/.test(id) ? riaModSection(id.slice(4), q) : riaDashSection(id, c, q)).filter(Boolean);
   const scope = (typeof isAdmin === 'function' && isAdmin()) ? 'the whole firm' : 'the records your account can see';
-  const content = parts.join('\n\n') + '\n\n_Read from the Dashboard’s own cards, over ' + scope + ', just now._';
+  const fromMods = intent.cards.some(id=>/^mod:/.test(id));
+  const content = parts.join('\n\n') + '\n\n_Read from ' + (fromMods ? 'each module’s own summary cards' : 'the Dashboard’s own cards') + ', over ' + scope + ', just now._';
+  const MOD_VIEW = {fq: ['fqtests', 'FQ Assessments'], iseq: ['iseqforms', 'ISEQ Forms'], cif: ['cifforms', 'CIF Forms'], dwt: ['dwt', 'DWT'], dst: ['dst', 'DST'], dbt: ['business', 'DBT'],
+    alloc: ['recommendations', 'Execution Tracker'], txn: ['transactions', 'Transaction Tracker']};
+  const opens = intent.cards.filter(id=>/^mod:/.test(id) && MOD_VIEW[id.slice(4)]).map(id=>MOD_VIEW[id.slice(4)])
+    .filter(v=>typeof bossPages !== 'function' || bossPages().indexOf(v[0]) >= 0).slice(0, 3).map(v=>({label:'↗ Open ' + v[1], act:{t:'screen', view:v[0]}}));
   ai.turns.push({role:'assistant', content, engine:'dashboard',
-    actions:[{label:'📊 Open the Dashboard', act:{t:'screen', view:'dashboard'}}, {label:'☰ Main Menu', act:{t:'menu'}}]});
+    actions: opens.concat([{label:'📊 Open the Dashboard', act:{t:'screen', view:'dashboard'}}, {label:'☰ Main Menu', act:{t:'menu'}}])});
   return {};
 }
 
