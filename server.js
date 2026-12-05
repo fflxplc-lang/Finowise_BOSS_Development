@@ -3525,6 +3525,46 @@ app.post('/api/ria/value-matrix/auto', checkApiKey, async (req, res) => {
   });
   res.set('Cache-Control', 'no-store').json({ ok: true, source: 'AMFI NAVAll · mfapi.in', fetchedAt: list.fetchedAt, results });
 });
+/* VALUE MATRIX PERFORMANCE (05-12-2026): the Client Review's "Portfolio Returns" back-test and "Key Ratios", worked out
+   from AMFI NAV history and the Nifty 500 index (vm-perf.js). In: scheme names / ISINs with today's percentage weights —
+   never a rupee value or anything about the client. The risk-free rate is the firm's (Framework sheet) when the page
+   sends one, else the RBI policy repo rate read live, else Sharpe / Sortino / Treynor are left out. */
+const { vmPerformance } = require('./vm-perf');
+const VM_BENCH = { symbol: '^CRSLDX', label: 'Nifty 500 (price index)', source: MARKET_SOURCE + ' · monthly close' };
+app.post('/api/ria/value-matrix/perf', checkApiKey, async (req, res) => {
+  if (!signedInUser(req)) return res.status(401).json({ error: 'not signed in' });
+  const body = req.body || {};
+  const items = (Array.isArray(body.items) ? body.items : []).slice(0, 60)
+    .map((q) => ({ name: macroTxt(q && q.name, 140), isin: vmIsin(q && q.isin), weight: Math.max(0, Math.min(100, Number(q && q.weight) || 0)) })).filter((q) => (q.name || q.isin) && q.weight > 0);
+  if (!items.length) return res.status(400).json({ error: 'no scheme with a weight' });
+  let list;
+  try { list = await navList(); } catch (e) {
+    return res.set('Cache-Control', 'no-store').json({ ok: false, message: e && e.name === 'TimeoutError' ? 'AMFI did not answer in time' : 'the AMFI NAV list could not be read' });
+  }
+  const got = await riaPool(items, 4, async (q) => {
+    const hit = navMatch(list, q);
+    if (!hit) return { q, error: 'not found in AMFI’s NAV list' };
+    try { const h = await mfHistoryFull(hit.code); return { q, code: hit.code, nav: h.all.map((x) => [mfDateMs(x[0]), parseFloat(x[1])]) }; }
+    catch (e) { return { q, code: hit.code, error: 'NAV history could not be read' }; }
+  });
+  let bench = [], benchError = '';
+  try { bench = (await marketSeries(VM_BENCH.symbol)).map((p) => [Date.parse(p[0] + 'T00:00:00Z'), p[1]]).filter((p) => isFinite(p[0])); if (!bench.length) benchError = 'no history'; }
+  catch (e) { benchError = String(e && e.message || 'did not answer').slice(0, 80); }
+  let rf = Number(body.rf), rfSource = 'Framework sheet (Risk-free rate %)';
+  if (!(body.rf !== '' && body.rf != null && isFinite(rf) && rf >= 0 && rf < 20)) {
+    rf = null; rfSource = '';
+    try { const r = await rbiRepoRate(); rf = r.value.repo; rfSource = 'RBI policy repo rate (live, ' + r.value.date + ')'; } catch (e) { rfSource = 'not available (no Risk-free rate % in the Framework sheet and RBI could not be read)'; }
+  }
+  const ok = got.filter((g) => g.nav && g.nav.length);
+  const p = vmPerformance(ok.map((g) => ({ weight: g.q.weight, nav: g.nav })), bench, rf);
+  const byKey = new Map(ok.map((g, i) => [g, p.schemes[i]]));
+  res.set('Cache-Control', 'no-store').json({
+    ok: true, source: 'AMFI NAV history (mfapi.in) · ' + VM_BENCH.label + ', ' + VM_BENCH.source,
+    bench: Object.assign({ label: VM_BENCH.label, source: VM_BENCH.source }, benchError ? { error: benchError } : {}, p.bench || {}),
+    rf: { value: rf, source: rfSource }, ratioWindow: p.ratioWindow || null, portfolio: p.portfolio,
+    schemes: got.map((g) => ({ name: g.q.name, isin: g.q.isin, weight: g.q.weight, code: g.code || '', error: g.error || '', ratios: byKey.get(g) || null })),
+  });
+});
 async function riaFund(names) {
   const list = await navList();
   let hit = null;

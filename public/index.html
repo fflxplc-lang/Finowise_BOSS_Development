@@ -65133,7 +65133,7 @@ function analyticsLineSvg(xs, series, fmt, title, opts){
   const all = [].concat(...series.map(s=>s.points)), max = Math.max(1, ...all) * 1.04, min = opts.area ? Math.min(...all) * 0.9 : 0;
   const x = i => L + (W - L - R) * (xs[i] - xs[0]) / Math.max(1, xs[xs.length-1] - xs[0]);
   const y = v => T + (H - T - B) * (1 - (v - min) / (max - min || 1));
-  const xl = typeof opts.xLabel === 'function' ? opts.xLabel : (v => v ? v + 'Y' : 'Now');
+  const xl = typeof opts.xLabel === 'function' ? opts.xLabel : Array.isArray(opts.xLabel) ? (v => opts.xLabel[v] != null ? opts.xLabel[v] : '') : (v => v ? v + 'Y' : 'Now');
   const grid = [0, 0.25, 0.5, 0.75, 1].map(f=>{ const v = min + (max - min) * f; return `<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" stroke-dasharray="3 3"/>
     <text x="${L-6}" y="${y(v)+4}" text-anchor="end" font-size="9.5" style="fill:var(--muted)">${esc(fmt==='money' ? riaCompact(v) : riaFmt(v, fmt))}</text>`; }).join('');
   const path = s => s.points.map((v,i)=>(i ? 'L ' : 'M ') + x(i).toFixed(1) + ' ' + y(v).toFixed(1)).join(' ');
@@ -68061,6 +68061,7 @@ function riaVmFrameworkRows(){
   RIA_VM_THEMES.forEach(th=>fw.push(['Theme Stance', th, '', '', '', '']));
   fw.push(['Setting', 'Stance threshold pp', '', 2, '', '']);
   fw.push(['Setting', 'Single AMC limit %', '', 40, '', '']);
+  fw.push(['Setting', 'Risk-free rate %', '', '', '', '']);
   return fw;
 }
 const RIA_VM_FW_HEAD = ['Section', 'Item', 'Risk Profile', 'Value', 'Upper tolerance', 'Lower tolerance'];
@@ -68157,7 +68158,8 @@ const RIA_VM_AUTO_ROWS = [
   ['Scheme returns (1M – 15Y, since launch, CYTD, calendar years)', 'Computed from AMFI NAV history (mfapi.in) for any scheme the Returns sheet leaves out'],
   ['AMC, SEBI category, MF type', 'Scheme master in BOSS, else AMFI’s scheme list, else BOSS’s name rules'],
   ['Quartiles', 'Firm quartile sheet in BOSS (calendar years) beside any uploaded 1Y / 3Y / 5Y quartiles'],
-  ['Benchmark, category average, rank', 'Upload only — not in AMFI’s feed'],
+  ['Portfolio back-test (CAGR, growth multiple, ₹100 chart) and key ratios (3Y: Sharpe, Sortino, beta, capture …)', 'Computed from AMFI NAV history and the Nifty 500 price index (Yahoo Finance); risk-free rate from the Framework sheet’s “Risk-free rate %”, else the RBI repo rate'],
+  ['Benchmark, category average, rank, no. of schemes in category', 'Upload only — not in AMFI’s feed (Returns sheet rows: Benchmark, Category Average, Rank, No. of Schemes in Category)'],
   ['Asset split, market cap, net equity, sectors, themes', 'Upload only — no data vendor connected (Value Research / Morningstar / ACE MF can be added later)'],
   ['Valuation framework', 'Upload only — firm policy (Framework sheet)']];
 async function riaVmAutoCheck(){
@@ -68274,6 +68276,44 @@ async function riaVmAutoFetch(items){
   out.status = status;
   return out;
 }
+/* The Client Review's back-test and key ratios (05-12-2026), worked out on the server from AMFI NAV history and the Nifty 500
+   index. Only scheme names, ISINs and today's percentage weights are sent — no rupee value, nothing about the client. The
+   risk-free rate is the Framework sheet's "Risk-free rate %" setting when there is one (else the server reads RBI's repo rate). */
+const riaVmPerfCache = new Map();
+function riaVmRiskFree(vm){
+  const f = ((vm && vm.sheet && vm.sheet.framework) || []).find(x=>/setting/i.test(x.section) && /risk\s*-?\s*free/i.test(x.item));
+  return f && f.value != null && f.value >= 0 && f.value < 20 ? f.value : null;
+}
+async function riaVmPerfFetch(x, vm){
+  const rows = x.rows.filter(r=>!r.sleeve && r.pct > 0).slice(0, 60);
+  if(!rows.length) return null;
+  const items = rows.map(r=>({name: r.p.scheme, isin: riaVmIsin(r.p.isin), weight: Math.round(r.pct * 100) / 100})), rf = riaVmRiskFree(vm);
+  const key = JSON.stringify([items, rf]), hit = riaVmPerfCache.get(key);
+  if(hit && Date.now() - hit.at < 30 * 60000) return hit.v;
+  let v;
+  try {
+    const r = await fetch('/api/ria/value-matrix/perf', {method: 'POST', headers: Object.assign({'Content-Type': 'application/json'}, apiHeaders()), credentials: 'same-origin',
+      body: JSON.stringify({items, rf})});
+    v = r.ok ? await r.json() : {ok: false, message: 'the server answered ' + r.status};
+  } catch(e){ v = {ok: false, message: 'AMFI could not be read'}; }
+  if(v && v.ok) (v.schemes || []).forEach((sc, i)=>{ const r = rows[i]; if(r) sc.label = r.s ? r.s.name : r.name; });
+  if(v && v.ok) riaVmPerfCache.set(key, {at: Date.now(), v});
+  return v;
+}
+const riaVmMon = k => { const m = String(k || '').match(/^(\d{4})-(\d{2})/); return m ? ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][+m[2] - 1] + ' ' + m[1] : ''; };
+/* the rebased-100 line, one point a quarter (and the last), labelled once a year */
+function riaVmPerfLine(pf){
+  const c = pf && pf.chart; if(!c || !c.port || c.port.length < 3) return null;
+  const n = c.port.length, idx = []; for(let i = 0; i < n; i += 3) idx.push(i); if(idx[idx.length - 1] !== n - 1) idx.push(n - 1);
+  const labels = idx.map((i, j)=>j % 4 === 0 || j === idx.length - 1 ? riaVmMon(c.labels[i]).replace(/^(\w{3}) \d\d(\d\d)$/, '$1-$2') : '');
+  const series = [{name: 'Portfolio (back-test)', points: idx.map(i=>c.port[i])}];
+  if(c.bench) series.push({name: 'Nifty 500 (price index)', points: idx.map(i=>c.bench[i])});
+  return {xs: idx.map((_, j)=>j), labels, series};
+}
+const RIA_VM_RATIO_COLS = [['mean', 'Mean return', '%'], ['sd', 'Std deviation', '%'], ['sharpe', 'Sharpe', ''], ['sortino', 'Sortino', ''], ['treynor', 'Treynor', ''], ['info', 'Information ratio', ''],
+  ['beta', 'Beta', ''], ['upCapture', 'Up capture', '%'], ['downCapture', 'Down capture', '%'], ['captureRatio', 'Capture ratio', '%']];
+const riaVmRatio = (o, k, u) => !o || o[k] == null ? '–' : u === '%' ? riaVmP2(o[k]) : Number(o[k]).toFixed(2);
+const RIA_VM_BACKTEST_NOTE = 'The back-test applies the current percentage-wise allocation of schemes retrospectively over the last five years (rebalanced to the same weights each month) to give a reference view of how the portfolio would have performed across market phases. Where a scheme was not available for the whole period (a recent launch), its allocation is shared out among the remaining schemes in proportion for those months. Stamp duty, levies and similar charges are ignored and all values are pre-tax. Actual returns differ with inflows / outflows, changes in allocation, rebalancing and costs. For illustration only — not investment advice; past performance may or may not be sustained in future.';
 /* the BOSS scheme master's row for a holding: by ISIN, else by name without plan / option words */
 function riaVmMaster(name, isin){
   const list = (DB.schemes || []).filter(x=>x && !x.deletedAt && x.schemeName);
@@ -68386,7 +68426,8 @@ function riaVmCompute(c, vm, auto){
     ['Returns', tally(r=>r.retSrc ? r.retSrc + (r.retSrc === RIA_VM_SRC.nav && r.au && r.au.asOf ? ' (as on ' + fmtDate(r.au.asOf) + ')' : '') : 'Not available') + '; benchmark, category average and rank: uploaded only'],
     ['Quartiles', tally(r=>r.s && (r.s.q1 || r.s.q3 || r.s.q5) ? 'Uploaded (1Y / 3Y / 5Y)' : null) + (rows.some(r=>r.fq) ? (rows.some(r=>r.s && (r.s.q1 || r.s.q3 || r.s.q5)) ? ' · ' : '') + rows.filter(r=>r.fq).length + ' from the firm quartile sheet (calendar years)' : '') || 'not available'],
     ['Asset / market cap / sectors / themes', mTotal ? matched.length + ' scheme' + (matched.length > 1 ? 's' : '') + ' uploaded' + (riaVmVendorFill() ? '' : '; no data vendor connected') : 'Not in the uploaded Value Matrix sheet; no data vendor connected'],
-    ['Valuation framework', fw.length ? 'Uploaded (Framework sheet)' : 'Not in the uploaded Value Matrix sheet']];
+    ['Valuation framework', fw.length ? 'Uploaded (Framework sheet)' : 'Not in the uploaded Value Matrix sheet'],
+    ['Portfolio back-test, key ratios', 'Computed from AMFI NAV history (mfapi.in) and the Nifty 500 price index (Yahoo Finance); risk-free rate from the Framework sheet, else the RBI repo rate']];
   const amcs = group('amc'), known = rows.filter(r=>!r.sleeve && r.src.amc !== '—'), kTotal = known.reduce((x, r)=>x + r.value, 0);
   const topAmc = kTotal ? [...known.reduce((m, r)=>m.set(r.amc, (m.get(r.amc) || 0) + r.value), new Map()).entries()]
     .map(([label, value])=>({label, pct: value / total * 100})).sort((a, b)=>b.pct - a.pct)[0] : null;
@@ -68453,6 +68494,7 @@ async function riaVmAnswer(intent){
   const c = intent.client;
   riaSetActiveClient(c);
   const x = riaVmCompute(c, vm, await riaVmAutoFetch(riaVmAutoItems(c)));
+  if(x.total && x.sleeves.length < x.rows.length) x.perf = await riaVmPerfFetch(x, vm);
   if(!x.total){
     ai.turns.push({role: 'assistant', engine: 'valuematrix', content: clientDisplayName(c) + ' has no holding with a current value in BOSS, so there is no portfolio to review.', actions: acts,
       clients: [{id: c.id, name: clientDisplayName(c)}]});
@@ -68491,13 +68533,27 @@ async function riaVmAnswer(intent){
   if(x.tilt){ L.push('\n**3. Sectoral tilt**\n\n| Theme | Existing | Broader | Stance | Framework | Comment |\n|---|---:|---:|---|---|---|');
     x.tilt.forEach(t=>L.push('| ' + t.theme + ' | ' + riaVmP(t.ex) + ' | ' + riaVmP(t.br) + ' | ' + t.st + ' | ' + (t.fw || '–') + ' | ' + t.comment + ' |')); }
   else L.push('\n**3. Sectoral tilt** — not in the uploaded Value Matrix sheet (needs the Themes sheet with its Broader Market row).');
-  if(x.returns && x.returns.some(r=>r.port != null)) L.push('\n**Portfolio returns (weighted by today’s allocation):** ' + x.returns.map(r=>r.per + ' ' + riaVmP2(r.port)).join(' · ')
+  const pf = x.perf && x.perf.ok ? x.perf.portfolio : null, pb = x.perf && x.perf.ok ? x.perf.bench || {} : {};
+  if(pf){
+    const per = ['1Y', '3Y', '5Y'].filter(k=>pf.periods[k] != null);
+    L.push('\n**Portfolio returns** (back-test of today’s allocation, ' + riaVmMon(pf.from) + ' – ' + riaVmMon(pf.to) + '): CAGR **' + riaVmP2(pf.cagr) + '** · growth multiple **' + Number(pf.multiple).toFixed(2) + 'x**'
+      + (per.length ? ' · ' + per.map(k=>k + ' ' + riaVmP2(pf.periods[k])).join(' · ') : '')
+      + (pb.periods && per.some(k=>pb.periods[k] != null) ? ' — Nifty 500 (price index) ' + per.map(k=>k + ' ' + riaVmP2(pb.periods[k])).join(' · ') : '')
+      + (x.returns && x.returns.some(r=>r.comp != null) ? ' — composite benchmark (uploaded) ' + x.returns.filter(r=>r.comp != null).map(r=>r.per + ' ' + riaVmP2(r.comp)).join(' · ') : '') + '.');
+    if(pf.ratios) L.push('**Key ratios (last 3 years, monthly):** mean return ' + riaVmRatio(pf.ratios, 'mean', '%') + ' · std deviation ' + riaVmRatio(pf.ratios, 'sd', '%')
+      + (pf.ratios.sharpe != null ? ' · Sharpe ' + riaVmRatio(pf.ratios, 'sharpe') : '') + (pf.ratios.beta != null ? ' · beta ' + riaVmRatio(pf.ratios, 'beta') : '')
+      + (pf.ratios.upCapture != null ? ' · up / down capture ' + riaVmRatio(pf.ratios, 'upCapture', '%') + ' / ' + riaVmRatio(pf.ratios, 'downCapture', '%') : '')
+      + ' — against the Nifty 500; risk-free rate: ' + (x.perf.rf && x.perf.rf.value != null ? riaVmP2(x.perf.rf.value) + ' (' + x.perf.rf.source + ')' : x.perf.rf ? x.perf.rf.source : 'not available') + '. Every scheme’s ratios are in the PDF.');
+  } else if(x.returns && x.returns.some(r=>r.port != null)) L.push('\n**Portfolio returns (weighted by today’s allocation):** ' + x.returns.map(r=>r.per + ' ' + riaVmP2(r.port)).join(' · ')
     + (x.returns.some(r=>r.broad != null) ? ' — broader benchmark ' + x.returns.map(r=>r.per + ' ' + riaVmP2(r.broad)).join(' · ') : ''));
+  if(x.perf && !x.perf.ok) L.push('\n_The back-test and key ratios are unavailable just now (' + (x.perf.message || 'AMFI could not be read') + ')._');
   if(x.obs.length) L.push('\n**Review observations**\n' + x.obs.map(o=>'- ' + o).join('\n'));
   L.push('\n**Data sources:** ' + x.sources.map(r=>r[0] + ' — ' + r[1]).join('; ') + '.');
   L.push('\n_' + (x.sheetUp ? 'The PDF carries every section: category and AMC split, scheme-wise asset and market-cap break-up, sectors vs the broader market, quartiles and returns. '
     : 'The PDF carries the summary, category and AMC split, quartiles, returns and the data sources. ') + RIA_GOVERNANCE + '_');
-  ai.turns.push({role: 'assistant', engine: 'valuematrix', content: riaActionWords(L.join('\n')), vm: {clientId: c.id},
+  const ln = riaVmPerfLine(pf);
+  const charts = ln ? [{kind: 'line', module: 'valuematrix', title: 'Portfolio growth — rebased to ₹100', sub: 'Back-test of today’s allocation; illustrative', fmt: 'num', xs: ln.xs, series: ln.series, xLabel: ln.labels}] : [];
+  ai.turns.push({role: 'assistant', engine: 'valuematrix', content: riaActionWords(L.join('\n')), vm: {clientId: c.id}, charts,
     actions: [{label: '📄 Value Matrix report (PDF)', act: {t: 'vmpdf'}}].concat(acts), clients: [{id: c.id, name: clientDisplayName(c)}]});
   return {};
 }
@@ -68581,9 +68637,25 @@ function riaVmPdfBlocks(x){
   b.push({t: 'h3', text: 'Important points to remember while reviewing the portfolio'});
   RIA_VM_POINTS.forEach(p=>b.push({t: 'bullet', text: p}));
   /* 6. Returns */
-  b.push({t: 'band', text: 'Portfolio returns', sub: 'Each scheme’s trailing return (uploaded, else computed from AMFI NAV) weighted by today’s allocation; benchmarks as uploaded. Up to 1 year absolute, beyond it CAGR. Pre-tax, illustrative.'});
+  const pf = x.perf && x.perf.ok ? x.perf.portfolio : null, pb = x.perf && x.perf.ok ? x.perf.bench || {} : {};
+  b.push({t: 'band', text: 'Portfolio returns', sub: pf ? 'Back-test of today’s allocation over the last five years, from AMFI NAV history; broader market: Nifty 500 (price index, Yahoo Finance) unless uploaded; composite benchmark as uploaded. Pre-tax, illustrative.'
+    : 'Each scheme’s trailing return (uploaded, else computed from AMFI NAV) weighted by today’s allocation; benchmarks as uploaded. Up to 1 year absolute, beyond it CAGR. Pre-tax, illustrative.'});
+  if(pf){
+    b.push({t: 'cards', per: 3, valueSize: 15, items: [{label: 'CAGR', value: riaVmP2(pf.cagr), note: riaVmMon(pf.from) + ' – ' + riaVmMon(pf.to) + ' (' + pf.months + ' months)', accent: C.teal},
+      {label: 'Growth multiple', value: Number(pf.multiple).toFixed(2) + 'x', note: '₹100 grew to ₹' + Math.round(pf.multiple * 100)},
+      {label: 'Schemes with NAV history', value: riaVmP(pf.cover), note: 'average share of the allocation each month'}]});
+    const ln = riaVmPerfLine(pf);
+    if(ln) b.push({t: 'lines', h: 170, xs: ln.xs, xLabels: ln.labels, fromZero: false, callouts: true, fmtY: v => String(Math.round(v)), series: ln.series});
+    const per = ['1Y', '3Y', '5Y'];
+    const broadRow = x.returns && x.returns.some(r=>r.broad != null) ? ['Broader benchmark (uploaded)'].concat(per.map(k=>{ const r = x.returns.find(z=>z.per === k); return r && r.broad != null ? riaVmP2(r.broad) : '–'; }))
+      : ['Broader benchmark — Nifty 500 (price index)'].concat(per.map(k=>pb.periods && pb.periods[k] != null ? riaVmP2(pb.periods[k]) : '–'));
+    b.push({t: 'table', cols: [{label: 'Returns', w: 2, bold: true}].concat(per.map(k=>({label: k.replace('Y', ' Year'), w: 1}))),
+      rows: [['Portfolio growth (back-test)'].concat(per.map(k=>pf.periods[k] == null ? '–' : riaVmP2(pf.periods[k]))), broadRow,
+        ['Composite benchmark'].concat(per.map(k=>{ const r = (x.returns || []).find(z=>z.per === k); return r && r.comp != null ? riaVmP2(r.comp) : 'Not uploaded'; }))]});
+    b.push({t: 'p', size: 8, gray: true, text: RIA_VM_BACKTEST_NOTE});
+  }
   if(x.returns && x.returns.some(r=>r.port != null)){
-    b.push({t: 'table', cols: [{label: 'Returns', w: 1.6, bold: true}].concat(x.returns.map(r=>({label: r.per.replace('Y', ' Year'), w: 1}))),
+    if(!pf) b.push({t: 'table', cols: [{label: 'Returns', w: 1.6, bold: true}].concat(x.returns.map(r=>({label: r.per.replace('Y', ' Year'), w: 1}))),
       rows: [['Portfolio (weighted)'].concat(x.returns.map(r=>riaVmP2(r.port))), ['Share of value covered'].concat(x.returns.map(r=>r.port == null ? '–' : riaVmP(r.cover))),
         ['Broader benchmark'].concat(x.returns.map(r=>r.broad == null ? 'Not uploaded' : riaVmP2(r.broad))), ['Composite benchmark'].concat(x.returns.map(r=>r.comp == null ? 'Not uploaded' : riaVmP2(r.comp)))]});
     x.trailing.slice(0, 8).forEach(tr=>{
@@ -68599,6 +68671,21 @@ function riaVmPdfBlocks(x){
     });
     b.push({t: 'p', size: 8, gray: true, text: 'Past performance may or may not be sustained in future and is not a guarantee of future returns. The weighted figure applies today’s allocation to each scheme’s trailing return; actual returns differ with the timing of inflows and outflows, rebalancing and costs.'});
   } else b.push(none('No return is available: the schemes are not in the Returns sheet and AMFI’s NAV history could not be matched or read.'));
+  /* 7. Key ratios — the last 36 months of monthly returns, against the Nifty 500 */
+  if(x.perf && x.perf.ok){
+    const sc = (x.perf.schemes || []).filter(r=>r.ratios), pr = pf && pf.ratios, br = pb.ratios, w = x.perf.ratioWindow;
+    b.push({t: 'band', text: 'Key ratios (last 3 years)', sub: 'Monthly returns from AMFI NAV history' + (w ? ', ' + riaVmMon(w.from) + ' – ' + riaVmMon(w.to) : '') + ', against the Nifty 500 (price index, Yahoo Finance). Mean return and deviation annualised. Risk-free rate: '
+      + (x.perf.rf && x.perf.rf.value != null ? riaVmP2(x.perf.rf.value) + ' — ' + x.perf.rf.source : (x.perf.rf && x.perf.rf.source) || 'not available') + '.'});
+    if(sc.length || pr){
+      const cols = [{label: 'Scheme', w: 2.1, bold: true}].concat(RIA_VM_RATIO_COLS.map(c=>({label: c[1], w: 0.72})));
+      const rows = sc.slice(0, 14).map(r=>[riaPdfClean(r.label || r.name)].concat(RIA_VM_RATIO_COLS.map(c=>riaVmRatio(r.ratios, c[0], c[2]))));
+      if(pr) rows.push(['Portfolio (today’s allocation)'].concat(RIA_VM_RATIO_COLS.map(c=>riaVmRatio(pr, c[0], c[2]))));
+      if(br) rows.push(['Nifty 500 (price index)'].concat(RIA_VM_RATIO_COLS.map(c=>riaVmRatio(br, c[0], c[2]))));
+      b.push({t: 'table', size: 6.8, cols, rows});
+      const short = (x.perf.schemes || []).filter(r=>!r.ratios);
+      if(short.length) b.push({t: 'p', size: 8, gray: true, text: 'Not shown: ' + short.map(r=>riaPdfClean(r.label || r.name) + ' (' + (r.error || 'less than 3 years of NAV history') + ')').join('; ') + '. Category average and rank are not in AMFI’s feed.'});
+    } else b.push(none('No scheme has three years of NAV history with the index alongside, so the key ratios cannot be worked out — nothing is estimated.'));
+  }
   /* where each figure came from */
   b.push({t: 'band', text: 'Data sources', sub: 'An uploaded value always wins; what BOSS fills itself is labelled.'});
   b.push({t: 'table', cols: [{label: 'Figures', w: 1.3, bold: true}, {label: 'Source', w: 3}], rows: x.sources.map(r=>[r[0], riaPdfClean(r[1])])});
@@ -68612,6 +68699,7 @@ async function riaVmPdf(ti){
   const c = riaPersonById(id); if(!c || !bossCanSeeClient(c)) return null;
   const vm = await riaVmLoad();
   const x = riaVmCompute(c, vm, await riaVmAutoFetch(riaVmAutoItems(c)));
+  x.perf = await riaVmPerfFetch(x, vm);
   const file = 'Value_Matrix_' + String(x.name || 'Client').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '') + '_' + new Date().toISOString().slice(0, 10) + '.pdf';
   const blocks = riaVmPdfBlocks(x);
   downloadPdf(blocks, file, {title: 'Finowise · Freedom LifeX — Value Matrix Portfolio Review', footer: RIA_PDF_FOOT});

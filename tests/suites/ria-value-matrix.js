@@ -30,6 +30,8 @@
         value matrix" stays out, a portfolio review still goes to its own
         report.
      5. the PDF: every section, house cover, disclaimer, approval note.
+    5c. the back-test and key ratios from NAV history (fake Yahoo Nifty 500
+        and RBI on BASE+317): chat line, ₹100 chart, PDF ratios table.
      6. no order words; an empty workbook is refused and the saved one kept.
 
    Synthetic data only (ZZ names). */
@@ -59,6 +61,18 @@ const data = http.createServer((req, res) => {
   const m = u.pathname.match(/^\/mf\/(\d+)$/);
   if(m && MFAPI[m[1]]){ res.setHeader('Content-Type', 'application/json'); return res.end(JSON.stringify({meta: {scheme_code: m[1], fund_house: 'ZZ meta house'}, data: MFAPI[m[1]], status: 'SUCCESS'})); }
   res.statusCode = 404; res.end('{}');
+});
+/* Yahoo's Nifty 500 (monthly closes with a swing, so beta and capture have something to measure) and RBI's home page, on
+   the port run.sh points CRM_MARKET_URL / CRM_RBI_URL at — for the back-test and key ratios (05-12-2026) */
+const MKT_PORT = Number(process.env.BOSS_PORT || 3000) + 317;
+const N500 = (() => { const t = [], c = []; for(let y = 2012, m = 0, i = 0; y < 2026 || (y === 2026 && m <= 10); m++, i++){ if(m === 12){ m = 0; y++; }
+  t.push(Math.floor(Date.UTC(y, m, 1) / 1000)); c.push(Math.round(5000 * Math.pow(1.009, i) * (1 + 0.04 * Math.sin(i * 1.3)) * 100) / 100); } return {t, c}; })();
+const mkt = http.createServer((req, res) => {
+  const u = new URL(req.url, 'http://x');
+  if(u.pathname === '/rbi/'){ res.setHeader('Content-Type', 'text/html'); return res.end('<html><body><table><tr><td>Policy Repo Rate</td><td>: 5.25%</td></tr></table></body></html>'); }
+  if(decodeURIComponent(u.pathname) === '/v8/finance/chart/^CRSLDX'){ res.setHeader('Content-Type', 'application/json');
+    return res.end(JSON.stringify({chart: {result: [{meta: {symbol: '^CRSLDX', regularMarketPrice: N500.c[N500.c.length - 1]}, timestamp: N500.t, indicators: {quote: [{close: N500.c}]}}], error: null}})); }
+  res.statusCode = 404; res.end('{"chart":{"result":null}}');
 });
 const {suite} = require('../lib/harness');
 const {xlsxBook} = require('../lib/xlsx-write');
@@ -130,6 +144,8 @@ suite(async t => {
   let cid;
 
   await new Promise(r => data.listen(DATA_PORT, '127.0.0.1', r));
+  await new Promise(r => mkt.listen(MKT_PORT, '127.0.0.1', r));
+  mkt.unref();
   data.unref();   // the fake feed never keeps the suite's process alive
   await t.home();
   await t.step('seed: an Aggressive ZZ client with three holdings (one by ISIN, one by name only, one not in the sheet)', async () => {
@@ -147,7 +163,8 @@ suite(async t => {
     /* category and type from AMFI's own headings */
     has(a, '| Parag Parikh Flexi Cap Fund - Regular Plan - Growth | Equity | Flexi Cap |');
     /* 15% and 10% a year, half each: 1Y ≈ 12.5%, 3Y and 5Y the same */
-    if(!/\*\*Portfolio returns \(weighted by today’s allocation\):\*\* 1Y 12\.(4|5)\d% · 3Y 12\.50% · 5Y 12\.50%/.test(a.content)) throw new Error('returns: ' + a.content.slice(0, 2500));
+    // 50 / 50 of NAVs growing 15% and 10% a year, rebalanced monthly: about 12.5% a year whichever window
+    if(!/\*\*Portfolio returns\*\* \(back-test of today’s allocation, Nov 2021 – Nov 2026\): CAGR \*\*12\.(4|5)\d%\*\* · growth multiple \*\*1\.80x\*\* · 1Y 12\.[3-5]\d% · 3Y 12\.[3-5]\d% · 5Y 12\.[3-5]\d%/.test(a.content)) throw new Error('returns: ' + a.content.slice(0, 2500));
     has(a, 'Returns — Computed from AMFI NAV (as on 28 Nov 2026): 2;'); has(a, 'Category / MF type / AMC — AMFI scheme list: 2;'); has(a, 'Quartiles — 1 from the firm quartile sheet (calendar years)');
     has(a, 'Asset / market cap / sectors / themes — Not in the uploaded Value Matrix sheet; no data vendor connected');
     if(/Market cap \(equity\)|Look-through|Asset allocation \(look-through\)/.test(a.content)) throw new Error('a look-through figure without the workbook');
@@ -173,7 +190,7 @@ suite(async t => {
     const names = tpl.sheets.map(s => s.name).join();
     if(names !== 'About,Schemes,Sectors,Themes,Returns,Framework' || tpl.name !== 'Value_Matrix_Data_Template.xlsx') throw new Error(names);
     const f = tpl.sheets.find(s => s.name === 'Framework').rows;
-    if(f.length !== 1 + 5 + 15 + 5 + 3 + 10 + 2 || f.slice(1, 31).some(r => r[3] !== '')) throw new Error('framework template: ' + JSON.stringify(f.slice(0, 4)));
+    if(f.length !== 1 + 5 + 15 + 5 + 3 + 10 + 3 || f.slice(1, 31).some(r => r[3] !== '')) throw new Error('framework template: ' + JSON.stringify(f.slice(0, 4)));
     const r = await t.eval(async (bytes) => { const j = await riaVmUpload(new File([new Uint8Array(bytes)], 'ZZ value matrix.xlsx', {type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
       navigate('settings', 'valuematrix'); await new Promise(r => setTimeout(r, 200));
       return {meta: j && j.meta, msg: riaVm.msg, table: (document.getElementById('vmSheets') || {}).innerText || '', schemes: (document.getElementById('vmSchemes') || {}).innerText || ''}; }, Array.from(BOOK));
@@ -294,7 +311,7 @@ suite(async t => {
     const want = [/Value Matrix Portfolio Review/, /Zzvm Rameshwar/, /Risk profile: Aggressive/, /Review summary/, /Portfolio summary/, /Mutual fund category wise allocation/, /AMC wise allocation/,
       /Asset allocation and market cap break-up \(scheme wise\)/, /portfolio level/, /Macro-economic sector allocation/, /Portfolio market cap allocation/, /1\. Portfolio.s equity allocation review/,
       /2\. Portfolio.s market cap tilt review/, /3\. Portfolio.s sectoral tilt review/, /Subject to review/, /Scheme quartile ranking/, /Important points to remember/, /Portfolio returns/,
-      /Portfolio \(weighted\)/, /1\.94%/, /5\.16%/, /Returns . ZZ Flexicap Fund Regular Growth/, /TRAILING/, /Data sources/, /Disclaimer · Advisor approval/, /human advisor/, /Trim \/ Reduce/, /59\.5%/, /40\.5%/];
+      /Portfolio growth \(back-test\)/, /Broader benchmark \(uploaded\)/, /5\.16%/, /Returns . ZZ Flexicap Fund Regular Growth/, /TRAILING/, /Data sources/, /Disclaimer · Advisor approval/, /human advisor/, /Trim \/ Reduce/, /59\.5%/, /40\.5%/];
     const miss = want.filter(x => !x.test(r.text));
     if(!/^Value_Matrix_Zzvm_Rameshwar_\d{4}-\d{2}-\d{2}\.pdf$/.test(r.file) || r.types[0] !== 'cover' || r.pages < 4 || miss.length)
       throw new Error('missing ' + miss.join(' ') + ' ' + JSON.stringify({file: r.file, pages: r.pages, types: r.types}) + '\n' + r.text.slice(0, 1500));
@@ -312,6 +329,41 @@ suite(async t => {
     if(b.engine !== 'valuematrix' || !/## Value Matrix report — Zzvm Mixedbag/.test(b.content) || !/40\.0% of the value is a platform total with no scheme names \(Others\)/.test(b.content)
       || /Single AMC exposure above 40% \(Other /.test(b.content) || !b.actions.some(l => /PDF/.test(l))) throw new Error(b.content.slice(0, 2000));
     return 'sleeve-only: reason + upload steps, no PDF; mixed: report with the sleeve named';
+  });
+
+  await t.step('5c. the back-test and key ratios from NAV history: CAGR, growth multiple, ₹100 chart, 3-year ratios vs the Nifty 500, in chat and the PDF', async () => {
+    await fresh();
+    const a = await ask('value matrix report Zzvm Rameshwar');
+    const r = await t.eval(async () => {
+      const ti = ai.turns.map((x, i) => x.vm ? i : -1).filter(i => i >= 0).pop(), turn = ai.turns[ti];
+      const real = downloadPdf; let got = null;
+      downloadPdf = (blocks, file, opts) => { got = {blocks, raw: pdfRender(blocks, opts)}; };
+      try { await riaVmPdf(ti); } finally { downloadPdf = real; }
+      const text = (got.raw.match(/\((?:\\.|[^\\)])*\) Tj/g) || []).map(s => s.slice(1, -4).replace(/\\([0-7]{3})/g, (m, o) => String.fromCharCode(parseInt(o, 8))).replace(/\\(.)/g, '$1')).join(' ');
+      const ratios = got.blocks.find(b => b.t === 'table' && b.cols && b.cols[1] && b.cols[1].label === 'Mean return');
+      const perfReq = [...riaVmPerfCache.keys()].map(k => JSON.parse(k)).filter(k => k[0].some(x => /Unlisted/.test(x.name))).pop();
+      return {charts: (turn.charts || []).map(c => ({kind: c.kind, series: c.series.map(s => s.name + ':' + s.points.length), labels: c.xLabel.filter(Boolean)})),
+        svg: !!document.querySelector('.ai-msgs svg.ria-line, svg.ria-line'), lines: got.blocks.filter(b => b.t === 'lines').length,
+        ratios: ratios ? ratios.rows.map(x => x.slice(0, 8)) : null, text, perfReq};
+    });
+    // weights 70 / 30 / 10 of ₹1,10,000; the unlisted fund is not in AMFI, so the back-test runs on the other two (10% and 8% a year)
+    const m = a.content.match(/\*\*Portfolio returns\*\* \(back-test of today’s allocation, Nov 2021 – Nov 2026\): CAGR \*\*(\d+\.\d\d)%\*\* · growth multiple \*\*(\d\.\d\d)x\*\* · 1Y (\d+\.\d\d)% · 3Y (\d+\.\d\d)% · 5Y (\d+\.\d\d)% — Nifty 500 \(price index\) 1Y/);
+    if(!m || Math.abs(+m[1] - 9.44) > 0.1 || Math.abs(+m[2] - 1.57) > 0.02 || Math.abs(+m[3] - 9.44) > 0.15) throw new Error((m || []).join(' ') + '\n' + a.content.slice(0, 3000));
+    if(!/\*\*Key ratios \(last 3 years, monthly\):\*\* mean return \d+\.\d\d% · std deviation \d+\.\d\d% · Sharpe [-\d.]+ · beta [-\d.]+ · up \/ down capture/.test(a.content)
+      || !/risk-free rate: 5\.25% \(RBI policy repo rate \(live, \d{4}-\d\d-\d\d\)\)/.test(a.content)) throw new Error(a.content.slice(0, 3000));
+    // nothing about the client went to the server: names, ISINs and % weights only
+    const req = r.perfReq;
+    if(!req || JSON.stringify(req).match(/Zzvm|70000|30000|110000/) || req[0].map(x => x.weight).join() !== '63.64,27.27,9.09' || req[1] !== null) throw new Error(JSON.stringify(req));
+    if(r.charts.length !== 1 || r.charts[0].kind !== 'line' || r.charts[0].series.join() !== 'Portfolio (back-test):21,Nifty 500 (price index):21' || r.charts[0].labels.length < 5 || !r.svg)
+      throw new Error(JSON.stringify(r.charts) + ' svg ' + r.svg);
+    const names = (r.ratios || []).map(x => x[0]).join(' | ');
+    if(r.lines !== 1 || !r.ratios || r.ratios.length !== 4 || !/^ZZ Flexicap.* \| ZZ Large & Mid.* \| Portfolio \(today’s allocation\) \| Nifty 500 \(price index\)$/.test(names)
+      || r.ratios[3][7] !== '1.00') throw new Error(JSON.stringify(r.ratios));
+    const want = [/Key ratios \(last 3 years\)/, /CAGR/, /Growth multiple/i, /Portfolio growth \(back-test\)/, /Broader benchmark \(uploaded\)/, /Composite benchmark/, /applies the current percentage-wise allocation/,
+      /Not shown: ZZ Unlisted Opportunities Fund \(not found in AMFI.?s NAV list\)/, /Risk-free rate: 5\.25%/];
+    const miss = want.filter(w => !w.test(r.text));
+    if(miss.length) throw new Error('PDF missing ' + miss.join(' ') + '\n' + r.text.slice(0, 3000));
+    return 'CAGR ' + m[1] + '%, ' + m[2] + 'x, chart 21 points × 2, ratios for 2 schemes + portfolio + index (beta 1.00), rf 5.25% from RBI; only names / ISINs / % weights sent';
   });
 
   await t.step('6. no order words in the chat answer; an empty workbook is refused and the saved one kept', async () => {
