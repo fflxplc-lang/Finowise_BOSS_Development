@@ -17,6 +17,7 @@
 const path = require('path');
 const {execFileSync} = require('child_process');
 const {suite} = require('../lib/harness');
+const login = require('../lib/login');
 
 const ROOT = path.join(__dirname, '..', '..');
 const USERS_DB = path.join(__dirname, '..', '.work', 'serial', 'users.db');
@@ -29,9 +30,7 @@ suite(async t => {
   /* A fresh browser, signed in through /login as this account. */
   const signInAs = async (email, password) => {
     const ctx = await browser.newContext(); const pg = await ctx.newPage();
-    await pg.goto(t.base + '/login', {waitUntil: 'domcontentloaded'});
-    await pg.fill('#email', email); await pg.fill('#password', password);
-    await Promise.all([pg.waitForNavigation({waitUntil: 'domcontentloaded'}), pg.click('button[type=submit]')]);
+    await login(pg, t.base, email, password);
     await pg.waitForFunction(() => document.getElementById('unlinkedSignIn') || (typeof currentUser !== 'undefined' && currentUser && document.querySelector('#content')), null, {timeout: 30000});
     await pg.waitForTimeout(400);
     const r = await pg.evaluate(() => ({unlinked: !!document.getElementById('unlinkedSignIn'), text: (document.getElementById('unlinkedSignIn') || {}).textContent || '',

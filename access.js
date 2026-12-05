@@ -84,8 +84,13 @@ function make(opts) {
   function memberOf(user) {
     if (!user) return null;
     const team = arr('team');
+    const want = String(user.email || '').trim().toLowerCase();
+    const live = team.filter((t) => t && !t.deletedAt);
+    /* The official (sign-in) address first; a personal address only when it is one person's (as the page binds). */
+    const personal = want ? live.filter((t) => String(t.personalEmail || '').trim().toLowerCase() === want) : [];
     return team.find((t) => t && t.id === user.member_id)
-      || team.find((t) => t && t.email && String(t.email).toLowerCase() === String(user.email || '').toLowerCase()) || null;
+      || (want && live.find((t) => String(t.email || '').trim().toLowerCase() === want))
+      || (personal.length === 1 ? personal[0] : null) || null;
   }
   function setting(key, def) {
     const s = obj('settings')[key];

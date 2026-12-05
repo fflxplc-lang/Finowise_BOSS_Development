@@ -20,6 +20,7 @@
        a member is refused the admin routes;
      · everything is still there after a reload. */
 const {suite} = require('../lib/harness');
+const login = require('../lib/login');
 const ready = require('../lib/ready');
 
 suite(async t => {
@@ -37,9 +38,7 @@ suite(async t => {
     const ctx = await t.page.context().browser().newContext();
     const page = await ctx.newPage();
     page.on('dialog', d => d.accept().catch(() => {}));
-    await page.goto(t.base + '/login', {waitUntil: 'domcontentloaded'});
-    await page.fill('#email', email); await page.fill('#password', PW);
-    await Promise.all([page.waitForNavigation({waitUntil: 'domcontentloaded'}), page.click('button[type=submit]')]);
+    await login(page, t.base, email, PW);
     await ready(page); await page.waitForTimeout(600);
     return {ctx, page};
   };

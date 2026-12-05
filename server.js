@@ -6977,7 +6977,9 @@ app.get('/config.js', (req, res) => {
          // Who is signed in, so the CRM can work as them rather than as
          // whichever team member happens to be first in the list.
          + 'window.CRM_USER_EMAIL = ' + JSON.stringify((user && user.email) || '') + ';'
-         + 'window.CRM_MEMBER_ID = ' + JSON.stringify((user && user.member_id) || '') + ';');
+         // The member this sign-in is (its own link, else its official or personal address —
+         // which the page may not be shown, access.js keeping personal details private).
+         + 'window.CRM_MEMBER_ID = ' + JSON.stringify((user && user.member_id) || ((memberOfUser(user) || {}).id) || '') + ';');
 });
 
 /* ---------------------------------------------------------------------
@@ -7096,8 +7098,12 @@ function memberEmail(m) {
 function memberOfUser(user) {
   if (!user) return null;
   const team = storeList('team');
+  const want = String(user.email || '').trim().toLowerCase();
+  const live = team.filter((t) => t && !t.deletedAt);
+  const personal = want ? live.filter((t) => String(t.personalEmail || '').trim().toLowerCase() === want) : [];
   return team.find((t) => t && t.id === user.member_id)
-    || team.find((t) => t && t.email && String(t.email).toLowerCase() === String(user.email || '').toLowerCase()) || null;
+    || (want && live.find((t) => String(t.email || '').trim().toLowerCase() === want))
+    || (personal.length === 1 ? personal[0] : null) || null;
 }
 
 /* ---- the ledger: what went out, so nothing goes twice ---- */

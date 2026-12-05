@@ -40398,7 +40398,9 @@ async function boot(){
   await seedIfEmpty();
   /* An account that is not an admin and matches no team member must not be
      let in as the first member on the list: that member is the Admin. */
-  if(signedInMemberMissing()){ renderUnlinkedAccount(); return; }
+  /* TEST keeps an unlinked login open with a red warning (showUnlinkedBanner, UNLINKED_SIGNIN_BLOCKS
+     further down) — the Admin's own login here is linked to no member. FINOWISE_BOSS blocks it here. */
+  if(UNLINKED_SIGNIN_BLOCKS && signedInMemberMissing()){ renderUnlinkedAccount(); return; }
   await autoPurgeExpiredRecords();
   await migrateProjects();
   await migrateWarmCallsOutOfMeetings();
@@ -41035,6 +41037,12 @@ function chatTypingLine(){
 function chatScrollBottom(){ setTimeout(()=>{ const el = document.getElementById('chatMsgs'); if(el) el.scrollTop = el.scrollHeight; }, 0); }
 function chatBadge(){
   const n = chatUnreadTotal();
+  /* The top bar is not redrawn just because chat came up (a refresh moves only what changed), so
+     the button goes in by itself, beside Ask AI or Approvals, the first time chat is available. */
+  if(CHAT.available && !document.getElementById('chatTopBtn')){
+    const at = document.querySelector('.ai-open-btn') || document.getElementById('apTopBtn');
+    if(at) at.insertAdjacentHTML('afterend', chatTopButton());
+  }
   const b = document.getElementById('chatTopBadge');
   if(b){ b.textContent = n > 99 ? '99+' : String(n); b.style.display = n ? '' : 'none'; }
   document.title = (n ? '(' + n + ') ' : '') + document.title.replace(/^\(\d+\+?\) /, '');
@@ -52917,10 +52925,9 @@ function viewDST(){
               <td>${statusBadge(t.urgencyLevel)}</td>
               <td>${statusBadge(t.overallStatus)}</td>
               <td>${subs.length? `<span class="badge ${subDone===subs.length?'ok':'info'}">${subDone}/${subs.length}</span>` : '—'}</td>
-              <td>${esc(dstTime(t.taskTime)) || '—'}</td>
               <td>${taskSourceHtml(t)}</td>
               <td onclick="event.stopPropagation()">${can('DST','delete')?`<button class="btn ghost" style="color:var(--danger)" onclick="softDeleteRecord('DST','${t.id}')">Delete</button>`:''}</td>
-            </tr>`;}).join('') || `<tr><td colspan="12" class="empty">${allMain.length ? 'No tasks match these filters.' : 'No tasks yet.'}</td></tr>`}
+            </tr>`;}).join('') || `<tr><td colspan="11" class="empty">${allMain.length ? 'No tasks match these filters.' : 'No tasks yet.'}</td></tr>`}
         </tbody>
       </table>
     </div>
@@ -57794,70 +57801,44 @@ function dwtStatusClass(b){
   const s = (b.status||'Planned').toLowerCase().replace(/\s+/g,'');
   return 'dwt-'+(s==='completed'?'done':s==='cancelled'?'cancelled':s==='inprogress'?'progress':'planned');
 }
+function dwtIsMissed(b){
+  if(!b || b.status === 'Completed' || b.status === 'Cancelled') return false;
+  const today = localDateKey(), d = b.occurrenceDate || b.date;
+  if(d < today) return true;
+  if(d > today) return false;
+  const end = (b._startMin != null ? b._startMin + (b._dur || b.durationMin || 0) : (b.plannedEnd ? timeToMin(b.plannedEnd) : null));
+  if(end == null) return false;
+  const n = new Date(); return end < n.getHours() * 60 + n.getMinutes();
+}
+function dwtActualRange(b){
+  if(!b || !b.actualStart) return '';
+  const plan = b.plannedStart ? b.plannedStart + '–' + (b.plannedEnd || minToTime(timeToMin(b.plannedStart) + (b.durationMin || 0))) : '';
+  const act = b.actualStart + (b.actualEnd ? '–' + b.actualEnd : '');
+  return act === plan ? '' : act;
+}
 function dwtBlockHtml(b, g, mode, viewOnly){
   const top = ((b._startMin - g.startMin) / g.slot) * 26;
   const height = Math.max(24, (b._dur / g.slot) * 26 - 2);
   const endMin = b._startMin + b._dur;
   const timeLabel = `${minToTime(b._startMin)}–${minToTime(Math.min(endMin, g.endMin))}`;
-  const missed = dwtIsMissed(b), actual = dwtActualRange(b), done = b.status === 'Completed';
-  const state = done ? 'Done' : b.status === 'Cancelled' ? 'Cancelled' : missed ? 'Missed' : (b.status || 'Planned');
-  const tip = [b.title, b.subtitle, 'Planned ' + timeLabel, actual ? 'Actual ' + actual : '', b.activityType, 'Source: '+b.sourceType, 'Status: ' + state,
-               viewOnly ? '' : 'Click to record what happened or edit the plan' + (b.locked || done ? '' : ' — drag to reschedule')].filter(Boolean).join('\n');
+  const tip = [b.title, b.subtitle, timeLabel, b.activityType, 'Source: '+b.sourceType, 'Status: '+b.status,
+               mode==='actual' ? 'Click to mark completed' : 'Click to edit — drag to reschedule'].filter(Boolean).join('\n');
   const colour = b.colour || (b.locked? '#DBE8ED' : '#E6EFF3');
-  const canQuick = !viewOnly && !done && b.status !== 'Cancelled';
-  return `<div class="dwt-block ${dwtStatusClass(b)} ${b.locked?'dwt-locked':''} ${missed?'dwt-missed':''}" data-block="${esc(b.id)}" data-state="${esc(state.toLowerCase())}"
+  return `<div class="dwt-block ${dwtStatusClass(b)} ${b.locked?'dwt-locked':''}"
     style="top:${top}px;height:${height}px;background:${esc(colour)};border-left-color:${esc(dwtShade(colour))}"
     ${viewOnly ? '' : `draggable="true" ondragstart="dwtDragStart(event,'${b.id}','${b.occurrenceDate||b.date}')"`}
     onclick="event.stopPropagation(); ${viewOnly ? 'dwtViewBlock' : 'dwtOpenBlock'}('${b.id}','${b.occurrenceDate||b.date}')" title="${esc(viewOnly ? [b.title, b.subtitle, timeLabel, b.activityType, 'Status: ' + b.status].filter(Boolean).join('\n') : tip)}">
     <div class="dwt-block-title">${dwtDoneTick(b)}${esc(b.title)}</div>
     ${b.subtitle? `<div class="dwt-block-sub">${esc(b.subtitle)}</div>`:''}
-    <div class="dwt-block-time">${timeLabel}${missed ? ' <span class="dwt-missed-tag">Missed</span>' : ''}</div>
-    ${actual ? `<div class="dwt-block-actual">Actual ${esc(actual)}</div>` : ''}
+    <div class="dwt-block-time">${timeLabel}</div>
     ${b.locked? `<span class="dwt-srcbadge" title="Scheduled in the ${esc(b.sourceType)} module">${esc(b.sourceType)}</span>`:''}
     ${!b.locked && mode!=='actual' && !viewOnly? `<div class="dwt-resize" onmousedown="dwtResizeStart(event,'${b.id}')" title="Drag to change duration"></div>`:''}
   </div>`;
 }
 /* When it really ran, beside the plan, if that was recorded. */
-function dwtActualBarHtml(b, g){
-  if(!b.actualStart) return '';
-  const s0 = timeToMin(b.actualStart), e0 = b.actualEnd ? timeToMin(b.actualEnd) : s0 + (b._dur || g.slot);
-  if(!(e0 > s0) || s0 >= g.endMin || e0 <= g.startMin) return '';
-  const s1 = Math.max(s0, g.startMin), e1 = Math.min(e0, g.endMin);
-  const top = ((s1 - g.startMin) / g.slot) * 26, height = Math.max(6, ((e1 - s1) / g.slot) * 26 - 2);
-  return `<div class="dwt-actualbar" data-actual="${esc(b.id)}" style="top:${top}px;height:${height}px" title="${esc(b.title)} — actual ${esc(b.actualStart)}${b.actualEnd ? '–' + esc(b.actualEnd) : ''}"></div>`;
-}
 /* The week in one line: planned, done, missed, and hours planned against hours spent. */
-function dwtWeekSummaryHtml(blocks, viewOnly){
-  if(!blocks.length) return '';
-  const done = blocks.filter(b=>b.status === 'Completed').length;
-  const missed = blocks.filter(b=>{ const g = dwtGridConfig(); const st = b.plannedStart ? timeToMin(b.plannedStart) : null;
-    return dwtIsMissed(Object.assign({}, b, st == null ? {} : {_startMin: st, _dur: b.durationMin || g.slot})); }).length;
-  const planMin = blocks.reduce((n, b)=>n + (b.plannedStart ? (b.durationMin || 0) : 0), 0);
-  const actMin = blocks.filter(b=>b.status === 'Completed').reduce((n, b)=>{
-    if(b.actualStart && b.actualEnd){ const d = timeToMin(b.actualEnd) - timeToMin(b.actualStart); if(d > 0) return n + d; }
-    return n + (b.plannedStart ? (b.durationMin || 0) : 0); }, 0);
-  const h = m => (Math.round(m / 6) / 10) + ' h';
-  return `<div class="dwt-summary" id="dwtSummary">
-    <span><b>${blocks.length}</b> planned</span><span class="ok"><b>${done}</b> done</span>${missed ? `<span class="warn"><b>${missed}</b> missed</span>` : ''}
-    <span>${h(planMin)} planned · ${h(actMin)} done</span>
-    ${viewOnly ? '' : `<span class="small-note" style="margin:0">Click a block to record what happened or change the plan · ✓ marks it done as planned</span>`}</div>`;
-}
 /* ✓ on a block: done, exactly as planned. A block from another module is
    completed in that module, so it opens the dialog that does that. */
-async function dwtQuickDone(id, date){
-  if(dwtViewOnly(id)){ dwtRefuse(id); return; }
-  const b = dwtFindBlock(id, date);
-  if(!b){ alert('That block is no longer on this week.'); return; }
-  if(b.locked) return openDwtActualEditor(id, date);
-  const act = DB.workActivities.find(x=>x.id === b.sourceId || x.id === id);
-  if(!act) return openDwtActualEditor(id, date);
-  return oneAtATime('dwt-quick:' + act.id + ':' + date, async ()=>{
-    dwtMarkDone(act, date, {});
-    await save('workActivities');
-    await logAudit('DST', act.id, 'DWT: Marked Completed', [{field:'Planned', oldValue:'', newValue: fmtDate(date) + (b.plannedStart ? ' ' + b.plannedStart : '')}, {field:'Actual', oldValue:'', newValue:'as planned'}]);
-    render();
-  });
-}
 /* A darker edge of the category colour, so the left rail reads as the same hue. */
 function dwtShade(hex){
   const m = /^#?([0-9a-f]{6})$/i.exec(String(hex||''));
@@ -57888,7 +57869,7 @@ function dwtHelp(){
     <p style="font-size:13px">Drag any of them to another day or hour and the record itself moves: the meeting is rescheduled in the Meeting Module, keeping the date it came from; the call and the task take their new date and time. There is one date and one time for each, wherever you read it. Their <b>length</b> still belongs to the module that owns them, so only activities you added here can be resized.</p>
     <p style="font-size:13px">Activities you add in DWT itself are yours entirely: drag to reschedule, drag the bottom edge to change duration.</p>
     <div class="section-title">Planned vs Actual</div>
-    <p style="font-size:13px;margin-top:0">One week, both at once. Each block is the plan, at its planned time. What actually happened is drawn on it: <b>✓</b> and green when done, <b>Missed</b> when its time has passed undone, the actual time inside it when it differed, and a thin green bar beside it for when it really ran. Click a block to record what happened (or press its ✓ to mark it done as planned); <b>Edit plan</b> in that dialog changes the plan. Recording what happened never overwrites the plan — the difference between them is the point.</p>
+    <p style="font-size:13px;margin-top:0">Two separate records on the same block. Recording what actually happened never overwrites the plan — the difference between them is the point.</p>
     <div class="section-title">Unallocated</div>
     <p style="font-size:13px;margin-top:0">Work that has to happen but not at a fixed time sits under each day rather than on the clock.</p>
   `, `<button class="btn primary" onclick="closeModal()">Got it</button>`);
@@ -58300,7 +58281,6 @@ function openDwtActualEditor(id, date){
     </div>
     <div class="small-note" style="margin-top:8px">${changed ? `Shown on the week as <b>${esc(shown)}</b> (planned: ${esc(b.title)}). ` : ''}Actual Work is shown on the week in place of the planned name, for ${esc(fmtDate(date))} only — the plan itself is kept.</div>
   `, `<div style="flex:1">${done? `<a href="javascript:void(0)" style="color:var(--danger);font-size:13px" onclick="dwtReopenBlock()">Reopen</a>`:''}</div>
-      <button class="btn" id="dwtEditPlanBtn" onclick="dwtEditPlan('${jsq(id)}','${jsq(date)}')">${planLabel}</button>
       <button class="btn" onclick="closeModal()">Cancel</button>
       ${done
         ? `<button class="btn primary" onclick="dwtSaveActual(false)">Save</button>`
