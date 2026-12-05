@@ -14,6 +14,8 @@
         figure reads "Not in uploaded macro sheet", nothing invented.
      3. Setup tab: the template (bands pre-filled), then a synthetic workbook
         uploaded through the tab's own reader; counts and preview shown.
+    3b. "Download pre-filled (live data)": the upload carried, empty "Now"
+        filled live with its source; the file reads back; blank → six live.
      4. "market valuation": all seven sections in order, the Then & Now
         arrows, the MVM state tied to the policy-valuation-matrix, the six
         charts drawn in the DOM.
@@ -185,6 +187,43 @@ suite(async t => {
         || !/^RBI policy repo rate % \| 5\.5%.*\| 5\.25% RBI · .* \| Uploaded$/.test(row('RBI')) || !/^US 10Y Treasury yield % \| empty \| 4\.30% Yahoo Finance · monthly close · .* \| RIA AI \(Yahoo Finance\)$/.test(row('US 10Y')))
         throw new Error(JSON.stringify(au));
       return 'template: 8 sheets, bands pre-filled, no numbers, US 10Y row; upload: ' + JSON.stringify(c) + '; auto-fill table: uploaded wins, US 10Y from RIA AI';
+    });
+
+    await t.step('3b. "Download pre-filled (live data)": the upload carried, empty "Now" filled live with its source, and it reads back', async () => {
+      const r = await t.eval(async () => {
+        const real = downloadXlsx; let got = null; downloadXlsx = (sheets, name) => { got = {name, sheets: sheets.map(s => ({name: s.name, rows: s.rows}))}; return 1; };
+        const keep = {sheet: riaMx.sheet, meta: riaMx.meta, at: riaMx.at};
+        let blank = null;
+        try {
+          await riaMxTemplateLive(); const withUp = got, msg = riaMx.msg;
+          riaMx.sheet = null; riaMx.meta = null; riaMx.at = Date.now(); got = null;
+          await riaMxTemplateLive(); blank = got;
+          Object.assign(riaMx, keep);
+          // round trip: the pre-filled file through the tab's own reader (not uploaded: later steps expect the original workbook)
+          const back = riaMxParse(await workbookSheets(new File([xlsxWrite(withUp.sheets)], 'zz.xlsx')));
+          const btn = (navigate('settings', 'macro'), document.getElementById('mxPrefillBtn'));
+          return {withUp, blank, msg, back: back.sheet, found: back.found, btn: btn ? btn.textContent : ''};
+        } finally { downloadXlsx = real; Object.assign(riaMx, keep); }
+      });
+      const tn = s => r[s].sheets.find(x => x.name === 'ThenNow').rows, row = (s, rx) => tn(s).find(x => rx.test(x[0])) || [];
+      const up = r.withUp, cnt = n => up.sheets.find(x => x.name === n).rows.length - 1;
+      if(!/^Market_Valuation_Macro_Prefilled_\d{2}-\d{2}-\d{4}\.xlsx$/.test(up.name) || up.sheets.map(x => x.name).join() !== 'About,ThenNow,MVM,MVM_Probability,MVM_Bands,Gold,Earnings,Regimes'
+        || tn('withUp')[0].join() !== 'Metric,Then date,Then value,Now date,Now value,Better when,Tolerance %,Source') throw new Error(JSON.stringify(up).slice(0, 1500));
+      // the uploaded "Now" wins; only the empty US 10Y is filled, from Yahoo, and says so
+      const pe = row('withUp', /P\/E/), us = row('withUp', /US 10Y/), roe = tn('withUp').filter(x => /implied|roe/i.test(x[0]));
+      if(pe[4] !== 20.65 || pe[7] !== 'Uploaded' || us[4] !== 4.3 || !/^Live · Yahoo Finance · monthly close · \d{2}-\d{2}-\d{4}$/.test(us[7]) || roe.length !== 1 || roe[0][6] !== 6
+        || cnt('MVM') < 250 || cnt('Gold') !== 203 || cnt('MVM_Bands') !== 5 || cnt('Earnings') !== 12 || cnt('Regimes') !== 3 || cnt('MVM_Probability') !== 8
+        || !/ZZ Research/.test(JSON.stringify(up.sheets[0].rows)) || !/1 live “Now” figure filled \(US 10Y Treasury yield %\)/.test(r.msg)) throw new Error(JSON.stringify({pe, us, roe, msg: r.msg, tn: tn('withUp')}));
+      // reads back through the tab's reader: same counts, the US 10Y now a figure, and the Source column ignored
+      const b = r.back;
+      if(r.found.length !== 8 || b.thenNow.length !== 10 || (b.thenNow.find(x => /US 10Y/.test(x.metric)) || {}).now !== 4.3 || b.mvm.length !== cnt('MVM') || b.gold.length !== 203
+        || b.earnings.length !== 12 || b.regimes.length !== 3 || b.source !== 'ZZ Research' || b.asOf !== '2026-11-23') throw new Error(JSON.stringify(b).slice(0, 1500));
+      // nothing uploaded: all six readable figures filled live; credit, deposits and the G-Sec left to fill in, nothing invented
+      const bl = k => row('blank', k);
+      if(bl(/Nifty 50 Close/)[4] !== 25349.7 || bl(/P\/E/)[4] !== 22.4 || bl(/P\/B/)[4] !== 3.4 || bl(/repo/)[4] !== 5.25 || bl(/Brent/)[4] !== 89.37 || bl(/US 10Y/)[4] !== 4.3
+        || !/^Live · NSE/.test(bl(/P\/E/)[7]) || !/^Live · RBI/.test(bl(/repo/)[7]) || ['credit', 'deposit', 'G-Sec'].some(k => { const x = bl(new RegExp(k)); return x[2] !== '' || x[4] !== '' || x[7] !== 'Fill in'; })
+        || r.blank.sheets.find(x => x.name === 'MVM').rows.length !== 1 || !/⬇ Download pre-filled \(live data\)/.test(r.btn)) throw new Error(JSON.stringify(tn('blank')) + ' ' + r.btn);
+      return 'uploaded: P/E 20.65 kept, US 10Y 4.30 live (Yahoo), MVM ' + cnt('MVM') + ' / Gold 203 / bands 5 / earnings 12 / regimes 3 carried, reads back with the Source column ignored; blank: 6 live, credit / deposits / G-Sec "Fill in"';
     });
 
     await t.step('4. "market valuation": seven sections, Then & Now arrows, MVM → policy matrix, six charts in the DOM', async () => {

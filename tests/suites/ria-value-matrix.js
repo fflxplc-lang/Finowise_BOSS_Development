@@ -21,6 +21,8 @@
         says the look-through and framework need the workbook.
      2. Setup tab: the template, then a synthetic workbook through the tab's
         own reader; counts and the preview.
+    2b. the pre-filled download: upload carried, the book's schemes added,
+        AMC / category from BOSS, NAV returns for reference; reads back.
      3. the report: every figure checked against hand-worked numbers (the
         market-cap split reproduces the 59.5 / 21.7 / 18.8 of the layout the
         firm sent), the unmatched holding flagged, the framework verdicts.
@@ -186,6 +188,40 @@ suite(async t => {
     if(!/900001\tFlexi Cap\tZZ One Mutual Fund\t(9\.9\d|10\.\d\d)%\t10\.00%\t10\.00%\tUploaded/.test(line('ZZ Flexicap Fund Regular Growth'))
       || !/Not matched/.test(line('ZZ Balanced Advantage Fund'))) throw new Error('auto table:\n' + k.table);
     return 'template: 6 sheets, framework rows listed with no values; upload: ' + JSON.stringify(c) + '; auto-fill check shown';
+  });
+
+  await t.step('2b. "Download pre-filled (live data)": the upload carried, the book’s schemes added, AMC / category from BOSS, NAV returns for reference, and it reads back', async () => {
+    const r = await t.eval(async () => {
+      const real = downloadXlsx; let got = null; downloadXlsx = (sheets, name) => { got = {name, sheets: sheets.map(s => ({name: s.name, rows: s.rows}))}; return 1; };
+      try { await riaVmTemplateLive(); } finally { downloadXlsx = real; }
+      const back = got && riaVmParse(await workbookSheets(new File([xlsxWrite(got.sheets)], 'zz.xlsx')));
+      navigate('settings', 'valuematrix'); const btn = document.getElementById('vmPrefillBtn');
+      return {got, msg: riaVm.msg, back: back && back.sheet, found: back && back.found, btn: btn ? btn.textContent : ''};
+    });
+    const g = r.got, sh = n => g.sheets.find(x => x.name === n).rows;
+    if(!g || !/^Value_Matrix_Prefilled_\d{2}-\d{2}-\d{4}\.xlsx$/.test(g.name) || g.sheets.map(x => x.name).join() !== 'About,Schemes,Sectors,Themes,Returns,Framework,Live_NAV_Returns')
+      throw new Error(JSON.stringify(g).slice(0, 1500));
+    const S = sh('Schemes'), head = S[0], row = rx => S.find(x => rx.test(x[0])) || [], col = n => head.indexOf(n);
+    const flex = row(/^ZZ Flexicap/), lm = row(/^ZZ Large & Mid/), baf = row(/^ZZ Balanced/), unl = row(/^ZZ Unlisted/), pp = row(/^Parag Parikh/);
+    if(head[head.length - 1] !== 'Filled by BOSS' || flex[col('AMC')] !== 'ZZ AMC One' || flex[col('Equity %')] !== 97 || flex[col('Large Cap %')] !== 65.1 || !/^Uploaded · AMFI 900001$/.test(flex[head.length - 1])
+      || lm[col('AMC')] !== 'ZZ AMC Two' || !/^Uploaded/.test(lm[head.length - 1]) || !/not held in the book/.test(baf[head.length - 1])
+      || unl[col('AMC')] !== 'ZZ AMC Three' || unl[col('SEBI Category')] !== 'Small Cap' || !/^New — in the book, not in the upload · AMC \/ category \/ type: Scheme master/.test(unl[head.length - 1]) || unl[col('Equity %')] !== ''
+      || !pp[col('AMC')] || !/AMFI scheme list/.test(pp[head.length - 1]) || !/AMFI 122640/.test(pp[head.length - 1])
+      || S.some(x => /sleeve|^Unclassified|^Others/i.test(x[0])) || S.filter(x => /^ZZ Large & Mid/.test(x[0])).length !== 1) throw new Error(JSON.stringify(S));
+    // nothing about a client, and no holding values, in the file
+    if(/Zzvm|70000|199308/.test(JSON.stringify(g.sheets))) throw new Error('client data in the file');
+    const sec = sh('Sectors'), bm = sec[sec.length - 1], si = n => sec[0].indexOf(n);
+    if(sec[0].length !== 2 + 12 || bm[0] !== 'Broader Market' || bm[si('Energy')] !== 7.1 || (sec.find(x => /^ZZ Flexicap/.test(x[0])) || [])[si('Financial Services')] !== 30 || !sec.some(x => /^ZZ Unlisted/.test(x[0])))
+      throw new Error(JSON.stringify(sec));
+    const nav = sh('Live_NAV_Returns'), nf = nav.find(x => /^ZZ Flexicap/.test(x[0])) || [];
+    if(nf[2] !== '900001' && nf[2] !== 900001 || !(Math.abs(nf[nav[0].indexOf('1Y')] - 10) < 0.2) || sh('Returns').length !== 8 || sh('Framework').length !== fw.length) throw new Error(JSON.stringify({nav, ret: sh('Returns').length}));
+    // reads back through the tab's reader: the live sheet and the "Filled by BOSS" column ignored
+    const b = r.back, bf = (b.schemes || []).find(x => /^ZZ Flexicap/.test(x.name)) || {};
+    if(r.found.join() !== 'about,schemes,sectors,themes,returns,framework' || b.schemes.length !== S.length - 1 || bf.eq !== 97 || bf.small !== 20.1 || bf.remarks !== 'In-line' || bf.comment !== ''
+      || b.sectors.length !== 3 || b.themes.length !== 3 || b.returns.length !== 7 || b.framework.length !== fw.length - 1 || b.source !== 'ZZ Value Research' || b.asOf !== '2026-11-30')
+      throw new Error(JSON.stringify(b).slice(0, 2000));
+    if(!/^⬇ Pre-filled workbook downloaded — \d+ schemes \(\d+ from the book, 3 from the upload\)/.test(r.msg) || !/⬇ Download pre-filled \(live data\)/.test(r.btn)) throw new Error(r.msg + ' | ' + r.btn);
+    return (S.length - 1) + ' schemes (upload kept, book’s new ones added, sleeves left out); AMC from the master / AMFI; sectors carried + Broader Market; NAV returns on a sheet the reader ignores; no client data; reads back';
   });
 
   t.section('the report');

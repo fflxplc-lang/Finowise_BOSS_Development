@@ -67820,21 +67820,84 @@ async function riaMxUpload(file){
   finally { riaMx.busy = false; }
 }
 /* the template: every sheet with its headers; only the suggested valuation bands are filled in (the firm edits them) */
+const RIA_MX_METRICS = [['Nifty 50 Close', 'Neutral'], ['Nifty 50 P/E', 'Lower'], ['Nifty 50 P/B', 'Lower'], ['Implied ROE (settings only: Better when / Tolerance %)', 'Higher'],
+  ['Bank credit growth YoY %', 'Higher'], ['Bank deposit growth YoY %', 'Higher'], ['India 10Y G-Sec yield %', 'Lower'], ['Brent crude futures USD/bbl', 'Lower'],
+  ['RBI policy repo rate %', 'Lower'], ['US 10Y Treasury yield %', 'Lower']];
+const RIA_MX_NOTE = 'Dates as dd-mm-yyyy or Excel dates; percentages as numbers (12.5 = 12.5%). Leave a sheet out and RIA AI says “Not in uploaded macro sheet”.';
+const RIA_MX_BANDS = [['Expensive', 15, ''], ['Fair Value Plus', 5, 15], ['Fair Value', -5, 5], ['Attractive', -15, -5], ['Undervalued', '', -15]];
+const RIA_MX_EARN_IX = ['Nifty 500', 'Nifty 100', 'Nifty Midcap 150', 'Nifty Smallcap 250'];
 function riaMxTemplate(){
-  const metrics = ['Nifty 50 Close', 'Nifty 50 P/E', 'Nifty 50 P/B', 'Implied ROE (settings only: Better when / Tolerance %)', 'Bank credit growth YoY %', 'Bank deposit growth YoY %',
-    'India 10Y G-Sec yield %', 'Brent crude futures USD/bbl', 'RBI policy repo rate %', 'US 10Y Treasury yield %'];
-  const better = ['Neutral', 'Lower', 'Lower', 'Higher', 'Higher', 'Higher', 'Lower', 'Lower', 'Lower', 'Lower'];
   return downloadXlsx([
-    {name: 'About', rows: [['Field', 'Value'], ['Source', ''], ['As of', ''], ['Note', 'Dates as dd-mm-yyyy or Excel dates; percentages as numbers (12.5 = 12.5%). Leave a sheet out and RIA AI says “Not in uploaded macro sheet”.']]},
-    {name: 'ThenNow', rows: [['Metric', 'Then date', 'Then value', 'Now date', 'Now value', 'Better when', 'Tolerance %']].concat(metrics.map((m, i)=>[m, '', '', '', '', better[i], '']))},
+    {name: 'About', rows: [['Field', 'Value'], ['Source', ''], ['As of', ''], ['Note', RIA_MX_NOTE]]},
+    {name: 'ThenNow', rows: [['Metric', 'Then date', 'Then value', 'Now date', 'Now value', 'Better when', 'Tolerance %']].concat(RIA_MX_METRICS.map(m=>[m[0], '', '', '', '', m[1], '']))},
     {name: 'MVM', rows: [['Date', 'MVM %']]},
     {name: 'MVM_Probability', rows: [['MVM %', 'Up probability %']]},
-    {name: 'MVM_Bands', rows: [['State', 'From %', 'To %'], ['Expensive', 15, ''], ['Fair Value Plus', 5, 15], ['Fair Value', -5, 5], ['Attractive', -15, -5], ['Undervalued', '', -15]]},
+    {name: 'MVM_Bands', rows: [['State', 'From %', 'To %']].concat(RIA_MX_BANDS)},
     {name: 'Gold', rows: [['Date', 'Premium/Discount %']]},
     {name: 'Earnings', rows: [['Index', 'Horizon', 'Period', 'Revenue %', 'Operating Profit %', 'PAT %']].concat(
-      ['Nifty 500', 'Nifty 100', 'Nifty Midcap 150', 'Nifty Smallcap 250'].flatMap(ix=>['Quarterly', '1Y', '3Y CAGR'].map(h=>[ix, h, '', '', '', ''])))},
+      RIA_MX_EARN_IX.flatMap(ix=>['Quarterly', '1Y', '3Y CAGR'].map(h=>[ix, h, '', '', '', ''])))},
     {name: 'Regimes', rows: [['From', 'To', 'Label', 'S&P 500 %', 'Nifty 500 %']]},
   ], 'Market_Valuation_Macro_Template.xlsx');
+}
+/* yyyy-mm-dd → dd-mm-yyyy, the way the template asks for dates (riaMxDate reads it back) */
+const riaMxDmy = d => { const m = String(d || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[3] + '-' + m[2] + '-' + m[1] : ''; };
+/* The workbook as uploaded (or the blank template) with today's live readings in every empty "Now" BOSS can read (05-12-2026).
+   A live figure is written into the cell and named in the Source column; once uploaded it is the firm's figure for that month.
+   Nothing is estimated: a feed that does not answer leaves the cell empty and says so. Only market data is fetched. */
+async function riaMxTemplateLive(){
+  if(riaMx.pre) return;
+  riaMx.pre = true; riaMxRefresh();
+  try {
+    if(!riaMx.at) await riaMxLoad();
+    let live = null;
+    try { const r = await fetch('/api/ria/macro/auto', {headers: apiHeaders(), credentials: 'same-origin'}); live = r.ok ? await r.json() : null; } catch(e){ live = null; }
+    if(live && live.rows) riaMx.auto = live;
+    const rows = (live && live.rows) || {}, sh = riaMx.sheet || {}, m = riaMx.meta || {}, up = sh.thenNow || [];
+    const autoOf = metric => RIA_MX_AUTO.find(([k, , rx])=>rx.test(metric) && !/implied|roe/i.test(metric) && !(k === 'pe' && /p\s*\/?\s*b|book/i.test(metric)));
+    /* the same metric however the sheet words it: "Nifty 50 P/E (x)" is the template's "Nifty 50 P/E" */
+    const family = metric => { const t = String(metric || ''), a = autoOf(t);
+      return a ? a[0] : /implied|roe/i.test(t) ? 'roe' : /credit/i.test(t) ? 'credit' : /deposit/i.test(t) ? 'deposit' : /g\s*-?\s*sec|india.*10\s*-?\s*y/i.test(t) ? 'gsec' : riaMxKey(t); };
+    const liveNote = [];
+    const line = (metric, better, u) => {
+      const a = autoOf(metric), x = a ? rows[a[0]] : null;
+      const row = [u ? u.metric : metric, u ? riaMxDmy(u.thenDate) : '', u && u.then != null ? u.then : '', u ? riaMxDmy(u.nowDate) : '', u && u.now != null ? u.now : '',
+        (u && u.better) || better, u && u.tol != null ? u.tol : ''];
+      let src = u && (u.then != null || u.now != null) ? 'Uploaded' : '';
+      if(!(u && u.now != null) && a){
+        if(x && !x.error && x.value != null && isFinite(Number(x.value))){
+          row[3] = riaMxDmy(x.date) || riaMxDmy(new Date().toLocaleDateString('en-CA')); row[4] = Number(x.value);
+          src = 'Live · ' + (x.source || '') + (x.date ? ' · ' + riaMxDmy(x.date) : '') + (u && u.then != null ? ' (Then: uploaded)' : '');
+          liveNote.push(a[1] + ': ' + (x.source || ''));
+        } else src = (src ? src + ' · ' : '') + 'Now: not available' + (x && x.error ? ' (' + x.error + ')' : live ? '' : ' (the live check did not answer)') + ' — fill in';
+      }
+      if(/implied|roe/i.test(metric)) src = src || 'Settings only — worked out as P/B ÷ P/E';
+      row.push(src || 'Fill in');
+      return row;
+    };
+    /* the uploaded rows in their order, then any template metric the upload does not have */
+    const tn = up.map(r=>line(r.metric, r.better || '', r)), have = new Set(up.map(r=>family(r.metric)));
+    RIA_MX_METRICS.filter(([metric])=>!have.has(family(metric))).forEach(([metric, better])=>tn.push(line(metric, better, null)));
+    const today = riaMxDmy(new Date().toLocaleDateString('en-CA'));
+    const ser = list => (list || []).map(p=>[riaMxDmy(p[0]), p[1]]);
+    const earn = (sh.earnings || []).length ? sh.earnings.map(e=>[e.index, e.horizon, e.period, e.revenue ?? '', e.op ?? '', e.pat ?? ''])
+      : RIA_MX_EARN_IX.flatMap(ix=>['Quarterly', '1Y', '3Y CAGR'].map(h=>[ix, h, '', '', '', '']));
+    await downloadXlsx([
+      {name: 'About', rows: [['Field', 'Value'], ['Source', m.source || ''], ['As of', m.asOf ? riaMxDmy(m.asOf) : ''], ['Note', RIA_MX_NOTE],
+        ['Pre-filled by BOSS', 'Downloaded ' + today + (m.file ? ' from the uploaded ' + m.file : ' from the blank template') + '. ThenNow “Now” cells marked Live were read by BOSS today'
+          + (liveNote.length ? ' (' + liveNote.join('; ') + ')' : ' — no feed answered, so none was filled') + '. After you upload this file they are your figures for the month; clear a Live cell instead and RIA AI reads it fresh every time.'
+          + ' MVM, MVM_Probability, Gold, Earnings, Regimes, bank credit / deposit growth and India 10Y G-Sec are not read live: they are carried from the upload or left for you.']]},
+      {name: 'ThenNow', rows: [['Metric', 'Then date', 'Then value', 'Now date', 'Now value', 'Better when', 'Tolerance %', 'Source']].concat(tn)},
+      {name: 'MVM', rows: [['Date', 'MVM %']].concat(ser(sh.mvm))},
+      {name: 'MVM_Probability', rows: [['MVM %', 'Up probability %']].concat((sh.mvmProb || []).map(p=>[p[0], p[1]]))},
+      {name: 'MVM_Bands', rows: [['State', 'From %', 'To %']].concat((sh.mvmBands || []).length ? sh.mvmBands.map(b=>[b.state, b.from ?? '', b.to ?? '']) : RIA_MX_BANDS)},
+      {name: 'Gold', rows: [['Date', 'Premium/Discount %']].concat(ser(sh.gold))},
+      {name: 'Earnings', rows: [['Index', 'Horizon', 'Period', 'Revenue %', 'Operating Profit %', 'PAT %']].concat(earn)},
+      {name: 'Regimes', rows: [['From', 'To', 'Label', 'S&P 500 %', 'Nifty 500 %']].concat((sh.regimes || []).map(r=>[riaMxDmy(r.from), riaMxDmy(r.to), r.label, r.spx ?? '', r.nifty500 ?? '']))},
+    ], 'Market_Valuation_Macro_Prefilled_' + today + '.xlsx');
+    riaMx.msg = '⬇ Pre-filled workbook downloaded — ' + (liveNote.length ? liveNote.length + ' live “Now” figure' + (liveNote.length > 1 ? 's' : '') + ' filled (' + liveNote.map(t=>t.split(':')[0]).join(', ') + ')' : 'no live feed answered, so no “Now” was filled')
+      + (m.file ? '; everything else carried from ' + m.file : '') + '. Check it, fill the rest, and upload it back.';
+  } catch(e){ riaMx.msg = '⚠ The pre-filled workbook could not be made (' + (e && e.message || e) + ').'; }
+  finally { riaMx.pre = false; riaMxRefresh(); }
 }
 function renderSettingsMacro(){
   if(!riaMx.at){ riaMxLoad().then(()=>riaMxRefresh()); return `<div class="empty">Loading the market valuation & macro workbook…</div>`; }
@@ -67852,7 +67915,8 @@ function renderSettingsMacro(){
       {label: 'Workbook as of', value: m ? (m.asOf ? fmtDate(m.asOf) : fmtDate(m.uploadedAt)) : '—'}, {label: 'Sheets missing', value: m ? missing.length : RIA_MX_SHEETS.length}])}
     <div class="row" style="gap:8px;flex-wrap:wrap;margin:12px 0">
       ${admin ? `<button class="btn primary" id="mxUploadBtn" ${riaMx.busy ? 'disabled' : ''} onclick="riaMxPick()">⬆ Upload macro workbook (.xlsx)</button>` : ''}
-      <button class="btn ghost" id="mxTemplateBtn" onclick="riaMxTemplate()">⬇ Download template</button></div>
+      <button class="btn ghost" id="mxTemplateBtn" onclick="riaMxTemplate()">⬇ Download template</button>
+      <button class="btn ghost" id="mxPrefillBtn" ${riaMx.pre ? 'disabled' : ''} onclick="riaMxTemplateLive()" title="The uploaded workbook (or the blank template) with today’s live Nifty, P/E, P/B, Brent, repo and US 10Y in every empty “Now”">${riaMx.pre ? 'Reading the live feeds…' : '⬇ Download pre-filled (live data)'}</button></div>
     ${admin ? '' : '<div class="small-note">Only an administrator uploads the workbook.</div>'}
     ${riaMx.msg ? `<div class="card" id="mxAdminMsg" style="padding:10px 12px;margin-bottom:12px;white-space:pre-line;font-size:13px">${esc(riaMx.msg)}</div>` : ''}
     ${m ? `<div class="small-note">From <b>${esc(m.file)}</b>${m.source ? ' · Source: ' + esc(m.source) : ''}, uploaded ${esc(fmtDate(m.uploadedAt))}${m.uploadedBy ? ' by ' + esc(m.uploadedBy) : ''}.</div>` : ''}
@@ -67984,8 +68048,12 @@ async function riaVmUpload(file){
   finally { riaVm.busy = false; }
 }
 /* the template: every sheet with its headers and the Broader Market rows; the Framework sheet lists every row the review reads, values left for the research team */
-function riaVmTemplate(){
-  const fw = [['Section', 'Item', 'Risk Profile', 'Value', 'Upper tolerance', 'Lower tolerance']];
+const RIA_VM_SCHEME_HEAD = ['Scheme Name', 'ISIN', 'AMC', 'SEBI Category', 'MF Type', 'Equity %', 'Foreign Equity %', 'Gold/Commodities %', 'InvITs %', 'Debt & Others %',
+  'Large Cap %', 'Mid Cap %', 'Small Cap %', 'Net Equity Latest %', 'Net Equity 24M Avg %', 'Quartile 1Y', 'Quartile 3Y', 'Quartile 5Y', 'Framework Score (0-10)', 'Remarks', 'Comments'];
+const RIA_VM_NOTE = 'Percentages as numbers (12.5 = 12.5%). Sectors / Themes / market cap are % of a scheme’s equity portion. Quartiles as Q1–Q4. Theme Stance values: OW, NW or UW. Equity tolerance in percentage points (blank = 1). Any sheet left out reads “not in the uploaded Value Matrix sheet” in the report — nothing is estimated.';
+const RIA_VM_AUTO_NOTE = 'Optional — RIA AI fills them where blank: AMC, SEBI Category, MF Type (scheme master / AMFI), scheme returns (computed from AMFI NAV), quartiles (firm quartile sheet). A value you enter always wins. Benchmark, category average, rank, composition and the Framework are upload only.';
+function riaVmFrameworkRows(){
+  const fw = [];
   RIA_VM_PROFILES.forEach(p=>fw.push(['Equity Allocation', 'Equity %', p, '', '', '']));
   RIA_VM_PROFILES.forEach(p=>['Large', 'Mid', 'Small'].forEach(s=>fw.push(['Market Cap', s, p, '', '', ''])));
   RIA_VM_PROFILES.forEach(p=>fw.push(['Market Cap', 'Small & Mid', p, '', '', '']));
@@ -67993,17 +68061,97 @@ function riaVmTemplate(){
   RIA_VM_THEMES.forEach(th=>fw.push(['Theme Stance', th, '', '', '', '']));
   fw.push(['Setting', 'Stance threshold pp', '', 2, '', '']);
   fw.push(['Setting', 'Single AMC limit %', '', 40, '', '']);
+  return fw;
+}
+const RIA_VM_FW_HEAD = ['Section', 'Item', 'Risk Profile', 'Value', 'Upper tolerance', 'Lower tolerance'];
+function riaVmTemplate(){
   return downloadXlsx([
-    {name: 'About', rows: [['Field', 'Value'], ['Source', ''], ['As of', ''],
-      ['Note', 'Percentages as numbers (12.5 = 12.5%). Sectors / Themes / market cap are % of a scheme’s equity portion. Quartiles as Q1–Q4. Theme Stance values: OW, NW or UW. Equity tolerance in percentage points (blank = 1). Any sheet left out reads “not in the uploaded Value Matrix sheet” in the report — nothing is estimated.'],
-      ['Auto-filled', 'Optional — RIA AI fills them where blank: AMC, SEBI Category, MF Type (scheme master / AMFI), scheme returns (computed from AMFI NAV), quartiles (firm quartile sheet). A value you enter always wins. Benchmark, category average, rank, composition and the Framework are upload only.']]},
-    {name: 'Schemes', rows: [['Scheme Name', 'ISIN', 'AMC', 'SEBI Category', 'MF Type', 'Equity %', 'Foreign Equity %', 'Gold/Commodities %', 'InvITs %', 'Debt & Others %',
-      'Large Cap %', 'Mid Cap %', 'Small Cap %', 'Net Equity Latest %', 'Net Equity 24M Avg %', 'Quartile 1Y', 'Quartile 3Y', 'Quartile 5Y', 'Framework Score (0-10)', 'Remarks', 'Comments']]},
+    {name: 'About', rows: [['Field', 'Value'], ['Source', ''], ['As of', ''], ['Note', RIA_VM_NOTE], ['Auto-filled', RIA_VM_AUTO_NOTE]]},
+    {name: 'Schemes', rows: [RIA_VM_SCHEME_HEAD]},
     {name: 'Sectors', rows: [['Scheme Name', 'ISIN'].concat(RIA_VM_SECTORS), ['Broader Market', '']]},
     {name: 'Themes', rows: [['Scheme Name', 'ISIN'].concat(RIA_VM_THEMES), ['Broader Market', '']]},
     {name: 'Returns', rows: [['Scheme Name', 'ISIN', 'Row'].concat(RIA_VM_PERIODS), ['Broader Market', '', 'Benchmark']]},
-    {name: 'Framework', rows: fw},
+    {name: 'Framework', rows: [RIA_VM_FW_HEAD].concat(riaVmFrameworkRows())},
   ], 'Value_Matrix_Data_Template.xlsx');
+}
+/* The schemes the book holds (clients this person can see), biggest first, without platform totals that name no scheme. */
+function riaVmBookSchemes(limit){
+  const m = new Map();
+  riaVisible().forEach(c=>{ let pos = []; try { pos = riaPositions(c) || []; } catch(e){ pos = []; }
+    pos.forEach(p=>{ const v = numVal(p.current); if(!(v > 0) || !p.scheme || /\(platform sleeve\)|^Unclassified holdings/i.test(String(p.scheme))) return;
+      const isin = riaVmIsin(p.isin), k = riaVmAutoKey(p.scheme, isin), h = m.get(k);
+      if(h) h.value += v; else m.set(k, {name: String(p.scheme).trim(), isin, value: v}); }); });
+  return [...m.values()].sort((x, y)=>y.value - x.value).slice(0, limit || 150);
+}
+const RIA_VM_PRE_MAX = 150;
+/* The workbook as uploaded (or the blank template) with every scheme the book holds listed, and what BOSS can source filled in
+   (05-12-2026): AMC, SEBI category and MF type from the scheme master / AMFI where the upload leaves them blank, and the
+   NAV-computed returns on a reference sheet (Live_NAV_Returns) that the upload does not read — so the report keeps computing
+   them fresh. Composition, sectors, themes, benchmark and the Framework stay for the research team. Only scheme names and
+   ISINs go to the server (and on to AMFI / mfapi.in); nothing about any client, and no holding values, is written to the file. */
+async function riaVmTemplateLive(){
+  if(riaVm.pre) return;
+  riaVm.pre = 'Listing the schemes…'; riaVmRefresh();
+  try {
+    if(!riaVm.at) await riaVmLoad();
+    const sh = riaVm.sheet || {}, m = riaVm.meta || {}, upS = (sh.schemes || []).filter(x=>!riaVmBroad(x.name));
+    const findUp = riaVmMatcher(upS), list = [], seen = new Set();
+    const add = (name, isin, s) => { const k = s ? 'u:' + upS.indexOf(s) : riaVmAutoKey(name, isin); if(seen.has(k)) return; seen.add(k); list.push({name, isin, s}); };
+    upS.forEach(s=>add(s.name, s.isin || '', s));
+    const book = riaVmBookSchemes(RIA_VM_PRE_MAX), inBook = new Set();
+    book.forEach(q=>{ const s = findUp(q.name, q.isin); if(s) inBook.add(s); add(q.name, q.isin, s || null); });
+    if(!list.length) (DB.schemes || []).filter(x=>x && !x.deletedAt && x.schemeName).slice(0, 60).forEach(x=>add(x.schemeName, riaVmIsin(x.isin), null));
+    const ask = list.slice(0, RIA_VM_PRE_MAX + upS.length).map(q=>({name: q.name, isin: q.isin || (q.s && q.s.isin) || ''}));
+    riaVm.pre = 'Reading AMFI for ' + ask.length + ' scheme' + (ask.length === 1 ? '' : 's') + '…'; riaVmRefresh();
+    const auto = ask.length ? await riaVmAutoFetch(ask) : Object.assign(new Map(), {status: {ok: true}});
+    const st = auto.status || {ok: true};
+    const today = riaMxDmy(new Date().toLocaleDateString('en-CA'));
+    const v = x => x == null ? '' : x;
+    let filled = 0, navRows = 0;
+    const schemes = list.map(q=>{
+      const s = q.s || {}, isin = q.isin || s.isin || '', au = auto.get(riaVmAutoKey(q.name, isin)) || null, ms = riaVmMaster(q.name, isin);
+      const fill = (up, mm, aa) => up ? [up, ''] : mm ? [mm, RIA_VM_SRC.master] : aa ? [aa, RIA_VM_SRC.amfi] : ['', ''];
+      const amc = fill(s.amc, ms && ms.amc, au && au.amc), cat = fill(s.category, ms && ms.category, au && au.category), typ = fill(s.type, ms && ms.type, au && au.type);
+      const by = [...new Set([amc[1], cat[1], typ[1]].filter(Boolean))];
+      if(by.length) filled++;
+      const src = [q.s ? 'Uploaded' : 'New — in the book, not in the upload', by.length ? 'AMC / category / type: ' + by.join(', ') : '',
+        !au ? (st.ok ? 'Not matched in AMFI' : 'AMFI not read') : 'AMFI ' + au.code, q.s && !inBook.has(q.s) && book.length ? 'not held in the book' : ''].filter(Boolean).join(' · ');
+      return [q.name, isin, amc[0], cat[0], typ[0], v(s.eq), v(s.feq), v(s.gold), v(s.invit), v(s.debt), v(s.large), v(s.mid), v(s.small), v(s.netEq), v(s.netEq24),
+        s.q1 || '', s.q3 || '', s.q5 || '', v(s.score), s.remarks || '', s.comment || '', src];
+    });
+    const wide = (rows, cols) => {
+      const up = (rows || []).filter(x=>!riaVmBroad(x.scheme)), f = riaVmMatcher(up), out = [], broad = (rows || []).find(x=>riaVmBroad(x.scheme));
+      const keys = cols.concat([...new Set(up.concat(broad ? [broad] : []).flatMap(x=>Object.keys(x.v || {})))].filter(k=>!cols.includes(k)));
+      const used = new Set();
+      list.forEach(q=>{ const r = f(q.name, q.isin); if(r) used.add(r); out.push([q.name, q.isin || ''].concat(keys.map(k=>r && r.v[k] != null ? r.v[k] : ''))); });
+      up.filter(r=>!used.has(r)).forEach(r=>out.push([r.scheme, r.isin || ''].concat(keys.map(k=>r.v[k] != null ? r.v[k] : ''))));
+      out.push(['Broader Market', ''].concat(keys.map(k=>broad && broad.v[k] != null ? broad.v[k] : '')));
+      return [['Scheme Name', 'ISIN'].concat(keys)].concat(out);
+    };
+    const rets = (sh.returns || []).map(r=>[r.scheme, r.isin || '', r.row].concat(RIA_VM_PERIODS.map(p=>r.v[p] != null ? r.v[p] : '')));
+    if(!rets.some(r=>riaVmBroad(r[0]))) rets.push(['Broader Market', '', 'Benchmark']);
+    const nav = [['Scheme Name', 'ISIN', 'AMFI code', 'NAV as of'].concat(RIA_VM_PERIODS)];
+    list.forEach(q=>{ const a = auto.get(riaVmAutoKey(q.name, q.isin || (q.s && q.s.isin) || '')); if(!a || !a.returns) return; navRows++;
+      nav.push([q.name, q.isin || (q.s && q.s.isin) || '', a.code || '', riaMxDmy(a.asOf)].concat(RIA_VM_PERIODS.map(p=>a.returns[p] != null ? a.returns[p] : ''))); });
+    const fw = (sh.framework || []).length ? sh.framework.map(f=>[f.section, f.item, f.profile, f.value != null ? f.value : (f.text || ''), v(f.upper), v(f.lower)]) : riaVmFrameworkRows();
+    await downloadXlsx([
+      {name: 'About', rows: [['Field', 'Value'], ['Source', m.source || ''], ['As of', m.asOf ? riaMxDmy(m.asOf) : ''], ['Note', RIA_VM_NOTE], ['Auto-filled', RIA_VM_AUTO_NOTE],
+        ['Pre-filled by BOSS', 'Downloaded ' + today + (m.file ? ' from the uploaded ' + m.file : ' from the blank template') + ' with ' + book.length + ' scheme' + (book.length === 1 ? '' : 's') + ' the book holds'
+          + (book.length >= RIA_VM_PRE_MAX ? ' (the ' + RIA_VM_PRE_MAX + ' largest)' : '') + '. Blank AMC / SEBI Category / MF Type were filled from the scheme master or AMFI (see the Filled by BOSS column). '
+          + (st.ok ? 'Live_NAV_Returns lists returns computed from AMFI NAV for reference: the upload does not read that sheet, so the report keeps computing them fresh.' : 'AMFI could not be read (' + (st.message || '') + '), so nothing was filled from it.')
+          + ' Fill composition, market cap, net equity, sectors, themes, benchmark and the Framework, then upload this file back. No client names or holding values are in this file.']]},
+      {name: 'Schemes', rows: [RIA_VM_SCHEME_HEAD.concat(['Filled by BOSS'])].concat(schemes)},
+      {name: 'Sectors', rows: wide(sh.sectors, RIA_VM_SECTORS)},
+      {name: 'Themes', rows: wide(sh.themes, RIA_VM_THEMES)},
+      {name: 'Returns', rows: [['Scheme Name', 'ISIN', 'Row'].concat(RIA_VM_PERIODS)].concat(rets)},
+      {name: 'Framework', rows: [RIA_VM_FW_HEAD].concat(fw)},
+      {name: 'Live_NAV_Returns', rows: nav},
+    ], 'Value_Matrix_Prefilled_' + today + '.xlsx');
+    riaVm.msg = '⬇ Pre-filled workbook downloaded — ' + list.length + ' scheme' + (list.length === 1 ? '' : 's') + ' (' + book.length + ' from the book' + (upS.length ? ', ' + upS.length + ' from the upload' : '') + '); '
+      + (st.ok ? filled + ' got AMC / category / type from BOSS, ' + navRows + ' have NAV returns on Live_NAV_Returns.' : 'AMFI could not be read (' + (st.message || '') + '), so nothing was auto-filled.')
+      + ' Fill the composition and Framework, then upload it back.';
+  } catch(e){ riaVm.msg = '⚠ The pre-filled workbook could not be made (' + (e && e.message || e) + ').'; }
+  finally { riaVm.pre = false; riaVmRefresh(); }
 }
 const RIA_VM_AUTO_ROWS = [
   ['Scheme returns (1M – 15Y, since launch, CYTD, calendar years)', 'Computed from AMFI NAV history (mfapi.in) for any scheme the Returns sheet leaves out'],
@@ -68052,7 +68200,8 @@ function renderSettingsValueMatrix(){
       {label: 'Workbook as of', value: m ? (m.asOf ? fmtDate(m.asOf) : fmtDate(m.uploadedAt)) : '—'}, {label: 'Sheets missing', value: m ? missing.length : RIA_VM_SHEETS.length}])}
     <div class="row" style="gap:8px;flex-wrap:wrap;margin:12px 0">
       ${admin ? `<button class="btn primary" id="vmUploadBtn" ${riaVm.busy ? 'disabled' : ''} onclick="riaVmPick()">⬆ Upload Value Matrix workbook (.xlsx)</button>` : ''}
-      <button class="btn ghost" id="vmTemplateBtn" onclick="riaVmTemplate()">⬇ Download template</button></div>
+      <button class="btn ghost" id="vmTemplateBtn" onclick="riaVmTemplate()">⬇ Download template</button>
+      <button class="btn ghost" id="vmPrefillBtn" ${riaVm.pre ? 'disabled' : ''} onclick="riaVmTemplateLive()" title="The uploaded workbook (or the blank template) with every scheme the book holds, AMC / category / type from AMFI, and NAV returns for reference">${riaVm.pre ? esc(riaVm.pre) : '⬇ Download pre-filled (live data)'}</button></div>
     ${admin ? '' : '<div class="small-note">Only an administrator uploads the workbook.</div>'}
     ${riaVm.msg ? `<div class="card" id="vmAdminMsg" style="padding:10px 12px;margin-bottom:12px;white-space:pre-line;font-size:13px">${esc(riaVm.msg)}</div>` : ''}
     ${m ? `<div class="small-note">From <b>${esc(m.file)}</b>${m.source ? ' · Source: ' + esc(m.source) : ''}, uploaded ${esc(fmtDate(m.uploadedAt))}${m.uploadedBy ? ' by ' + esc(m.uploadedBy) : ''}.</div>` : ''}
