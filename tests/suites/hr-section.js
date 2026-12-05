@@ -802,6 +802,7 @@ suite({mail: true}, async t => {
     const r = await t.eval((a)=>eval('(' + a.AS + ')')(a.admin, ()=>{
       DB.hrSourceMaps = [{id:'HRMAP-ZZ1', source:'dst', incentive:true, appraisal:false, userField:''},
                          {id:'HRMAP-ZZ2', source:'reviews', incentive:false, appraisal:true, userField:''}];
+      window._incPerson = false;
       navigate('hrincentive');
       const inc = document.getElementById('content').innerHTML;
       navigate('hrappraisal');
@@ -812,14 +813,14 @@ suite({mail: true}, async t => {
         actual: (DB[c.src.store]||[]).filter(x=>x && !x.deletedAt && c.info.field && x[c.info.field] === a.admin).length}));
       return {real,
         incGrid: /RE Incentive Template/.test(inc),
-        incOpen: /the workbook does not settle/.test(inc),
+        incOpen: /Incentive Amount/.test(inc) && /Total Incentive/.test(inc) && !/the workbook does not settle/.test(inc),
         appEngine: !!window.AppraisalEngine,
         appWhere: /Where each figure comes from/.test(app),
         appMissing: /not in BOSS/.test(app),
         stores: {inc: DB.hrIncentives.length, app: DB.hrAppraisals.length}};
     }), {AS, admin});
     if(!r.incGrid) throw new Error('the Incentive module does not name the workbook it computes');
-    if(!r.incOpen) throw new Error('and it does not raise what that workbook leaves open');
+    if(!r.incOpen) throw new Error('the Incentive dashboard is not the people list (or still shows the open questions)');
     if(!r.appEngine) throw new Error('the appraisal engine is not loaded');
     if(!r.appWhere) throw new Error('the Appraisal module does not say where its figures come from');
     if(!r.appMissing) throw new Error('and it does not name what BOSS cannot supply');

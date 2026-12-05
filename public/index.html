@@ -7732,28 +7732,6 @@ const CMS_FIELDS = {
     {k:'modelPortfolio',l:'Model Portfolio',t:'text'},
     {k:'riskProfile',l:'Risk Profile',t:'select',opts:['Conservative','Moderate','Aggressive']},
   ],
-  /* Everything the lead carried in LMS. Converting copies every lead
-     field onto the client, so these were on the record all along — the
-     form simply never showed them. Same keys as LMS, so the values a
-     lead arrived with are the values shown here. */
-  'Lead Details (from LMS)': [
-    {k:'source',l:'Lead Source',t:'select',optsKey:'lms.sources'},
-    {k:'referrerClientId',l:'Client Name (referred by)',t:'clientselect',show:{field:'source',values:['Client Referral']}},
-    {k:'referrerPartnerId',l:'Partner Name (referred by)',t:'partnerselect',show:{field:'source',values:['Partner','Sub Distributor']}},
-    {k:'referrerEmployeeId',l:'Employee Name (referred by)',t:'team',show:{field:'source',values:['Employee Referral']}},
-    {k:'referralName',l:'Referral Name',t:'text'},
-    {k:'callType',l:'Call Type',t:'select',opts:['Outbound','Inbound']},
-    {k:'productInterest',l:'Product Interest',t:'select',opts:['Mutual Funds','Life Insurance','Health Insurance','General Insurance','PMS','AIF','LAS','Other']},
-    {k:'fslLevel',l:'FSL Level',t:'select',optsKey:'lms.fslLevels'},
-    {k:'modeOfHolding',l:'Mode of Holding',t:'select',opts:['Single','Joint']},
-    {k:'age',l:'Age',t:'number',num:{min:0,max:120}},
-    {k:'occupation',l:'Occupation',t:'text'},
-    {k:'lmsOwner',l:'Lead Owner in LMS (Team Member Assigned)',t:'team'},
-    {k:'relationshipMember',l:'Relationship Member Name',t:'team'},
-    {k:'operationsMember',l:'Operations Team Member Name (OE)',t:'team'},
-    {k:'nextFollowup',l:'Next Follow-up',t:'date'},
-    {k:'description',l:'Lead Description / Notes',t:'textarea'},
-  ],
   'Insurance Underwriting Details': [
     {k:'height',l:'Height (cm)',t:'number',num:{min:30,max:272},ph:'e.g., 170',vm:'Please enter a valid height.'},
     {k:'weight',l:'Weight (kg)',t:'number',num:{min:2,max:400},ph:'e.g., 65',vm:'Please enter a valid weight.'},
@@ -16554,8 +16532,9 @@ async function doTransitionNow(module, recordId, transitionId, opts){
   if(module === 'CMS'){
     record[RECORD_STATE_FIELD[module]] = t.to;
     record.blueprintHistory = record.blueprintHistory || [];
-    record.blueprintHistory.push(auto ? {state:t.to, at:new Date().toISOString(), by:SYSTEM_BY, via:t.label + ' (automatic)', auto:true}
-                                      : {state:t.to, at:new Date().toISOString(), by: byClient ? 'client' : currentUser, via: byClient ? t.label + ' (submitted by the client)' : t.label});
+    record.blueprintHistory.push(byClient ? {state:t.to, at:new Date().toISOString(), by:'client', via:t.label + ' (submitted by the client)'}
+                                      : auto ? {state:t.to, at:new Date().toISOString(), by:SYSTEM_BY, via:t.label + ' (automatic)', auto:true}
+                                      : {state:t.to, at:new Date().toISOString(), by:currentUser, via:t.label});
     /* An automatic move leaves the person where they are: it only redraws, and never on a half-typed form. */
     if(auto){ try { if(!liveScreenDirty()) render(); } catch(e){} }
     else if(currentView === 'cms') navigate('cms', clientDetailId || record.id); else render();
@@ -16577,8 +16556,9 @@ async function doTransitionNow(module, recordId, transitionId, opts){
   try {
     record[RECORD_STATE_FIELD[module]] = t.to;
     record.blueprintHistory = record.blueprintHistory || [];
-    record.blueprintHistory.push(auto ? {state:t.to, at:new Date().toISOString(), by:SYSTEM_BY, via:t.label + ' (automatic)', auto:true}
-                                      : {state:t.to, at:new Date().toISOString(), by: byClient ? 'client' : currentUser, via: byClient ? t.label + ' (submitted by the client)' : t.label});
+    record.blueprintHistory.push(byClient ? {state:t.to, at:new Date().toISOString(), by:'client', via:t.label + ' (submitted by the client)'}
+                                      : auto ? {state:t.to, at:new Date().toISOString(), by:SYSTEM_BY, via:t.label + ' (automatic)', auto:true}
+                                      : {state:t.to, at:new Date().toISOString(), by:currentUser, via:t.label});
     await save(dbKey);
     await logAudit(module, record.id, 'Stage Change', [{field:'stage', oldValue:stateLabel(module,cur), newValue:stateLabel(module,t.to)}]);
     await handleBlueprintSideEffect(module, record, t);
@@ -53539,7 +53519,8 @@ function dbtReviewChoices(val, onlyClient){
   } catch(e){}
   const out = mine.slice();
   if(val && !out.some(r=>r.id === val)){ const r = all.find(x=>x.id === val); if(r) out.push(r); }
-  return out.sort((a, b)=>String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+  const when = r => String(r.meetingDate || r.reviewDate || r.scheduledDate || r.createdAt || '');
+  return out.sort((a, b)=>when(b).localeCompare(when(a)))
     .map(r=>({value: r.id, label: reviewRecordLabel(r.id)}));
 }
 async function dbtRaiseEntry(data, opts){
@@ -57553,9 +57534,24 @@ function viewDWT(){
       ${viewOnly ? '' : `<button class="btn primary sm" onclick="openDwtSlotEditor('${dates.includes(today)?today:dates[0]}','')">+ Add activity</button>`}
     </div>
     <div class="small-note" style="margin-top:0">Planned and actual are one week (03-12-2026): click a block to see its plan, write the <b>Actual Work</b> done and mark it <b>Completed</b> — the actual work shows on the week in place of the planned name. ${done? `<b>${done}</b> completed this week.`:''}</div>
+    ${dwtWeekSummaryHtml(blocks, viewOnly)}
     ${dwtTableHtml(st, blocks, dates, g, slots, viewOnly, today)}
     ${dwtEodPanel(st, blocks, dates)}
   `;
+}
+function dwtWeekSummaryHtml(blocks, viewOnly){
+  if(!blocks.length) return '';
+  const done = blocks.filter(b=>b.status === 'Completed').length;
+  const missed = blocks.filter(b=>{ const g = dwtGridConfig(); const st = b.plannedStart ? timeToMin(b.plannedStart) : null;
+    return dwtIsMissed(Object.assign({}, b, st == null ? {} : {_startMin: st, _dur: b.durationMin || g.slot})); }).length;
+  const planMin = blocks.reduce((n, b)=>n + (b.plannedStart ? (b.durationMin || 0) : 0), 0);
+  const actMin = blocks.filter(b=>b.status === 'Completed').reduce((n, b)=>{
+    if(b.actualStart && b.actualEnd){ const d = timeToMin(b.actualEnd) - timeToMin(b.actualStart); if(d > 0) return n + d; }
+    return n + (b.plannedStart ? (b.durationMin || 0) : 0); }, 0);
+  const h = m => (Math.round(m / 6) / 10) + ' h';
+  return `<div class="dwt-summary" id="dwtSummary">
+    <span><b>${blocks.length}</b> planned</span><span class="ok"><b>${done}</b> done</span>${missed ? `<span class="warn"><b>${missed}</b> missed</span>` : ''}
+    <span>${h(planMin)} planned · ${h(actMin)} done</span></div>`;
 }
 function dwtDoneTick(b){ return b.status==='Completed' ? '<span class="dwt-tick">✓</span> ' : ''; }
 /* THE WEEK AS A TABLE (02-12-2026). Asked for: a clear week like a timetable — a row per time slot, a
@@ -59202,17 +59198,12 @@ function dbtBatchFields(i){
      as the source opens the client's RMS records to choose from. */
   const row = (b.rows || [])[i] || {};
   const withRms = [];
-  base.forEach(f=>{
-    /* One RMS Record box: this client's own reviews (the Business form's
-       firm-wide review picker is left to that form). */
-    if(f.k === 'reviewId') return;
-    withRms.push(f);
-    if(f.k === 'sourceOfBusiness') withRms.push(dbtRmsRecordField(row.clientId));
-  });
+  base.forEach(f=>{ withRms.push(f); });
   return withRms.map(f=>{
     const g = Object.assign({}, f, {k: f.k + '__' + i});
     /* on a client's own profile, only that client's reviews */
-    if(f.k === 'reviewId' && b.fixedName && (b.rows[i] || {}).clientId) g.onlyClient = b.rows[i].clientId;
+    /* a client chosen (or the client's own profile): only that client's reviews */
+    if(f.k === 'reviewId' && (b.rows[i] || {}).clientId) g.onlyClient = b.rows[i].clientId;
     if(f.showIf) g.showIf = Object.assign({}, f.showIf, {field: f.showIf.field + '__' + i});
     if(f.altLabel) g.altLabel = Object.assign({}, f.altLabel, {field: f.altLabel.field + '__' + i});
     return g;
@@ -59233,15 +59224,6 @@ function dbtRmsRecordsFor(clientId){
 function dbtRmsLabel(r){
   return [r.id, r.meetingDate ? fmtDate(r.meetingDate) : '', r.reviewType || r.meetingCategory || '',
     r.meetingMode || '', r.status || ''].filter(Boolean).join(' · ');
-}
-function dbtRmsRecordField(clientId){
-  const recs = dbtRmsRecordsFor(clientId);
-  const labels = {};
-  recs.forEach(r=>{ labels[r.id] = dbtRmsLabel(r); });
-  return {k:'reviewId', l:'RMS Record', t:'select', opts: recs.map(r=>r.id), optLabels: labels,
-    showIf:{field:'sourceOfBusiness', values: dbtRmsSources()},
-    h: clientId ? (recs.length ? 'The review this business came out of.' : 'This client has no RMS records yet.')
-      : 'Pick the client first, then the review this business came out of.'};
 }
 function dbtBlankRow(clientId){
   const b = window._dbtBatch || {};
@@ -59381,7 +59363,7 @@ async function saveDbtBatch(){
       const rv = (DB.reviews || []).find(x=>x && x.id === rows[i].reviewId);
       if(rv && rv.clientId) rows[i].clientId = rv.clientId;
     }
-    const problem = businessEntryProblem(rows[i]) || dbtRmsProblem(rows[i]);
+    const problem = dbtRmsProblem(rows[i]) || businessEntryProblem(rows[i]);
     if(problem){
       alert((rows.length > 1 ? 'DBT ' + (i + 1) + ': ' : '') + problem);
       dbtFocusRow(i);
@@ -59471,6 +59453,8 @@ function businessOwnerName(e){
 /* Business from a review has to name which review, when the client has any. */
 function dbtRmsProblem(row){
   if(!dbtIsRmsSource(row.sourceOfBusiness)){ if(row.reviewId) row.reviewId = ''; return ''; }
+  /* no client yet: the review names the client (FINOWISE_BOSS), so it is the review that is asked for */
+  if(!row.clientId && !row.leadId && !row.reviewId) return 'Pick the RMS record this business comes from.';
   const recs = dbtRmsRecordsFor(row.clientId);
   if(!row.reviewId) return recs.length ? 'Pick the RMS record this business came out of.' : '';
   if(!recs.some(r=>r.id === row.reviewId)) return 'That RMS record belongs to a different client.';

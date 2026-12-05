@@ -6364,6 +6364,10 @@ function websiteLeadCors(req, res) {
 }
 function websiteLeadThrottled(req) {
   const ip = callerIp(req), now = Date.now();
+  // A call from this machine itself is not a stranger: nginx hands every
+  // visitor's own address on (trust proxy), so only the server, its health
+  // checks and the test suites ever arrive as loopback.
+  if (ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1') return false;
   const hits = (websiteLeadHits.get(ip) || []).filter((t) => now - t < 60 * 1000);
   hits.push(now);
   websiteLeadHits.set(ip, hits);

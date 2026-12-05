@@ -32,8 +32,9 @@ suite(async t => {
 
   await t.step('every heading has its filter', async () => {
     const n = await t.eval(()=>[...document.querySelectorAll('#dstTable .dst-colf-row th')].filter(th=>th.querySelector('select, input[type=search]')).length);
-    if(n !== 10) throw new Error(n + ' columns with a filter');
-    return '10 filters, one per column';
+    /* no Task Time column: a main task has no time of its own (FINOWISE_BOSS 03-12-2026) */
+    if(n !== 9) throw new Error(n + ' columns with a filter');
+    return '9 filters, one per column';
   });
 
   await t.step('typing in Task filters as you type, and the box keeps its focus', async () => {
@@ -46,7 +47,7 @@ suite(async t => {
     return 'one row: ' + r[0];
   });
 
-  await t.step('Status, Urgency, Due, Task Time and Sub-tasks each narrow the list; together they combine; Clear brings everything back', async () => {
+  await t.step('Status, Urgency and Due each narrow the list; together they combine; Clear brings everything back', async () => {
     const pick = async (k, v) => { await t.page.selectOption('#dstCol_' + k, v); await t.page.keyboard.press('Escape'); await t.wait(250); return rows(); };
     const status = await pick('status', 'Completed');
     await t.eval(()=>{ window._dstCol = {}; render(); });
@@ -56,8 +57,8 @@ suite(async t => {
     await t.eval(()=>{ window._dstCol = {}; render(); });
     const nodue = await pick('due', 'none');
     await t.eval(()=>{ window._dstCol = {}; render(); });
-    const time = await pick('time', 'has');
-    const both = await pick('status', 'Assigned');
+    await pick('urg', 'Critical');
+    const both = await pick('status', 'Completed');
     await t.eval(()=>document.getElementById('dstColClear').click()); await t.wait(250);
     const all = await rows();
     const bad = [];
@@ -65,10 +66,10 @@ suite(async t => {
     if(urg.length !== 1 || !/Redemption/.test(urg[0])) bad.push('urgency ' + urg);
     if(overdue.length !== 1 || !/Redemption/.test(overdue[0])) bad.push('overdue ' + overdue);
     if(nodue.length !== 1 || !/Statement/.test(nodue[0])) bad.push('no due ' + nodue);
-    if(time.length !== 1 || both.length !== 0) bad.push('time ' + time + ' / combined ' + both);
+    if(both.length !== 0) bad.push('combined ' + both);
     if(all.length !== 4) bad.push('after clear ' + all.length);
     if(bad.length) throw new Error(bad.join(' | '));
-    return 'Completed → Query; Critical → Redemption; Overdue → Redemption; No due date → Statement; has a time + Assigned → none; cleared → all 4';
+    return 'Completed → Query; Critical → Redemption; Overdue → Redemption; No due date → Statement; Critical + Completed → none; cleared → all 4';
   });
 
   await t.step('nothing went wrong on the page', async () => {
