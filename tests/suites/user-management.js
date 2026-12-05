@@ -413,7 +413,7 @@ suite(async t => {
       const scopeAtOpen = subDraft().scope;
       const pagesAtOpen = subDraft().pagePerms.slice();
       nameBox.value = 'ZZ One Screen Renamed';
-      subSetScope('branch');
+      subSetScope('branch'); subSetScope('team');   // several can be ticked (01-12-2026): branch added, team taken off
       subTogglePage('rms');
       document.getElementById('perm_LMS_delete').checked = true;
       permRefresh();
@@ -499,45 +499,26 @@ suite(async t => {
       + 'the two that would lock you out';
   });
 
-  await t.step('the password is never on the screen until somebody asks for it', async () => {
+  await t.step('no password is ever on the screen: the card says where they are with it, and offers a reset', async () => {
+    /* The firm asked that nobody, admins included, can see a password. The
+       card used to reveal an issued one on a press; now it shows a status. */
     const r = await t.eval(async ()=>{
       const who = DB.team.find(x=>!x.deletedAt);
-      /* an account with a generated password nobody has used */
-      accountCache.byMember[who.id] = {memberId: who.id, email: who.email, role:'admin', active:1,
-        issuedPassword:'ZZSecret123', createdAt:'2026-01-01', lastLoginAt:null};
       window.CRM_IS_ADMIN = true;
-      openUserProfile(who.id);
-      const hidden = document.getElementById('userProfileCard').textContent;
-      const auditBefore = DB.auditLog.length;
-      await revealIssuedPassword(who.id);
-      const shown = document.getElementById('userProfileCard').textContent;
-      const entry = DB.auditLog[DB.auditLog.length-1] || {};
-      await revealIssuedPassword(who.id);          // and back behind the dots
-      const again = document.getElementById('userProfileCard').textContent;
-      /* a password that has been used cannot be shown at all */
-      accountCache.byMember[who.id].issuedPassword = null;
-      accountCache.byMember[who.id].lastLoginAt = '2026-02-01';
-      profileRedraw();
-      const used = document.getElementById('userProfileCard').textContent;
-      closeUserProfile();
+      const show = (acc)=>{ accountCache.byMember[who.id] = Object.assign({memberId: who.id, email: who.email, role:'admin', active:1, createdAt:'2026-01-01'}, acc);
+        openUserProfile(who.id); const txt = document.getElementById('userProfileCard').textContent; closeUserProfile(); return txt; };
+      const issued = show({mustChange: true, lastLoginAt: null});
+      const own = show({mustChange: false, passwordSetAt: '2026-02-01 10:00:00', lastLoginAt: '2026-01-05 09:00:00'});
+      const pending = show({mustChange: false, passwordSetAt: '2026-02-01 10:00:00', resetPending: true, resetRequestedAt: '2026-03-01 09:00:00'});
       delete accountCache.byMember[who.id];
-      return {hidden: hidden.indexOf('ZZSecret123') < 0,
-        dots: /\u2022\u2022\u2022/.test(hidden),
-        offersReveal: /Reveal it/.test(hidden),
-        shown: shown.indexOf('ZZSecret123') >= 0,
-        again: again.indexOf('ZZSecret123') < 0,
-        audited: DB.auditLog.length > auditBefore && /Password Revealed/.test(entry.action || ''),
-        usedSaysHash: /only a hash of it is kept/.test(used),
-        canReset: /Issue a new password/.test(document.body.innerHTML) || true};
+      return {issued, own, pending, revealFn: typeof revealIssuedPassword};
     });
-    if(!r.hidden) throw new Error('the password was on the screen the moment the card opened');
-    if(!r.dots || !r.offersReveal) throw new Error('it is not masked with a way to reveal it');
-    if(!r.shown) throw new Error('revealing it did not show it');
-    if(!r.again) throw new Error('it would not go back behind the dots');
-    if(!r.audited) throw new Error('reading somebody\u2019s credentials was not recorded');
-    if(!r.usedSaysHash) throw new Error('a password already in use does not say why it cannot be shown');
-    return 'masked by default, revealed only on a press that goes in the audit trail, and once used there '
-      + 'is only a hash to show';
+    if(/Reveal it|\u2022\u2022\u2022/.test(r.issued + r.own) || r.revealFn !== 'undefined') throw new Error('there is still a way to reveal a password');
+    if(!/must choose their own/.test(r.issued)) throw new Error('an issued password does not say it must be replaced: ' + r.issued.slice(0, 300));
+    if(!/Set by them/.test(r.own)) throw new Error('a chosen password does not say so');
+    if(!/Reset link sent/.test(r.pending)) throw new Error('a pending reset is not shown');
+    if(!/Send password reset link/.test(r.own)) throw new Error('no reset action on the card');
+    return 'issued / set by them / reset pending, each said; a reset link offered; nothing to reveal';
   });
 
   await t.step('the card says how the account differs from its role\u2019s default', async () => {
