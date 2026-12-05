@@ -68163,6 +68163,7 @@ function riaVmCompute(c, vm, auto){
     const amc = pick(s && s.amc, ms && ms.amc, au && au.amc, p.amc) || ['Other', '—'];
     return {p, s, au, name: p.scheme, value: numVal(p.current), pct: total ? numVal(p.current) / total * 100 : 0,
       type: typ[0], cat: cat[0], amc: amc[0], src: {type: typ[1], cat: cat[1], amc: amc[1]}, fq: riaVmFirmQ(p.scheme),
+      sleeve: /\(platform sleeve\)|^Unclassified holdings/i.test(String(p.scheme || '')),
       sec: s ? findSector(s.name, s.isin) : null, th: s ? findTheme(s.name, s.isin) : null};
   }).sort((a, b)=>b.value - a.value);
   const group = key => { const m = new Map(); rows.forEach(r=>m.set(r[key], (m.get(r[key]) || 0) + r.value));
@@ -68237,8 +68238,13 @@ function riaVmCompute(c, vm, auto){
     ['Quartiles', tally(r=>r.s && (r.s.q1 || r.s.q3 || r.s.q5) ? 'Uploaded (1Y / 3Y / 5Y)' : null) + (rows.some(r=>r.fq) ? (rows.some(r=>r.s && (r.s.q1 || r.s.q3 || r.s.q5)) ? ' · ' : '') + rows.filter(r=>r.fq).length + ' from the firm quartile sheet (calendar years)' : '') || 'not available'],
     ['Asset / market cap / sectors / themes', mTotal ? matched.length + ' scheme' + (matched.length > 1 ? 's' : '') + ' uploaded' + (riaVmVendorFill() ? '' : '; no data vendor connected') : 'Not in the uploaded Value Matrix sheet; no data vendor connected'],
     ['Valuation framework', fw.length ? 'Uploaded (Framework sheet)' : 'Not in the uploaded Value Matrix sheet']];
-  const amcs = group('amc'), topAmc = amcs[0];
+  const amcs = group('amc'), known = rows.filter(r=>!r.sleeve && r.src.amc !== '—'), kTotal = known.reduce((x, r)=>x + r.value, 0);
+  const topAmc = kTotal ? [...known.reduce((m, r)=>m.set(r.amc, (m.get(r.amc) || 0) + r.value), new Map()).entries()]
+    .map(([label, value])=>({label, pct: value / total * 100})).sort((a, b)=>b.pct - a.pct)[0] : null;
+  const sleeves = rows.filter(r=>r.sleeve), sleeveValue = sleeves.reduce((x, r)=>x + r.value, 0);
   const obs = [];
+  if(sleeves.length) obs.push(riaVmP(total ? sleeveValue / total * 100 : 0) + ' of the value is a platform total with no scheme names (' + sleeves.map(r=>r.name.replace(/\s*\(platform sleeve\)/i, '')).join(', ')
+    + '), so it is left out of the category, AMC, quartile and return figures. A scheme-wise holdings upload for this client fills it in.');
   if(topAmc && topAmc.pct > amcLimit) obs.push('Single AMC exposure above ' + amcLimit + '% (' + topAmc.label + ' ' + riaVmP(topAmc.pct) + ').');
   if(asset && !(asset.feq > 0)) obs.push('No holding in foreign equities. They provide diversification during domestic uncertainties.');
   if(asset && !(asset.gold > 0)) obs.push('No allocation to gold. Gold helps diversify the portfolio and can bring stability during domestic and global market uncertainty.');
@@ -68252,7 +68258,7 @@ function riaVmCompute(c, vm, auto){
   if(tilt){ const rv = tilt.filter(x=>x.comment === 'Subject to review').length, mg = tilt.filter(x=>x.comment === 'Marginal Deviation').length;
     summary.push(['Sectoral Review', rv ? rv + ' theme' + (rv > 1 ? 's' : '') + ' opposite to the valuation framework' : mg ? 'Marginal deviation from the sectoral valuation' : 'In line with the sectoral valuation',
       rv ? 'Review the opposing themes' : mg ? 'Scope of optimisation' : 'Hold']); }
-  return {c, name: clientDisplayName(c), profile, total, rows, matched, mTotal, coverage: total ? mTotal / total * 100 : 0, unmatched,
+  return {c, name: clientDisplayName(c), profile, total, rows, matched, mTotal, coverage: total ? mTotal / total * 100 : 0, unmatched, sleeves, sleeveValue,
     byType: group('type'), byCat: group('cat'), amcs, asset, mcap, mcB, mcF, sectors: sectorRows, tilt, thr, equity, cap, returns, trailing, quart, hybrid, obs, summary,
     meta: vm.meta || {}, fwHas: fw.length > 0, sheetUp: !!(sh.schemes || []).length, sources, navAsOf, autoStatus: auto.status || {ok: true}};
 }
@@ -68304,6 +68310,17 @@ async function riaVmAnswer(intent){
     return {};
   }
   const M = v => money(Math.round(v)), asOf = x.meta.asOf ? fmtDate(x.meta.asOf) : fmtDate(x.meta.uploadedAt);
+  if(x.sleeves.length === x.rows.length){
+    ai.turns.push({role: 'assistant', engine: 'valuematrix', clients: [{id: c.id, name: clientDisplayName(c)}], actions: acts, content: [
+      '## Value Matrix report — ' + x.name,
+      'BOSS holds no **scheme-wise** holdings for ' + x.name + ' — only a platform total: ' + x.sleeves.map(r=>r.name.replace(/\s*\(platform sleeve\)/i, '') + ' ' + M(r.value)).join(', ') + '.',
+      '',
+      'A Value Matrix review is built scheme by scheme (each scheme’s category, AMC, returns, quartiles and asset split), so it cannot be drawn from a total — and nothing is estimated, so no report was made.',
+      '',
+      '**To get the report:** upload a holdings file that lists this client’s schemes (scheme name or ISIN with current value) — the platform’s scheme-wise holdings report, or the Multi Assets upload with its Detailed Portfolio rows — then ask again.'
+        + (x.sheetUp ? '' : ' For the asset / market-cap / sector look-through and the framework review, an administrator also uploads the monthly workbook under **Setup → Value Matrix Data (RIA AI)**.')].join('\n')});
+    return {};
+  }
   const L = [];
   L.push('## Value Matrix report — ' + x.name);
   L.push('Risk profile: **' + (x.profile || 'not on record') + '** · Portfolio value **' + M(x.total) + '** across ' + x.rows.length + ' holding' + (x.rows.length > 1 ? 's' : '')
@@ -68360,7 +68377,7 @@ function riaVmPdfBlocks(x){
   b.push({t: 'h3', text: 'MF type', keep: 160}); b.push({t: 'donutTable', items: x.byType.map(g=>({label: riaPdfClean(g.label), value: Math.round(g.value), display: M(g.value)})), valueLabel: 'Value', centre: P(x.byType[0] ? x.byType[0].pct : 0), centreNote: x.byType[0] ? riaPdfClean(x.byType[0].label) : ''});
   b.push({t: 'h3', text: 'AMC wise allocation', keep: 120}); b.push({t: 'bars', items: x.amcs.slice(0, 10).map(g=>({label: riaPdfClean(g.label), value: Math.round(g.pct * 10) / 10, note: P(g.pct)})), color: C.blue});
   /* 2. Scheme-wise asset & market cap */
-  b.push({t: 'band', text: 'Asset allocation and market cap break-up (scheme wise)', sub: 'As per the Value Matrix sheet dated ' + asOf + '. Share = of the matched value; Intl = foreign equity; Gold = gold / commodities; Debt = debt and others; market cap of the equity portion.'});
+  b.push({t: 'band', text: 'Asset allocation and market cap break-up (scheme wise)', sub: (x.sheetUp ? 'As per the Value Matrix sheet dated ' + asOf : 'Value Matrix workbook not uploaded') + '. Share = of the matched value; Intl = foreign equity; Gold = gold / commodities; Debt = debt and others; market cap of the equity portion.'});
   if(x.matched.length) b.push({t: 'table', size: 7.4, cols: [{label: 'Scheme', w: 2.1, bold: true}, {label: 'Share', w: 0.66}, {label: 'Equity', w: 0.66}, {label: 'Intl', w: 0.62}, {label: 'Gold', w: 0.62},
     {label: 'InvITs', w: 0.64}, {label: 'Debt', w: 0.62}, {label: 'Large', w: 0.62}, {label: 'Mid', w: 0.58}, {label: 'Small', w: 0.62}],
     rows: x.matched.map(r=>[riaPdfClean(r.name), P(x.mTotal ? r.value / x.mTotal * 100 : 0)].concat(['eq', 'feq', 'gold', 'invit', 'debt', 'large', 'mid', 'small'].map(k=>r.s[k] ? P(r.s[k]) : '–')))});

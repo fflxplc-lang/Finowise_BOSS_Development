@@ -73,6 +73,13 @@ const SEED = async () => {
   h(a, 'ZZ Flexicap Fund - Regular Plan - Growth', 70000, 'INF000ZZ0001');
   h(a, 'ZZ Large & Mid Cap Fund Direct Growth', 30000);
   h(a, 'ZZ Unlisted Opportunities Fund', 10000);
+  /* a client whose platform report gave only a total (a sleeve), no scheme names */
+  const sl = mk('Zzvm Sleeveonly', 'Moderate');
+  DB.platformHoldings.push({id: uid('PFH'), clientId: sl.id, platform: 'nj', invested: 150000, current: 199308, sleeves: {Others: {invested: 150000, current: 199308}}});
+  /* and one with a scheme beside a sleeve */
+  const mx = mk('Zzvm Mixedbag', 'Moderate');
+  h(mx, 'ZZ Flexicap Fund - Regular Plan - Growth', 60000, 'INF000ZZ0001');
+  DB.platformHoldings.push({id: uid('PFH'), clientId: mx.id, platform: 'nj', invested: 30000, current: 40000, sleeves: {Others: {invested: 30000, current: 40000}}});
   /* a second client, for the report with no workbook: a real scheme of the firm's quartile sheet and a ZZ one */
   const b = mk('Zzvm Parikhson', 'Moderate');
   h(b, 'Parag Parikh Flexi Cap Fund - Regular Plan - Growth', 50000);
@@ -259,6 +266,16 @@ suite(async t => {
     if(BAD.test(r.text)) throw new Error('order word in the PDF: ' + r.text.match(new RegExp('.{60}' + BAD.source + '.{60}'))[0]);
     if(/[A-Z]{5}[0-9]{4}[A-Z]/.test(r.text)) throw new Error('a PAN-shaped value in the PDF');
     return r.file + ': ' + r.pages + ' pages, ' + r.types.length + ' blocks';
+  });
+
+  await t.step('5b. platform totals only: the reason and the fix, no hollow PDF; a sleeve beside a scheme is named, never an "Other" AMC', async () => {
+    const a = await ask('value matrix report Zzvm Sleeveonly');
+    if(a.engine !== 'valuematrix' || !/no \*\*scheme-wise\*\* holdings/.test(a.content) || !/Others ₹1,99,308/.test(a.content) || !/no report was made/.test(a.content)
+      || a.actions.some(l => /PDF/.test(l))) throw new Error(JSON.stringify(a).slice(0, 900));
+    const b = await ask('value matrix report Zzvm Mixedbag');
+    if(b.engine !== 'valuematrix' || !/## Value Matrix report — Zzvm Mixedbag/.test(b.content) || !/40\.0% of the value is a platform total with no scheme names \(Others\)/.test(b.content)
+      || /Single AMC exposure above 40% \(Other /.test(b.content) || !b.actions.some(l => /PDF/.test(l))) throw new Error(b.content.slice(0, 2000));
+    return 'sleeve-only: reason + upload steps, no PDF; mixed: report with the sleeve named';
   });
 
   await t.step('6. no order words in the chat answer; an empty workbook is refused and the saved one kept', async () => {
