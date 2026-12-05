@@ -90,8 +90,15 @@ suite(async t => {
       null, {timeout: 60000, polling: 100}).catch(()=>{});
     await p.waitForTimeout(800);
     const r = await p.evaluate(() => ({text: document.body.innerText, shown: window._shown,
-      signOut: !!document.querySelector('button[onclick="signOut()"]')}));
+      signOut: !!document.querySelector('button[onclick="signOut()"]'), blocks: UNLINKED_SIGNIN_BLOCKS,
+      banner: (document.getElementById('unlinkedBanner') || {}).textContent || ''}));
     await ctx.close();
+    /* TEST copy: blocking is switched off (UNLINKED_SIGNIN_BLOCKS); the page opens with
+       the red "not linked" banner instead — signin-member.js covers that in full. */
+    if(!r.blocks){
+      if(!/not linked to a team member/.test(r.banner)) throw new Error('no "not linked" banner: ' + r.text.slice(0, 200));
+      return 'blocking off on this copy: the red "not linked" banner is shown';
+    }
     if(r.shown.length) throw new Error('the app was drawn as ' + JSON.stringify(r.shown));
     if(!/not linked to a team member/.test(r.text)) throw new Error('no explanation on the page: ' + r.text.slice(0, 200));
     if(!r.signOut) throw new Error('no way to sign out');
