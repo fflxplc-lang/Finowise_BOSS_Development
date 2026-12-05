@@ -89,6 +89,8 @@ const SEED = async () => {
   h(a, 'ZZ Flexicap Fund - Regular Plan - Growth', 70000, 'INF000ZZ0001');
   h(a, 'ZZ Large & Mid Cap Fund Direct Growth', 30000);
   h(a, 'ZZ Unlisted Opportunities Fund', 10000);
+  /* a stock from a multi-asset upload: not a mutual fund, so left out of the review (every figure below stays as it was) */
+  DB.platformHoldings.push({id: uid('PFH'), clientId: a.id, platform: 'motilal-oswal', product: 'Stocks', schemeName: 'ZZ Steel Ltd', invested: 20000, current: 25000});
   /* a client whose platform report gave only a total (a sleeve), no scheme names */
   const sl = mk('Zzvm Sleeveonly', 'Moderate');
   DB.platformHoldings.push({id: uid('PFH'), clientId: sl.id, platform: 'nj', invested: 150000, current: 199308, sleeves: {Others: {invested: 150000, current: 199308}}});
@@ -246,6 +248,8 @@ suite(async t => {
   await t.step('3. "value matrix report <client>": summary, look-through, framework review — each figure worked by hand', async () => {
     await fresh();
     rep = await ask('value matrix report Zzvm Rameshwar');
+    has(rep, 'Left out of this mutual fund review: Stocks ₹25,000 (multi-asset holdings that are not mutual funds).');
+    if(/ZZ Steel/.test(rep.content)) throw new Error('the stock is in the mutual fund review');
     const a = rep;
     if(a.engine !== 'valuematrix') throw new Error('engine ' + a.engine + ': ' + a.content.slice(0, 600));
     has(a, '## Value Matrix report — Zzvm Rameshwar');

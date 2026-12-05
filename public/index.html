@@ -64421,7 +64421,9 @@ function riaSchemeHoldingsOf(clientId){
 function riaPositions(c){ return c && Array.isArray(c._rows) && c._rows.length > 1 ? [].concat(...c._rows.map(riaPositionsOne)) : riaPositionsOne(c && c._rows ? c._rows[0] : c); }
 function riaPositionsOne(c){
   const out = [];
-  const add = (p) => { if(numVal(p.current) > 0 || numVal(p.invested) > 0) out.push(Object.assign({clientId:c.id, amc:'', cat:null, start:'', xirr:null}, p)); };
+  /* product: what a multi-asset row says it is (MF, Stocks, PMS …) — the Value Matrix review reads mutual funds only (05-12-2026) */
+  let prod = '';
+  const add = (p) => { if(numVal(p.current) > 0 || numVal(p.invested) > 0) out.push(Object.assign({clientId:c.id, amc:'', cat:null, start:'', xirr:null}, prod ? {product: prod} : {}, p)); };
   const asPos = (scheme, invested, current, start, xirr, src) => {
     const cat = riaCategoryOf(scheme);
     return {scheme, invested: numVal(invested), current: numVal(current), start: start || '', xirr: xirr==='' || xirr==null ? null : numVal(xirr),
@@ -64429,7 +64431,9 @@ function riaPositionsOne(c){
   };
   const holdings = riaSchemeHoldingsOf(c.id);
   let unclassified = 0, uInv = 0, uX = null;
+  const uProd = new Set();
   holdings.forEach(h=>{
+    prod = h.product || '';
     const cur = typeof lexiHoldingValue==='function' ? lexiHoldingValue(h).value : numVal(h.current);
     if(h.schemeName){
       const p = asPos(h.schemeName, h.invested, cur, h.purchaseDate || h.startDate || h.accountOpenDate, h.xirr, 'holding');
@@ -64443,8 +64447,9 @@ function riaPositionsOne(c){
     if(sl.length) return sl.forEach(k=>{ const s = h.sleeves[k]; add({scheme: k + ' (platform sleeve)', invested: numVal(s.invested), current: numVal(s.current),
       start: h.accountOpenDate || '', xirr: s.xirr==null || s.xirr==='' ? null : numVal(s.xirr), cls: RIA_SLEEVE_CLASS[k] || 'Unclassified',
       cat: RIA_SLEEVE_CLASS[k]==='Equity' ? {id:'_Equity', label:'Equity (sleeve)', mix:[1,0,0]} : RIA_SLEEVE_CLASS[k]==='Debt' ? {id:'_Debt', label:'Debt (sleeve)', mix:[0,1,0]} : null, src:'sleeve'}); });
-    unclassified += cur; uInv += numVal(h.invested); if(h.xirr!=null && h.xirr!=='') uX = numVal(h.xirr);
+    unclassified += cur; uInv += numVal(h.invested); if(h.xirr!=null && h.xirr!=='') uX = numVal(h.xirr); uProd.add(h.product || 'MF');
   });
+  prod = '';
   /* SIP schemes say what a client-level total is made of. */
   const sips = (DB.platformSips||[]).filter(s=>s.clientId===c.id && !s.deletedAt && s.schemeName && numVal(s.current) > 0);
   if(!out.some(p=>p.src==='holding')){
@@ -64454,7 +64459,8 @@ function riaPositionsOne(c){
       unclassified = Math.max(0, unclassified - sipSum); uInv = Math.max(0, uInv - sips.reduce((n,s)=>n + numVal(s.invested), 0));
     }
   }
-  if(unclassified > 0) add({scheme:'Unclassified holdings (no scheme in the report)', invested: uInv, current: unclassified, xirr: uX, cls:'Unclassified', src:'holding'});
+  if(unclassified > 0){ prod = uProd.size === 1 && !uProd.has('MF') ? [...uProd][0] : '';
+    add({scheme:'Unclassified holdings (no scheme in the report)', invested: uInv, current: unclassified, xirr: uX, cls:'Unclassified', src:'holding'}); prod = ''; }
   /* No platform data at all: the BOSS ledger, scheme by scheme. */
   if(!holdings.length && !out.length){
     const by = {};
@@ -68079,7 +68085,7 @@ function riaVmTemplate(){
 function riaVmBookSchemes(limit){
   const m = new Map();
   riaVisible().forEach(c=>{ let pos = []; try { pos = riaPositions(c) || []; } catch(e){ pos = []; }
-    pos.forEach(p=>{ const v = numVal(p.current); if(!(v > 0) || !p.scheme || /\(platform sleeve\)|^Unclassified holdings/i.test(String(p.scheme))) return;
+    pos.forEach(p=>{ const v = numVal(p.current); if(!(v > 0) || !p.scheme || !riaVmIsMf(p) || /\(platform sleeve\)|^Unclassified holdings/i.test(String(p.scheme))) return;
       const isin = riaVmIsin(p.isin), k = riaVmAutoKey(p.scheme, isin), h = m.get(k);
       if(h) h.value += v; else m.set(k, {name: String(p.scheme).trim(), isin, value: v}); }); });
   return [...m.values()].sort((x, y)=>y.value - x.value).slice(0, limit || 150);
@@ -68339,8 +68345,9 @@ function riaVmVendorFill(){ return null; }
 /* every figure the chat answer and the PDF show, worked out once */
 function riaVmCompute(c, vm, auto){
   const sh = vm.sheet || {}, fw = sh.framework || [];
-  const pos = riaPositions(c).filter(p=>numVal(p.current) > 0);
+  const allPos = riaPositions(c).filter(p=>numVal(p.current) > 0), pos = allPos.filter(riaVmIsMf);
   const total = pos.reduce((s, p)=>s + numVal(p.current), 0);
+  const nonMf = allPos.filter(p=>!riaVmIsMf(p)), nonMfValue = nonMf.reduce((s, p)=>s + numVal(p.current), 0);
   const findScheme = riaVmMatcher(sh.schemes), findSector = riaVmMatcher(sh.sectors), findTheme = riaVmMatcher(sh.themes);
   auto = auto || new Map();
   const rows = pos.map(p=>{
@@ -68433,6 +68440,8 @@ function riaVmCompute(c, vm, auto){
     .map(([label, value])=>({label, pct: value / total * 100})).sort((a, b)=>b.pct - a.pct)[0] : null;
   const sleeves = rows.filter(r=>r.sleeve), sleeveValue = sleeves.reduce((x, r)=>x + r.value, 0);
   const obs = [];
+  if(nonMfValue > 0){ const by = {}; nonMf.forEach(p=>{ by[p.product] = (by[p.product] || 0) + numVal(p.current); });
+    obs.push('Left out of this mutual fund review: ' + Object.keys(by).map(k=>k + ' ' + money(Math.round(by[k]))).join(', ') + ' (multi-asset holdings that are not mutual funds).'); }
   if(sleeves.length) obs.push(riaVmP(total ? sleeveValue / total * 100 : 0) + ' of the value is a platform total with no scheme names (' + sleeves.map(r=>r.name.replace(/\s*\(platform sleeve\)/i, '')).join(', ')
     + '), so it is left out of the category, AMC, quartile and return figures. A scheme-wise holdings upload for this client fills it in.');
   if(topAmc && topAmc.pct > amcLimit) obs.push('Single AMC exposure above ' + amcLimit + '% (' + topAmc.label + ' ' + riaVmP(topAmc.pct) + ').');
@@ -68448,11 +68457,13 @@ function riaVmCompute(c, vm, auto){
   if(tilt){ const rv = tilt.filter(x=>x.comment === 'Subject to review').length, mg = tilt.filter(x=>x.comment === 'Marginal Deviation').length;
     summary.push(['Sectoral Review', rv ? rv + ' theme' + (rv > 1 ? 's' : '') + ' opposite to the valuation framework' : mg ? 'Marginal deviation from the sectoral valuation' : 'In line with the sectoral valuation',
       rv ? 'Review the opposing themes' : mg ? 'Scope of optimisation' : 'Hold']); }
-  return {c, name: clientDisplayName(c), profile, total, rows, matched, mTotal, coverage: total ? mTotal / total * 100 : 0, unmatched, sleeves, sleeveValue,
+  return {c, name: clientDisplayName(c), profile, total, rows, matched, mTotal, nonMf, nonMfValue, coverage: total ? mTotal / total * 100 : 0, unmatched, sleeves, sleeveValue,
     byType: group('type'), byCat: group('cat'), amcs, asset, mcap, mcB, mcF, sectors: sectorRows, tilt, thr, equity, cap, returns, trailing, quart, hybrid, obs, summary,
     meta: vm.meta || {}, fwHas: fw.length > 0, sheetUp: !!(sh.schemes || []).length, sources, navAsOf, autoStatus: auto.status || {ok: true}};
 }
-function riaVmAutoItems(c){ return riaPositions(c).filter(p=>numVal(p.current) > 0 && !/\(platform sleeve\)|^Unclassified holdings/.test(p.scheme)).map(p=>({name: p.scheme, isin: riaVmIsin(p.isin)})); }
+/* the Value Matrix review is of mutual funds: a stock, PMS, bond or AIF row from a multi-asset upload is left out (and said so) */
+const riaVmIsMf = p => !p.product || p.product === 'MF';
+function riaVmAutoItems(c){ return riaPositions(c).filter(p=>numVal(p.current) > 0 && riaVmIsMf(p) && !/\(platform sleeve\)|^Unclassified holdings/.test(p.scheme)).map(p=>({name: p.scheme, isin: riaVmIsin(p.isin)})); }
 function riaVmNarrative(x){
   const e = x.equity; if(!e) return '';
   const who = 'For ' + (/^[aeiou]/i.test(x.profile) ? 'an ' : 'a ') + x.profile + ' risk profile investor, the current equity allocation of ' + riaVmP(e.now);
@@ -68496,7 +68507,9 @@ async function riaVmAnswer(intent){
   const x = riaVmCompute(c, vm, await riaVmAutoFetch(riaVmAutoItems(c)));
   if(x.total && x.sleeves.length < x.rows.length) x.perf = await riaVmPerfFetch(x, vm);
   if(!x.total){
-    ai.turns.push({role: 'assistant', engine: 'valuematrix', content: clientDisplayName(c) + ' has no holding with a current value in BOSS, so there is no portfolio to review.', actions: acts,
+    ai.turns.push({role: 'assistant', engine: 'valuematrix', content: x.nonMfValue > 0
+      ? clientDisplayName(c) + ' holds no mutual fund in BOSS — only ' + [...new Set(x.nonMf.map(p=>p.product))].join(', ') + ' worth ' + money(Math.round(x.nonMfValue)) + '. The Value Matrix review covers mutual funds, so there is no report to make; the stock / PMS holdings are on the client’s portfolio page.'
+      : clientDisplayName(c) + ' has no holding with a current value in BOSS, so there is no portfolio to review.', actions: acts,
       clients: [{id: c.id, name: clientDisplayName(c)}]});
     return {};
   }
