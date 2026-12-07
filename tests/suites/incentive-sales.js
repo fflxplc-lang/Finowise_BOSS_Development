@@ -12,9 +12,9 @@
    34 meetings, 15 new clients and a CTC of 4,00,000. Every figure
    asserted here was read off a cell of FINAL.
 
-   One deliberate difference: FINAL's Insurance total (X92/Z92) sums
-   rows 82-88 and so leaves out the Health line on row 90. BOSS counts
-   every line. Without that line BOSS gives the workbook's 52,752.33
+   One deliberate difference, ruled by the firm: FINAL's Insurance total
+   (X92/Z92) sums rows 82-88 and so leaves out the Health line on row
+   90. BOSS counts every line. Without that line BOSS gives the workbook's 52,752.33
    exactly, and that is asserted too.
 
    Then the edges, because a payout argument is always about an edge:
@@ -141,20 +141,20 @@ suite(async t => {
     return 'just under 1× → 1 · exactly 1× → 1.1 · 2× → 1.2 · 3× → 1.3';
   });
 
-  await t.step('under the minimum takes points away, unless Setup says it earns nothing', async () => {
+  await t.step('under the minimum earns nothing, unless Setup asks for the raw formula', async () => {
     const r = await t.eval(async (sheet)=>{
       const s = JSON.parse(JSON.stringify(sheet));
       s.meetingRows = [{n:20}]; s.clientRows = [{n:2}];
-      const neg = incCalculate(s).streams.filter(x=>x.kind === 'count').map(x=>x.ep);
-      const was = DB.config.incentive;
-      DB.config.incentive = Object.assign({}, was, {model:'ep', belowThreshold:'zero'});
       const zero = incCalculate(s).streams.filter(x=>x.kind === 'count').map(x=>x.ep);
+      const was = DB.config.incentive;
+      DB.config.incentive = Object.assign({}, was, {model:'ep', belowThreshold:'negative'});
+      const neg = incCalculate(s).streams.filter(x=>x.kind === 'count').map(x=>x.ep);
       DB.config.incentive = was;
       return {neg, zero};
     }, SAMPLE);
-    if(r.neg.join('/') !== '-50/-600') throw new Error('workbook formula gave ' + r.neg.join('/'));
-    if(r.zero.join('/') !== '0/0') throw new Error('floored gave ' + r.zero.join('/'));
-    return '20 meetings −50, 2 clients −600 as the formula has it; 0 and 0 when floored';
+    if(r.zero.join('/') !== '0/0') throw new Error('by default it gave ' + r.zero.join('/'));
+    if(r.neg.join('/') !== '-50/-600') throw new Error('the raw formula gave ' + r.neg.join('/'));
+    return '20 meetings and 2 clients earn 0 and 0 (the firm’s rule); −50 and −600 on the raw formula';
   });
 
   await t.step('a line that is not on the firm’s lists is dropped, loudly', async () => {

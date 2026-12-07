@@ -102276,10 +102276,11 @@ function defaultIncentiveConfig(){
     /* FINAL!J106 =(J104-25)*10 and X106 =(X104-5)*200. */
     meetings:   {threshold:25, perUnit:10},
     newClients: {threshold:5,  perUnit:200},
-    /* The two formulas above go below zero under their thresholds and
-       take points off the total. 'negative' is the workbook; 'zero'
-       treats the threshold as a floor. See INCENTIVE_QUERIES. */
-    belowThreshold: 'negative',
+    /* The two formulas above go below zero under their thresholds. The
+       firm ruled (Dec 2026) that the threshold is a floor: below it a
+       stream earns nothing, it does not take points away. 'negative'
+       follows the workbook's raw formula instead. */
+    belowThreshold: 'zero',
     /* FINAL!T28 — the multiplier on the qualified amount, by how many
        monthly salaries it comes to. `below` is in salaries; the last
        band has none. Back End B224:D228 builds the same ranges. */
@@ -102306,20 +102307,13 @@ function defaultIncentiveConfig(){
    Every one of these is a real question the sheet cannot answer, found
    by reading it rather than by running it. */
 const INCENTIVE_QUERIES = [
-  {id:'ep-healthRow', title:'The workbook’s Insurance total leaves out its last line',
-   detail:'FINAL!X92 and Z92 sum rows 82 to 88 only, so the Health line on row 90 is credited on its '
-     + 'line and then left out of the total (on the sample, 510 points). That looks like a range that was '
-     + 'not stretched when a row was added. BOSS counts every insurance line. On the workbook’s own '
-     + 'sample that makes Total EP 81,800 rather than 81,290.'},
-  {id:'ep-threshold', title:'Below 25 meetings or 5 new clients takes points away',
-   detail:'The notes call 25 meetings and 5 new clients “minimum thresholds”, but the formulas '
-     + '(meetings − 25) × 10 and (clients − 5) × 200 go below zero under them, so 20 meetings costs 50 points '
-     + 'and 2 new clients costs 600. Kept as the formulas have it; switchable in Setup to count nothing below '
-     + 'the threshold instead.'},
   {id:'ep-multiplier', title:'The notes and the formula disagree on the multiplier',
    detail:'The notes table reads 0 / 1 / 1.2 / 1.3 for 0–1×, 1–2×, 2–3× and over 3×. The formula that '
      + 'produces the Final Incentive Amount (FINAL!T28) uses 1 / 1.1 / 1.2 / 1.3. BOSS follows the formula, '
      + 'which is what the sample’s 52,752.33 comes from. The bands are editable in Setup.'},
+  /* Settled by the firm, Dec 2026: the Health row FINAL!X92 leaves out
+     is counted (every insurance line counts), and below 25 meetings or
+     5 new clients a stream earns nothing rather than going negative. */
   {id:'ep-general', title:'General insurance cannot be looked up in the workbook',
    detail:'Back End B104 and B105 hold the words “Motor” and “Non Motor” where every other row '
      + 'holds Category & Sub, so a General / Motor or General / Other line returns #N/A on FINAL and earns '
@@ -102435,7 +102429,7 @@ function incBasis(cfg, sheet){
 function incCountEp(cfg, key, n){
   const spec = cfg[key] || {};
   const raw = (n - incNum(spec.threshold)) * incNum(spec.perUnit);
-  return cfg.belowThreshold === 'zero' ? Math.max(0, raw) : raw;
+  return cfg.belowThreshold === 'negative' ? raw : Math.max(0, raw);
 }
 /* The multiplier band a qualified amount falls in — strictly below each
    band's ceiling, the workbook's IF(T26<T8, ...), so exactly one salary
@@ -103606,8 +103600,10 @@ function incQualifierHtml(sheet, result){
    out of a spreadsheet: the spreadsheet was already configurable. */
 async function incCfgSet(path, value){
   if(!incMayAdminister()){ alert('The incentive grid is HR’s to set.'); return; }
-  const cur = Object.assign({}, defaultIncentiveConfig(), incSavedConfig(), {model:'ep'});
-  const before = cur[path];
+  /* Only what the firm actually set is saved, so a default changed in
+     code later still reaches every setting nobody touched. */
+  const cur = Object.assign({}, incSavedConfig(), {model:'ep'});
+  const before = incentiveConfig()[path];
   cur[path] = value;
   DB.config.incentive = cur;
   await save('config');
@@ -103803,8 +103799,8 @@ function renderSettingsIncentiveGrid(){
           ${num(cfg.newClients.perUnit, "incCfgPartSet('newClients','perUnit',this.value)")}</div>
         <div class="field"><label>Below the minimum</label>
           <select ${may ? '' : 'disabled'} onchange="incCfgSet('belowThreshold', this.value)">
-            <option value="negative" ${cfg.belowThreshold !== 'zero' ? 'selected' : ''}>Takes points away (as the workbook’s formula does)</option>
-            <option value="zero" ${cfg.belowThreshold === 'zero' ? 'selected' : ''}>Earns nothing</option>
+            <option value="zero" ${cfg.belowThreshold !== 'negative' ? 'selected' : ''}>Earns nothing</option>
+            <option value="negative" ${cfg.belowThreshold === 'negative' ? 'selected' : ''}>Takes points away (the workbook’s raw formula)</option>
           </select></div>
       </div>
       <div class="small-note">Meetings and clients are counted flat, whatever the meeting type or source.</div>
