@@ -74041,6 +74041,37 @@ async function riaVmPerfFetch(x, vm){
   if(v && v.ok) riaVmPerfCache.set(key, {at: Date.now(), v});
   return v;
 }
+/* 1Y / 3Y / 5Y quartiles within the SEBI category (07-12-2026), worked out on the server from AMFI NAV history where the
+   workbook gives none. Names and ISINs only go; an answer still being worked out (pending) is not kept, so the next ask
+   picks up the finished one. */
+const riaVmQuartCache = new Map();
+async function riaVmQuartFetch(x){
+  const rows = x.quart.filter(r=>!r.sleeve && !(r.s && (r.s.q1 || r.s.q3 || r.s.q5)));
+  const items = rows.map(r=>({name: riaVmFolioish(r.p.scheme) ? (riaVmFolioish(r.name) || /^Scheme with folio /.test(r.name) ? '' : r.name) : r.p.scheme, isin: riaVmIsin(r.p.isin)})).filter(q=>q.name || q.isin);
+  const key = q => q.isin ? 'i:' + q.isin : 'n:' + riaVmNorm(q.name), fresh = Date.now() - 30 * 60000;
+  const want = items.filter(q=>{ const h = riaVmQuartCache.get(key(q)); return !(h && h.at > fresh); });
+  let status = {ok: true};
+  if(want.length){
+    try {
+      const r = await fetch('/api/ria/value-matrix/quartiles', {method: 'POST', headers: Object.assign({'Content-Type': 'application/json'}, apiHeaders()), credentials: 'same-origin', body: JSON.stringify({items: want.slice(0, 60)})});
+      const j = r.ok ? await r.json() : {ok: false, message: 'the server answered ' + r.status};
+      if(j.ok) (j.results || []).forEach(v=>{ if(!v.pending) riaVmQuartCache.set(key(v), {at: Date.now(), v}); else riaVmQuartCache.set('p:' + key(v), {at: Date.now(), v}); });
+      else status = {ok: false, message: j.message || 'AMFI could not be read'};
+    } catch(e){ status = {ok: false, message: 'AMFI could not be read'}; }
+  }
+  let pending = 0;
+  rows.forEach((r, i)=>{ const q = items[i]; if(!q) return; const h = riaVmQuartCache.get(key(q)), p = riaVmQuartCache.get('p:' + key(q));
+    if(h) r.pq = h.v; else if(p && p.at > Date.now() - 5 * 60000){ pending++; } });
+  x.qStatus = Object.assign(status, {pending});
+  const n = x.quart.filter(r=>r.pq && r.pq.quartiles && Object.keys(r.pq.quartiles).length).length;
+  const qs = x.sources.find(r=>r[0] === 'Quartiles');
+  if(qs && n) qs[1] = (qs[1] === 'not available' ? '' : qs[1] + ' · ') + 'Computed by BOSS (1Y / 3Y / 5Y, ranked within the SEBI category, same plan, growth option, AMFI NAV): ' + n;
+  if(qs && pending) qs[1] += (qs[1] ? ' · ' : '') + pending + ' still being worked out — ask again in a minute';
+  return x;
+}
+/* a quartile cell: the workbook's, else BOSS's marked with *, else – */
+const riaVmQCell = (r, k) => { const up = r.s && r.s['q' + k]; if(up) return up; const c = r.pq && r.pq.quartiles && r.pq.quartiles[k + 'Y']; return c ? c.q + '*' : '–'; };
+const RIA_VM_Q_NOTE = '* Worked out by BOSS: the scheme’s trailing return (AMFI NAV history) ranked within its SEBI category among schemes of the same plan and the growth option — Q1 the top quarter … Q4 the bottom; a horizon with fewer than 8 such schemes is left out. Quartiles without * are from the firm’s Value Matrix workbook.';
 const riaVmMon = k => { const m = String(k || '').match(/^(\d{4})-(\d{2})/); return m ? ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][+m[2] - 1] + ' ' + m[1] : ''; };
 /* the rebased-100 line, one point a quarter (and the last), labelled once a year */
 function riaVmPerfLine(pf){
@@ -74248,7 +74279,7 @@ async function riaVmAnswer(intent){
   const c = intent.client;
   riaSetActiveClient(c);
   const x = riaVmCompute(c, vm, await riaVmAutoFetch(riaVmAutoItems(c)));
-  if(x.total && x.sleeves.length < x.rows.length) x.perf = await riaVmPerfFetch(x, vm);
+  if(x.total && x.sleeves.length < x.rows.length){ x.perf = await riaVmPerfFetch(x, vm); await riaVmQuartFetch(x); }
   if(!x.total){
     ai.turns.push({role: 'assistant', engine: 'valuematrix', content: x.nonMfValue > 0
       ? clientDisplayName(c) + ' holds no mutual fund in BOSS — only ' + [...new Set(x.nonMf.map(p=>p.product))].join(', ') + ' worth ' + money(Math.round(x.nonMfValue)) + '. The Value Matrix review covers mutual funds, so there is no report to make; the stock / PMS holdings are on the client’s portfolio page.'
@@ -74303,6 +74334,11 @@ async function riaVmAnswer(intent){
   } else if(x.returns && x.returns.some(r=>r.port != null)) L.push('\n**Portfolio returns (weighted by today’s allocation):** ' + x.returns.map(r=>r.per + ' ' + riaVmP2(r.port)).join(' · ')
     + (x.returns.some(r=>r.broad != null) ? ' — broader benchmark ' + x.returns.map(r=>r.per + ' ' + riaVmP2(r.broad)).join(' · ') : ''));
   if(x.perf && !x.perf.ok) L.push('\n_The back-test and key ratios are unavailable just now (' + (x.perf.message || 'AMFI could not be read') + ')._');
+  const qRows = x.quart.filter(r=>['1', '3', '5'].some(k=>riaVmQCell(r, k) !== '–'));
+  if(qRows.length) L.push('\n**Quartiles 1Y · 3Y · 5Y** (Q1 top … Q4 bottom; * worked out by BOSS within the SEBI category): '
+    + qRows.slice(0, 8).map(r=>r.name + ' ' + ['1', '3', '5'].map(k=>riaVmQCell(r, k)).join(' · ')).join('; ') + (qRows.length > 8 ? '; the rest in the PDF' : '') + '.');
+  if(x.qStatus && x.qStatus.pending) L.push('\n_Quartiles for ' + x.qStatus.pending + ' scheme' + (x.qStatus.pending > 1 ? 's are' : ' is') + ' still being worked out from AMFI NAV (the first time a category is ranked takes a minute) — ask again shortly._');
+  else if(x.qStatus && !x.qStatus.ok) L.push('\n_Category quartiles are unavailable just now (' + x.qStatus.message + ')._');
   if(x.obs.length) L.push('\n**Review observations**\n' + x.obs.map(o=>'- ' + o).join('\n'));
   L.push('\n**Data sources:** ' + x.sources.map(r=>r[0] + ' — ' + r[1]).join('; ') + '.');
   L.push('\n_' + (x.sheetUp ? 'The PDF carries every section: category and AMC split, scheme-wise asset and market-cap break-up, sectors vs the broader market, quartiles and returns. '
@@ -74378,17 +74414,19 @@ function riaVmPdfBlocks(x){
     b.push({t: 'p', size: 8, gray: true, text: RIA_VM_TILT_RULES.replace('THR', String(x.thr))});
   } else b.push(none('Needs the Themes sheet with its Broader Market row.'));
   /* 5. Quartiles */
-  b.push({t: 'band', text: 'Scheme quartile ranking as per valuation framework', sub: '1Y / 3Y / 5Y quartiles and score as uploaded; the firm quartile sheet’s last three calendar years (Q1 top … Q4 bottom) beside them.'});
+  b.push({t: 'band', text: 'Scheme quartile ranking as per valuation framework', sub: '1Y / 3Y / 5Y quartiles and score as uploaded, else worked out by BOSS within the SEBI category (*); the firm quartile sheet’s last three calendar years (Q1 top … Q4 bottom) beside them.'});
   if(x.quart.length){ const S = r => r.s || {};
     b.push({t: 'table', size: 7.6, cols: [{label: 'Name of the scheme', w: 2.1, bold: true}, {label: '% of portfolio', w: 0.75}, {label: '1Y', w: 0.42}, {label: '3Y', w: 0.42}, {label: '5Y', w: 0.42},
     {label: 'Score', w: 0.6}, {label: 'Firm quartile sheet (calendar years)', w: 1.7}, {label: 'Remarks', w: 1.1}],
-    rows: x.quart.map(r=>[riaPdfClean(r.name), P(r.pct), S(r).q1 || '–', S(r).q3 || '–', S(r).q5 || '–', S(r).score == null ? '–' : String(S(r).score) + ' / 10', r.fq ? r.fq.text : 'Not in the sheet',
+    rows: x.quart.map(r=>[riaPdfClean(r.name), P(r.pct), riaVmQCell(r, '1'), riaVmQCell(r, '3'), riaVmQCell(r, '5'), S(r).score == null ? '–' : String(S(r).score) + ' / 10', r.fq ? r.fq.text : 'Not in the sheet',
       riaPdfClean(riaActionWords([S(r).remarks, S(r).comment].filter(Boolean).join(' — ') || '–'))])}); }
   else b.push(none('No equity or hybrid scheme of this client is in the Schemes sheet or the firm quartile sheet.'));
+  if(x.quart.some(r=>['1', '3', '5'].some(k=>/\*$/.test(riaVmQCell(r, k))))) b.push({t: 'p', size: 7.6, gray: true, text: RIA_VM_Q_NOTE});
+  if(x.qStatus && x.qStatus.pending) b.push({t: 'p', size: 7.6, gray: true, text: 'Category quartiles for ' + x.qStatus.pending + ' scheme' + (x.qStatus.pending > 1 ? 's are' : ' is') + ' still being worked out from AMFI NAV; download the PDF again in a minute to include them.'});
   if(x.hybrid.some(r=>r.s.netEq != null || r.s.netEq24 != null)){
     b.push({t: 'h3', text: 'Hybrid schemes — net equity'});
     b.push({t: 'table', cols: [{label: 'Scheme', w: 2.2, bold: true}, {label: 'Net equity (latest)', w: 1}, {label: 'Net equity (24m avg)', w: 1}, {label: 'Quartile 1Y / 3Y / 5Y', w: 1.2}],
-      rows: x.hybrid.map(r=>[riaPdfClean(r.name), P(r.s.netEq), P(r.s.netEq24), [r.s.q1, r.s.q3, r.s.q5].map(q=>q || '–').join(' / ')])});
+      rows: x.hybrid.map(r=>[riaPdfClean(r.name), P(r.s.netEq), P(r.s.netEq24), ['1', '3', '5'].map(k=>riaVmQCell(r, k)).join(' / ')])});
   }
   b.push({t: 'h3', text: 'Important points to remember while reviewing the portfolio'});
   RIA_VM_POINTS.forEach(p=>b.push({t: 'bullet', text: p}));
@@ -74456,6 +74494,7 @@ async function riaVmPdf(ti){
   const vm = await riaVmLoad();
   const x = riaVmCompute(c, vm, await riaVmAutoFetch(riaVmAutoItems(c)));
   x.perf = await riaVmPerfFetch(x, vm);
+  await riaVmQuartFetch(x);
   const file = 'Value_Matrix_' + String(x.name || 'Client').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '') + '_' + new Date().toISOString().slice(0, 10) + '.pdf';
   const blocks = riaVmPdfBlocks(x);
   downloadPdf(blocks, file, {title: 'Value Matrix Portfolio', footer: RIA_PDF_FOOT});

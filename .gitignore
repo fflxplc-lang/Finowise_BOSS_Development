@@ -32,3 +32,4 @@ chat.db-*
 # Trendlyne stock-score sheet uploaded in Setup: beside data.json on the server, never in git
 trendlyne-sheet.json
 trendlyne-sheet.json.*.tmp
+vm-peer-returns.json

@@ -45,7 +45,14 @@ const NAVALL = ['Scheme Code;ISIN Div Payout/ ISIN Growth;ISIN Div Reinvestment;
   '122640;INF879O01027;-;Parag Parikh Flexi Cap Fund - Regular Plan - Growth;Regular;Growth;78.1234;28-Nov-2026', '', 'ZZ One Mutual Fund', '',
   '900001;INF000ZZ0001;-;ZZ Flexicap Fund - Regular Plan - Growth;Regular;Growth;31.0000;28-Nov-2026',
   'Open Ended Schemes(Equity Scheme - Large & Mid Cap Fund)', '', 'ZZ Two Mutual Fund', '',
-  '900002;INF000ZZ0002;-;ZZ Large & Mid Cap Fund - Direct Plan - Growth;Direct;Growth;40.0000;28-Nov-2026'].join('\n');
+  '900002;INF000ZZ0002;-;ZZ Large & Mid Cap Fund - Direct Plan - Growth;Direct;Growth;40.0000;28-Nov-2026',
+  /* a category of its own for the peer quartiles (07-12-2026): ten regular growth schemes growing 5% … 14% a year since
+     2018, one launched in 2024 (20% a year: a 1Y peer only), and a direct plan and an IDCW option that are not peers */
+  'Open Ended Schemes(Equity Scheme - Mid Cap Fund)', '', 'ZZ Peer Mutual Fund', '',
+  ...Array.from({length: 10}, (_, i) => (910001 + i) + ';INF000ZZP' + String(i + 1).padStart(3, '0') + ';-;ZZ Peer Mid Cap ' + (i + 1) + ' Fund - Regular Plan - Growth;Regular;Growth;20.0000;28-Nov-2026'),
+  '910011;INF000ZZP011;-;ZZ Peer Mid Cap New Fund - Regular Plan - Growth;Regular;Growth;12.0000;28-Nov-2026',
+  '910012;INF000ZZP012;-;ZZ Peer Mid Cap 1 Fund - Direct Plan - Growth;Direct;Growth;30.0000;28-Nov-2026',
+  '910013;-;INF000ZZP013;ZZ Peer Mid Cap 1 Fund - Regular Plan - IDCW;Regular;IDCW;15.0000;28-Nov-2026'].join('\n');
 /* a NAV growing at a steady rate from `from` to 28-Nov-2026, newest first as mfapi.in gives it */
 function history(rate, from){
   const out = [], d0 = Date.UTC(from, 0, 1), d1 = Date.UTC(2026, 10, 28), day = 86400000;
@@ -53,7 +60,9 @@ function history(rate, from){
     out.push({date: String(dt.getUTCDate()).padStart(2, '0') + '-' + String(dt.getUTCMonth() + 1).padStart(2, '0') + '-' + dt.getUTCFullYear(), nav: (10 * Math.pow(1 + rate, (t - d0) / (365.25 * day))).toFixed(4)}); }
   return out.reverse();
 }
-const MFAPI = {'122640': history(0.15, 2013), '900001': history(0.10, 2016), '900002': history(0.08, 2019)};
+const MFAPI = {'122640': history(0.15, 2013), '900001': history(0.10, 2016), '900002': history(0.08, 2019),
+  '910011': history(0.20, 2024), '910012': history(0.30, 2018), '910013': history(0.30, 2018)};
+for(let i = 0; i < 10; i++) MFAPI[String(910001 + i)] = history(0.05 + i * 0.01, 2018);
 const hits = [];
 const data = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x'); hits.push(u.pathname);
@@ -395,6 +404,44 @@ suite(async t => {
     if(/90000001|90000002/.test(a.content)) throw new Error('a folio in the answer: ' + a.content.slice(0, 1500));
     if(!sent || /90000001|90000002|Foliofolk|60000|40000/.test(sent) || !/INF000ZZ0001/.test(sent)) throw new Error('sent: ' + sent.slice(0, 600));
     return 'both shown and matched by scheme name (ISIN → workbook, ISIN → AMFI name → workbook); only ISINs and % weights went to the server';
+  });
+
+  await t.step('5e. 1Y / 3Y / 5Y quartiles worked out by BOSS within the SEBI category where the workbook gives none — same plan, growth option only, a short history out of the longer horizons', async () => {
+    await t.eval(async () => {
+      const c = {id: uid('CMS'), cmsName: 'Zzvm Quartilia', rmName: currentUser, branch: (DB.config.branches || ['Varanasi'])[0], riskProfile: 'Aggressive', createdAt: new Date().toISOString(), createdBy: currentUser};
+      initState('CMS', c); DB.clients.push(c);
+      [['ZZ Peer Mid Cap 7 Fund - Regular Plan - Growth', 'INF000ZZP007', 50000], ['ZZ Peer Mid Cap 10 Fund - Regular Plan - Growth', 'INF000ZZP010', 30000], ['ZZ Peer Mid Cap 1 Fund - Regular Plan - Growth', '', 20000]]
+        .forEach(([n, isin, v]) => DB.platformHoldings.push({id: uid('PFH'), clientId: c.id, platform: 'nj', schemeName: n, isin, invested: v * 0.8, current: v}));
+      await save('clients'); await save('platformHoldings');
+      riaVmQuartCache.clear();
+      window.__sent = []; window.__realFetch = window.__realFetch || window.fetch;
+      window.fetch = (u, o) => { if(/value-matrix\/quartiles/.test(String(u))) window.__sent.push(String(o && o.body || '')); return window.__realFetch(u, o); };
+    });
+    await fresh();
+    let a;
+    try { a = await ask('value matrix report Zzvm Quartilia'); }
+    finally { await t.eval(() => { window.fetch = window.__realFetch; }); }
+    const sent = await t.eval(() => window.__sent.join('\n'));
+    /* ten regular growth peers at 5% … 14% a year (+ the 2024 one at 20% for 1Y only): 11% is 4th of 10 over 3Y / 5Y (Q2) and 5th of 11
+       over 1Y (Q2); 14% is 1st (Q1) and 2nd of 11 over 1Y (Q1); 5% is last (Q4). The direct plan and the IDCW option (30%) are not peers. */
+    has(a, '**Quartiles 1Y · 3Y · 5Y** (Q1 top … Q4 bottom; * worked out by BOSS within the SEBI category): ZZ Peer Mid Cap 7 Fund - Regular Plan - Growth Q2* · Q2* · Q2*; ZZ Peer Mid Cap 10 Fund - Regular Plan - Growth Q1* · Q1* · Q1*; ZZ Peer Mid Cap 1 Fund - Regular Plan - Growth Q4* · Q4* · Q4*.');
+    has(a, 'Computed by BOSS (1Y / 3Y / 5Y, ranked within the SEBI category, same plan, growth option, AMFI NAV): 3');
+    if(!sent || /Quartilia|50000|30000|20000/.test(sent) || !/INF000ZZP007/.test(sent)) throw new Error('sent: ' + sent.slice(0, 500));
+    const j = await t.eval(async () => (await fetch('/api/ria/value-matrix/quartiles', {method: 'POST', headers: Object.assign({'Content-Type': 'application/json'}, apiHeaders()), body: JSON.stringify({items: [{name: '', isin: 'INF000ZZP007'}]})})).json());
+    const q = j.results[0];
+    if(q.peers !== 11 || q.plan !== 'Regular' || q.category !== 'Mid Cap' || JSON.stringify(q.quartiles) !== JSON.stringify({'1Y': {q: 'Q2', rank: 5, of: 11, ret: q.quartiles['1Y'].ret}, '3Y': {q: 'Q2', rank: 4, of: 10, ret: q.quartiles['3Y'].ret}, '5Y': {q: 'Q2', rank: 4, of: 10, ret: q.quartiles['5Y'].ret}})
+      || Math.abs(q.quartiles['5Y'].ret - 11) > 0.1) throw new Error(JSON.stringify(q));
+    const r = await t.eval(async () => {
+      const ti = ai.turns.map((x, i) => x.vm ? i : -1).filter(i => i >= 0).pop();
+      const real = downloadPdf; let got = null;
+      downloadPdf = (blocks, file, opts) => { got = {blocks, raw: pdfRender(blocks, opts)}; };
+      try { await riaVmPdf(ti); } finally { downloadPdf = real; }
+      const tb = got.blocks.find(b => b.t === 'table' && b.cols && b.cols[2] && b.cols[2].label === '1Y');
+      return {rows: tb ? tb.rows.map(x => x.slice(0, 5).join(' | ')) : null, note: got.blocks.some(b => b.t === 'p' && /^\* Worked out by BOSS/.test(b.text || ''))};
+    });
+    if(!r.rows || r.rows.join(' / ') !== 'ZZ Peer Mid Cap 7 Fund - Regular Plan - Growth | 50.0% | Q2* | Q2* | Q2* / ZZ Peer Mid Cap 10 Fund - Regular Plan - Growth | 30.0% | Q1* | Q1* | Q1* / ZZ Peer Mid Cap 1 Fund - Regular Plan - Growth | 20.0% | Q4* | Q4* | Q4*' || !r.note)
+      throw new Error(JSON.stringify(r));
+    return 'Q2 / Q1 / Q4 among 10–11 regular growth peers (direct and IDCW left out; the 2024 launch counted for 1Y only), in chat and the PDF with the * note; only ISINs / names sent';
   });
 
   await t.step('6. no order words in the chat answer; an empty workbook is refused and the saved one kept', async () => {
