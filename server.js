@@ -4731,6 +4731,105 @@ app.post('/api/ria/value-matrix/auto', checkApiKey, async (req, res) => {
   });
   res.set('Cache-Control', 'no-store').json({ ok: true, source: 'AMFI NAVAll · mfapi.in', fetchedAt: list.fetchedAt, results });
 });
+/* VALUE MATRIX PEER QUARTILES (07-12-2026). A scheme's 1Y / 3Y / 5Y quartile within its SEBI category, worked out by
+   BOSS where the firm's workbook does not give one: the peers are every scheme AMFI's NAV file lists under the same
+   category heading, in the same plan (regular or direct) and the growth option; each one's trailing return comes from
+   its NAV history (mfapi.in, the same point-to-point / CAGR as the report's returns); ranked best first, Q1 the top
+   quarter … Q4 the bottom. A horizon with fewer than VM_Q_MIN peers that reach back that far is left out. Only each
+   peer's three returns are kept (in memory and in vm-peer-returns.json beside the data, 24 hours), never the history.
+   The first ask for a category reads its peers' histories; that is given VM_Q_BUDGET ms, and what is still being read
+   is answered as pending and carries on in the background, so the next ask finds it. Scheme names / ISINs only come
+   in — nothing about a client. */
+const VM_Q_TTL = 24 * 3600 * 1000, VM_Q_MIN = 8, VM_Q_MAX_PEERS = 250;
+const VM_Q_BUDGET = Number(process.env.CRM_VM_Q_BUDGET_MS || 25000);
+const VM_Q_FILE = path.join(path.dirname(DB_FILE), 'vm-peer-returns.json');
+const vmPeerRet = new Map(), vmPeerBusy = new Map();
+try { const j = JSON.parse(fs.readFileSync(VM_Q_FILE, 'utf8')); Object.entries(j || {}).forEach(([k, v]) => { if (v && Date.now() - v.at < VM_Q_TTL) vmPeerRet.set(k, v); }); } catch (e) { /* none yet */ }
+let vmPeerSaveT = null;
+function vmPeerSave() {
+  if (vmPeerSaveT) return;
+  vmPeerSaveT = setTimeout(() => { vmPeerSaveT = null;
+    const o = {}; vmPeerRet.forEach((v, k) => { if (Date.now() - v.at < VM_Q_TTL) o[k] = v; });
+    fs.writeFile(VM_Q_FILE, JSON.stringify(o), () => {}); }, 2000);
+  if (vmPeerSaveT.unref) vmPeerSaveT.unref();
+}
+function vmPeerReturns(code) {
+  const hit = vmPeerRet.get(code);
+  if (hit && Date.now() - hit.at < VM_Q_TTL) return Promise.resolve(hit);
+  if (vmPeerBusy.has(code)) return vmPeerBusy.get(code);
+  const p = (async () => {
+    let v;
+    try {
+      const h = mfHistCache.get(code);
+      let all = h && Date.now() - h.at < 12 * 3600 * 1000 ? h.all : null;
+      if (!all) {
+        const r = await fetch(MFAPI_URL + '/mf/' + encodeURIComponent(code), { headers: { 'User-Agent': 'Finowise-CRM/1.0', Accept: 'application/json' }, signal: AbortSignal.timeout(20000) });
+        if (!r.ok) throw new Error('mfapi.in answered ' + r.status);
+        const j = await r.json();
+        all = (Array.isArray(j && j.data) ? j.data : []).filter((x) => x && isFinite(mfDateMs(x.date)) && isFinite(parseFloat(x.nav))).map((x) => [x.date, x.nav]);
+      }
+      const rr = vmReturns(all || []);
+      v = { at: Date.now(), r: rr ? { '1Y': rr.v['1Y'], '3Y': rr.v['3Y'], '5Y': rr.v['5Y'] } : {}, asOf: rr ? rr.asOf : null };
+    } catch (e) {
+      v = { at: Date.now() - VM_Q_TTL + 30 * 60000, r: {}, err: String(e && e.message || e).slice(0, 80) };   // a failed read is tried again after 30 minutes
+    }
+    vmPeerRet.set(code, v); vmPeerSave();
+    return v;
+  })();
+  vmPeerBusy.set(code, p);
+  p.finally(() => vmPeerBusy.delete(code));
+  return p;
+}
+/* the peers of an AMFI row: same category heading, same plan, growth option, one row per code */
+function vmPeersOf(list, hit) {
+  const seen = new Set();
+  return list.rows.filter((r) => r.cat === hit.cat && r.direct === hit.direct && (r.growth || r.code === hit.code) && !seen.has(r.code) && seen.add(r.code));
+}
+/* rank best first; ties share the better rank; Q = the quarter the rank falls in */
+function vmQuartile(mine, others) {
+  if (mine == null || !isFinite(mine) || others.length < VM_Q_MIN) return null;
+  const rank = 1 + others.filter((x) => x > mine).length, of = others.length;
+  return { q: 'Q' + Math.min(4, Math.floor((rank - 1) * 4 / of) + 1), rank, of };
+}
+app.post('/api/ria/value-matrix/quartiles', checkApiKey, async (req, res) => {
+  if (!signedInUser(req)) return res.status(401).json({ error: 'not signed in' });
+  const items = (Array.isArray((req.body || {}).items) ? req.body.items : []).slice(0, 60)
+    .map((q) => ({ name: macroTxt(q && q.name, 140), isin: vmIsin(q && q.isin) })).filter((q) => q.name || q.isin);
+  let list;
+  try { list = await navList(); } catch (e) {
+    return res.set('Cache-Control', 'no-store').json({ ok: false, message: e && e.name === 'TimeoutError' ? 'AMFI did not answer in time' : 'the AMFI NAV list could not be read' });
+  }
+  const plan = items.map((q) => {
+    const hit = navMatch(list, q);
+    if (!hit) return { q, missing: true };
+    const peers = vmPeersOf(list, hit);
+    return { q, hit, peers, tooMany: peers.length > VM_Q_MAX_PEERS };
+  });
+  const codes = [...new Set(plan.filter((x) => x.hit && !x.tooMany).flatMap((x) => x.peers.map((r) => r.code)))];
+  const work = riaPool(codes, 6, (c) => vmPeerReturns(c));
+  let timer;
+  await Promise.race([work, new Promise((z) => { timer = setTimeout(z, VM_Q_BUDGET); })]);
+  clearTimeout(timer);
+  const ready = (c) => { const v = vmPeerRet.get(c); return v && Date.now() - v.at < VM_Q_TTL ? v : null; };
+  const results = plan.map((x) => {
+    if (x.missing) return { name: x.q.name, isin: x.q.isin, missing: true };
+    const o = { name: x.q.name, isin: x.q.isin, code: x.hit.code, scheme: x.hit.name, category: vmSplitCat(x.hit.cat).category, plan: x.hit.direct ? 'Direct' : 'Regular', peers: x.peers.length };
+    if (x.tooMany) { o.error = 'the category has more than ' + VM_Q_MAX_PEERS + ' schemes'; return o; }
+    const pending = x.peers.filter((r) => !ready(r.code)).length;
+    if (pending) o.pending = pending;
+    const mine = ready(x.hit.code);
+    o.quartiles = {};
+    ['1Y', '3Y', '5Y'].forEach((h) => {
+      const others = x.peers.filter((r) => r.code !== x.hit.code).map((r) => ready(r.code)).filter((v) => v && v.r[h] != null).map((v) => v.r[h]);
+      const my = mine && mine.r[h] != null ? mine.r[h] : null;
+      const qq = pending || my == null ? null : vmQuartile(my, others.concat([my]));
+      if (qq) o.quartiles[h] = Object.assign(qq, { ret: my });
+    });
+    o.asOf = mine && mine.asOf || null;
+    return o;
+  });
+  res.set('Cache-Control', 'no-store').json({ ok: true, source: 'Computed from AMFI NAV history (mfapi.in), ranked within the SEBI category (same plan, growth option)', fetchedAt: list.fetchedAt, minPeers: VM_Q_MIN, results });
+});
 /* VALUE MATRIX PERFORMANCE (05-12-2026): the Client Review's "Portfolio Returns" back-test and "Key Ratios", worked out
    from AMFI NAV history and the Nifty 500 index (vm-perf.js). In: scheme names / ISINs with today's percentage weights —
    never a rupee value or anything about the client. The risk-free rate is the firm's (Framework sheet) when the page
