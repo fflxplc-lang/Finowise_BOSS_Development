@@ -36782,6 +36782,10 @@ function pdfRender(blocks, opts){
       box(0, PDF_H-topH, PDF_W, topH, PDF_C.navy, null, 0);
       box(0, PDF_H-8, PDF_W, 8, PDF_C.gold, null, 0);
       let cy = PDF_H - 96;
+      /* titleOnly: the report's name alone in the band — no firm line, tagline or rule */
+      if(b.titleOnly){ cy = PDF_H - 150;
+        pdfWrap(b.title||'', 26, true, PDF_W-140).forEach(l=>{ mid(l, PDF_W/2, cy, 26, true, PDF_C.white); cy -= 32; }); cy -= 4;
+      } else {
       mid(b.firm || 'Finowise', PDF_W/2, cy, 23, true, PDF_C.white); cy -= 20;
       if(b.tagline) mid(b.tagline, PDF_W/2, cy, 9.5, false, [0.78,0.86,0.90]);
       cy -= 46;
@@ -36789,6 +36793,7 @@ function pdfRender(blocks, opts){
         pdfNum(PDF_W/2-28)+' '+pdfNum(cy+6)+' m', pdfNum(PDF_W/2+28)+' '+pdfNum(cy+6)+' l', 'S', 'Q']);
       cy -= 24;
       pdfWrap(b.title||'', 20, true, PDF_W-160).forEach(l=>{ mid(l, PDF_W/2, cy, 20, true, PDF_C.white); cy -= 26; });
+      }
       if(b.subtitle) mid(b.subtitle, PDF_W/2, cy-2, 10, false, [0.78,0.86,0.90]);
 
       // The client's name, on a card that overlaps the band.
@@ -74310,7 +74315,7 @@ function riaVmPdfBlocks(x){
   const C = typeof PDF_DECK !== 'undefined' ? PDF_DECK : {}, M = v => money(Math.round(v)), P = riaVmP;
   const asOf = x.meta.asOf ? fmtDate(x.meta.asOf) : fmtDate(x.meta.uploadedAt), today = fmtDate(new Date().toISOString().slice(0, 10));
   const none = what => ({t: 'note', tone: 'warn', title: 'Not in the uploaded Value Matrix sheet', text: what});
-  const b = [{t: 'cover', firm: 'Finowise · Freedom LifeX', tagline: 'RIA AI · Value Matrix', title: 'Value Matrix Portfolio Review', subtitle: 'Prepared ' + today,
+  const b = [{t: 'cover', titleOnly: true, title: 'Value Matrix Portfolio', subtitle: 'Prepared ' + today,
     name: x.name, nameNote: 'Risk profile: ' + (x.profile || 'not on record'),
     meta: [['Portfolio value', M(x.total)], ['Holdings', String(x.rows.length)], ['Value Matrix data as on', x.sheetUp ? asOf : 'Not uploaded'], x.sheetUp ? ['Matched to the sheet', P(x.coverage) + ' of value'] : ['Returns as on', x.navAsOf ? fmtDate(x.navAsOf) : '–']],
     note: (x.sheetUp ? 'Scheme data from the firm’s monthly Value Matrix workbook' + (x.meta.source ? ' (' + riaPdfClean(x.meta.source) + ')' : '') : 'Value Matrix workbook not uploaded')
@@ -74451,7 +74456,7 @@ async function riaVmPdf(ti){
   x.perf = await riaVmPerfFetch(x, vm);
   const file = 'Value_Matrix_' + String(x.name || 'Client').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '') + '_' + new Date().toISOString().slice(0, 10) + '.pdf';
   const blocks = riaVmPdfBlocks(x);
-  downloadPdf(blocks, file, {title: 'Finowise · Freedom LifeX — Value Matrix Portfolio Review', footer: RIA_PDF_FOOT});
+  downloadPdf(blocks, file, {title: 'Value Matrix Portfolio', footer: RIA_PDF_FOOT});
   return {filename: file, blocks: blocks.length};
 }
 

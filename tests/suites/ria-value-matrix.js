@@ -312,7 +312,7 @@ suite(async t => {
       window.__vmPdf = got.raw;
       return {file: got.file, types: got.blocks.map(b => b.t), pages: (got.raw.match(/\/Type \/Page\b/g) || []).length, text};
     });
-    const want = [/Value Matrix Portfolio Review/, /Zzvm Rameshwar/, /Risk profile: Aggressive/, /Review summary/, /Portfolio summary/, /Mutual fund category wise allocation/, /AMC wise allocation/,
+    const want = [/Value Matrix Portfolio/, /Zzvm Rameshwar/, /Risk profile: Aggressive/, /Review summary/, /Portfolio summary/, /Mutual fund category wise allocation/, /AMC wise allocation/,
       /Asset allocation and market cap break-up \(scheme wise\)/, /portfolio level/, /Macro-economic sector allocation/, /Portfolio market cap allocation/, /1\. Portfolio.s equity allocation review/,
       /2\. Portfolio.s market cap tilt review/, /3\. Portfolio.s sectoral tilt review/, /Subject to review/, /Scheme quartile ranking/, /Important points to remember/, /Portfolio returns/,
       /Portfolio growth \(back-test\)/, /Broader benchmark \(uploaded\)/, /5\.16%/, /Returns . ZZ Flexicap Fund Regular Growth/, /TRAILING/, /Data sources/, /Disclaimer · Advisor approval/, /human advisor/, /Trim \/ Reduce/, /59\.5%/, /40\.5%/];
@@ -320,6 +320,8 @@ suite(async t => {
     if(!/^Value_Matrix_Zzvm_Rameshwar_\d{4}-\d{2}-\d{2}\.pdf$/.test(r.file) || r.types[0] !== 'cover' || r.pages < 4 || miss.length)
       throw new Error('missing ' + miss.join(' ') + ' ' + JSON.stringify({file: r.file, pages: r.pages, types: r.types}) + '\n' + r.text.slice(0, 1500));
     if(process.env.VM_SHOTS){ const raw = await t.eval(() => Array.from(window.__vmPdf, c => c.charCodeAt(0) & 0xFF)); fs.writeFileSync(path.join(process.env.VM_SHOTS, 'value-matrix.pdf'), Buffer.from(raw)); }
+    /* the cover carries the report's name alone (07-12-2026): no firm line or tagline above it */
+    if(/Value Matrix Portfolio Review|RIA AI · Value Matrix|Finowise · Freedom LifeX/.test(r.text.replace(/\\267/g, '·'))) throw new Error('cover still has the firm / tagline: ' + r.text.slice(0, 300));
     if(BAD.test(r.text)) throw new Error('order word in the PDF: ' + r.text.match(new RegExp('.{60}' + BAD.source + '.{60}'))[0]);
     if(/[A-Z]{5}[0-9]{4}[A-Z]/.test(r.text)) throw new Error('a PAN-shaped value in the PDF');
     return r.file + ': ' + r.pages + ' pages, ' + r.types.length + ' blocks';
