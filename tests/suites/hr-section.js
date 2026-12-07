@@ -795,7 +795,7 @@ suite({mail: true}, async t => {
     /* This used to assert that neither module computed anything,
        because neither had been given a rule. Both have been now: the
        Incentive module carries the firm\u2019s own grid, "RE Incentive
-       Template - Ver 2", and the Appraisal module runs the Appraisal
+       Model Dec 2026 Final", and the Appraisal module runs the Appraisal
        System\u2019s engine. What has NOT changed is where their inputs
        come from \u2014 the source registry, read-only \u2014 and that is
        what is checked here. */
@@ -812,7 +812,7 @@ suite({mail: true}, async t => {
       const real = counts.map(c=>({k:c.src.key, field:c.info.field, n:c.n,
         actual: (DB[c.src.store]||[]).filter(x=>x && !x.deletedAt && c.info.field && x[c.info.field] === a.admin).length}));
       return {real,
-        incGrid: /RE Incentive Template/.test(inc),
+        incGrid: /RE Incentive Model Dec 2026/.test(inc),
         incOpen: /Incentive Amount/.test(inc) && /Total Incentive/.test(inc) && !/the workbook does not settle/.test(inc),
         appEngine: !!window.AppraisalEngine,
         appWhere: /Where each figure comes from/.test(app),

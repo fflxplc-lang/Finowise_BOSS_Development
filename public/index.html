@@ -1159,6 +1159,8 @@ html.dark .stage-filter-note{background:rgba(30,107,133,.13);border-color:rgba(3
 .inc-matrix td,.inc-matrix th{white-space:nowrap}
 .inc-matrix td.inc-hit{outline:2px solid var(--ok);outline-offset:-2px;font-weight:700}
 .inc-matrix td.inc-hit.silver{background:#eef1f4} .inc-matrix td.inc-hit.gold{background:#fff3c4} .inc-matrix td.inc-hit.diamond{background:#e0f2fe}
+.inc-lines th,.inc-lines td{padding-left:6px;padding-right:6px}
+.inc-lines th{white-space:normal}
 .inc-three{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
 .inc-method-pick{min-width:130px}
 .um-bulk{display:flex;align-items:center;gap:10px;padding:10px 14px;margin-bottom:10px;background:rgba(185,28,28,.06);border:1px solid rgba(185,28,28,.25);border-radius:var(--radius-sm)}
@@ -102157,203 +102159,142 @@ function hrSourceTableHtml(){
 /* =====================================================================
    INCENTIVE MANAGEMENT — THE FIRM'S OWN GRID, TRANSCRIBED
 
-   This module held the wiring and said so: "No formula, payout rule,
-   target, slab or eligibility condition has been created, because none
-   has been supplied." One has now been supplied — the firm's workbook,
-   "RE Incentive Template - Ver 2", three sheets of it — and what
-   follows is that workbook and nothing else.
+   The grid is the firm's workbook "RE Incentive Model Dec 2026 Final"
+   (sheets FINAL and Back End). It replaced "RE Incentive Template
+   (02-12-2026)", whose seven streams each had a baseline, three slabs
+   and a rate. The Dec 2026 model has no slabs at all: every stream earns
+   Earned Points (EP), the points are added up, and the month pays only
+   when the total beats the person's own monthly salary.
 
-   Every number below is lifted from a cell. Nothing is rounded,
-   simplified, averaged or improved. Where the workbook does something
-   odd, it does the odd thing here too and says so in the open rather
-   than quietly correcting it, because a payout that disagrees with the
-   sheet the firm has been running is worse than one that matches a
-   sheet with a wart in it. The warts are listed in INCENTIVE_QUERIES
-   and shown on the screen until somebody rules on them.
+   Every number below is lifted from a cell. Where the workbook does
+   something odd it is listed in INCENTIVE_QUERIES and shown on the
+   screen until somebody rules on it.
 
    HOW THE GRID WORKS, in the workbook's own order:
 
-   1. Every line of business is credited, not counted. A line carries
-      an amount and three multipliers — the product's own credit factor
-      (PCW), the lead source's (LSW) and the meeting type's (MW). Their
-      product is the Composite Credit Multiplier, and amount x
-      multiplier is the Weighted Business Net Credit. A line whose
-      product, source or meeting type is not on the firm's lists
-      resolves to nothing and is left out of the total, which is what
-      the workbook's SUMIF(...,"<>#N/A") does.
+   1. Every line of business is credited. A line carries an amount and
+      three multipliers: the product's credit factor (PCW), the lead
+      source's (LSW) and the meeting type's (MTW). Their product is the
+      Composite Credit Multiplier, and amount x multiplier is the
+      Weighted Business Net Credit (WBNC).
 
-   2. Seven streams each carry a baseline, a net credit, a slab and a
-      rate. Net Sales and Fresh SIP read their baselines off the
-      person's own pay; the other five are flat numbers.
+   2. The WBNC earns points at the product's factor rate (Back End's EP
+      table, column L). Net Sales, Fresh SIP and Insurance each have
+      their own rate table: 0.7% of an equity fund's net sales, 8.4% of
+      a fresh equity SIP, 3% of a term plan's premium. EP = WBNC x rate.
+      A line whose product, source, meeting type or rate is not on the
+      grid earns nothing, the way the workbook's SUMIF(...,"<>#N/A")
+      drops it.
 
-   3. A stream pays only if its net credit is STRICTLY ABOVE its
-      baseline. Then the slab is the band the credit falls in, the rate
-      is the band's rate, and the payout is one of three shapes: a
-      percentage of the whole credit, a rupee rate per excess unit, or
-      a rupee rate per thousand of excess.
+   3. Review meetings earn (meetings - 25) x 10 and new clients
+      (clients - 5) x 200: flat counts, no weighting.
 
-   4. The month's incentive is the seven added up. There is no cap, no
-      floor, no deduction and no multiplier over the total — the
-      workbook has none, so neither does this.
+   4. Total EP = the five streams added up. The month is Qualified when
+      Total EP is above the monthly gross salary (CTC / 12), and the
+      Qualified Incentive Amount is Total EP less that salary.
+
+   5. The Final Incentive Amount is the qualified amount times a
+      multiplier set by how many salaries it comes to: 1 below one
+      salary, 1.1 below two, 1.2 below three, 1.3 from three up.
+
+   6. It is paid out 50% the next month, 25% after the quarter ends and
+      25% in April. BOSS shows that split; it does not run payroll.
    ===================================================================== */
-const INCENTIVE_WORKBOOK = 'RE Incentive Template (02-12-2026)';
+const INCENTIVE_WORKBOOK = 'RE Incentive Model Dec 2026 Final';
 
-/* The streams as "RE Incentive Template - Ver 2" had them. Kept only so
-   incentiveConfig can tell a stream a firm saved untouched from Ver 2
-   (and move it to the current workbook) from one somebody changed on
-   purpose (which it leaves alone). */
-const INCENTIVE_STREAMS_VER2 = {
-  netSales:{baseline:{of:'ctc', times:5}, bands:[[{of:'slabCtc', times:5},{of:'slabCtc', times:7}],[{of:'slabCtc', times:7, plus:1},{of:'slabCtc', times:10}],[{of:'slabCtc', times:10, plus:1},99999999]], rates:[0.0015,0.002,0.0025]},
-  freshSip:{baseline:{of:'monthly', times:2}, bands:[[{of:'slabMonthly', times:2},{of:'slabMonthly', times:4}],[{of:'slabMonthly', times:4, plus:1},{of:'slabMonthly', times:6}],[{of:'slabMonthly', times:6, plus:1},9999999]], rates:[40,50,60]},
-  meetings:{baseline:{of:'fixed', value:25}, bands:[[25,40],[41,75],[76,9999]], rates:[100,110,120]},
-  newClients:{baseline:{of:'fixed', value:5}, bands:[[6,10],[11,15],[16,9999]], rates:[400,500,600]},
-  callLogs:{baseline:{of:'fixed', value:250}, bands:[[251,500],[501,750],[751,9999]], rates:[5,6,7]},
-  lifeInsurance:{baseline:{of:'fixed', value:10000}, bands:[[10000,50000],[50001,100000],[100001,9999999]], rates:[100,110,120]},
-  healthInsurance:{baseline:{of:'fixed', value:10000}, bands:[[10000,30000],[30001,100000],[100001,9999999]], rates:[50,60,70]},
-};
-/* True when a saved stream still carries exactly Ver 2's qualifier,
-   bands and rates — nobody has edited it, it just predates 02-12-2026. */
-function incIsVer2Stream(st){
-  const v = st && INCENTIVE_STREAMS_VER2[st.key];
-  if(!v || !Array.isArray(st.bands) || st.bands.length !== v.bands.length) return false;
-  const edge = e => typeof e === 'number' ? e : JSON.stringify({of:e && e.of, times:e && e.times, plus:(e && e.plus) || 0});
-  const b = st.baseline || {};
-  const vb = v.baseline;
-  if(b.of !== vb.of || (vb.of === 'fixed' ? Number(b.value) !== vb.value : Number(b.times) !== vb.times)) return false;
-  return st.bands.every((x, i)=>edge(x.from) === edge(v.bands[i][0]) && edge(x.to) === edge(v.bands[i][1])
-    && Number(x.rate) === v.rates[i]);
-}
-
-/* The three lookup tables off the Lists sheet, the slab matrix off
-   Slabs, and the seven streams off REIS. All of it is configuration: a
-   firm changes a factor, a band or a rate in Setup without anybody
-   touching code, which is the whole point of lifting it out of a
-   spreadsheet. */
+/* Back End, as configuration. A firm changes a factor or a rate in
+   Setup without anybody touching code. `rate` is the Net Sales factor
+   rate (B144:L168), `sipRate` the Fresh SIP one (B172:L186) and is null
+   for a product the SIP table does not list. */
 function defaultIncentiveConfig(){
+  const P = (cat, sub, factor, rate, sipRate) => ({cat, sub, factor, rate, sipRate: sipRate === undefined ? null : sipRate});
   return {
     source: INCENTIVE_WORKBOOK,
-    /* Slabs!C6 — the CTC the slab matrix's own bands are built from.
-       It is NOT the person's CTC, and in the workbook the two differ
-       (Sheet1!M8 is 360000, Sheet3!C6 is 400000). See INCENTIVE_QUERIES. */
-    slabCtc: 400000,
-    slabBase: 'matrix',
+    model: 'ep',
     /* Rupees per point for the task bank. The workbook says nothing
        about non-sales pay, so this starts unset and the module refuses
        to show a payout until somebody sets it. */
     pointValue: null,
-    /* Lists!A23:E40 — investment products. The key is Category+Sub. */
+    /* Back End B66:F90 (credit factor) beside B144:L168 and B172:L186
+       (factor rates). The key is Category+Sub. */
     productCredit: [
-      {cat:'Mutual Fund',        sub:'Equity',             weight:1,    factor:1},
-      {cat:'Mutual Fund',        sub:'Hybrid',             weight:1,    factor:1},
-      {cat:'Mutual Fund',        sub:'Multi Asset',        weight:1,    factor:1},
-      {cat:'Mutual Fund',        sub:'SIF',                weight:1,    factor:1},
-      {cat:'Mutual Fund',        sub:'Index Fund',         weight:0.5,  factor:0.5},
-      {cat:'Mutual Fund',        sub:'FOF',                weight:0.5,  factor:0.5},
-      {cat:'Mutual Fund',        sub:'Debt',               weight:0.25, factor:0.25},
-      {cat:'PMS',                sub:'Equity',             weight:1.25, factor:1.25},
-      {cat:'PMS',                sub:'Debt',               weight:0.5,  factor:0.5},
-      {cat:'AIF',                sub:'',                   weight:1.25, factor:1.25},
-      {cat:'Direct Equity',      sub:'Stocks Advisory',    weight:1,    factor:1},
-      {cat:'Direct Equity',      sub:'IMPS',               weight:1,    factor:1},
-      {cat:'Corporate FD',       sub:'Corporate FD',       weight:0.1,  factor:0.1},
-      {cat:'Bonds',              sub:'Bonds',              weight:0.1,  factor:0.1},
-      {cat:'NCD',                sub:'NCD',                weight:0.1,  factor:0.1},
-      {cat:'Structured Product', sub:'Structured Product', weight:0.1,  factor:0.1},
-      {cat:'LAS',                sub:'Loans Against MF',   weight:0.5,  factor:0.5},
+      P('Mutual Fund',        'Equity',             1,    0.007,  0.084),
+      P('Mutual Fund',        'Hybrid',             1,    0.007,  0.084),
+      P('Mutual Fund',        'Multi Asset',        1,    0.006,  0.072),
+      P('Mutual Fund',        'SIF',                1,    0.007,  0.084),
+      P('Mutual Fund',        'Index Fund',         0.5,  0.003,  0.036),
+      P('Mutual Fund',        'FOF',                0.5,  0.003,  0.036),
+      P('Mutual Fund',        'Debt',               0.25, 0.003,  0.036),
+      P('Mutual Fund',        'Debt (Liquid)',      0.25, 0.0005, 0.006),
+      P('Mutual Fund',        'Other',              0.25, 0.005,  0.06),
+      P('PMS',                'Equity',             1,    0.01,   0.12),
+      P('PMS',                'Hybrid',             1,    0.007,  0.084),
+      P('PMS',                'Debt',               0.5,  0.005,  0.06),
+      P('PMS',                'Other',              0.5,  0.005,  0.06),
+      P('AIF',                'AIF',                1,    0.01),
+      P('Direct Equity',      'Stocks Advisory',    1,    0.005,  0.06),
+      P('Direct Equity',      'IMPS',               1,    0.004,  0.048),
+      P('Corporate FD',       'Corporate FD',       1,    0.002),
+      P('Bonds',              'Bonds',              1,    0.002),
+      P('NCD',                'NCD',                1,    0.002),
+      P('Structured Product', 'Structured Product', 0.1,  0.007),
+      P('Loan',               'Loan Against MF',    0.5,  0.007),
+      P('Loan',               'Other Loans',        1,    0.001),
+      P('Gift City',          'Equity',             1,    0.01),
+      P('Gift City',          'Hybrid',             1,    0.007),
+      P('Gift City',          'Debt',               0.25, 0.005),
     ],
-    /* Lists!A58:E65 — insurance products. Every one of them is 1. */
+    /* Back End B94:F105 beside B191:L202. Every credit factor is 1. */
     insuranceCredit: [
-      {cat:'Life',    sub:'Term Plan',  weight:1, factor:1},
-      {cat:'Life',    sub:'Endowment',  weight:1, factor:1},
-      {cat:'Life',    sub:'Annuity',    weight:1, factor:1},
-      {cat:'Life',    sub:'Money Back', weight:1, factor:1},
-      {cat:'Life',    sub:'ULIP',       weight:1, factor:1},
-      {cat:'Health',  sub:'Health',     weight:1, factor:1},
-      {cat:'General', sub:'General',    weight:1, factor:1},
+      {cat:'Life',    sub:'Term Plan',         factor:1, rate:0.03},
+      {cat:'Life',    sub:'Endowment',         factor:1, rate:0.02},
+      {cat:'Life',    sub:'Annuity',           factor:1, rate:0.0075},
+      {cat:'Life',    sub:'Money Back',        factor:1, rate:0.0075},
+      {cat:'Life',    sub:'ULIP',              factor:1, rate:0.009},
+      {cat:'Life',    sub:'Personal Accident', factor:1, rate:0.02},
+      {cat:'Life',    sub:'Other',             factor:1, rate:0.01},
+      {cat:'Health',  sub:'Comprehensive',     factor:1, rate:0.015},
+      {cat:'Health',  sub:'Top Up Plan',       factor:1, rate:0.015},
+      {cat:'Health',  sub:'Critical Illness',  factor:1, rate:0.015},
+      {cat:'General', sub:'Motor',             factor:1, rate:0.01},
+      {cat:'General', sub:'Other',             factor:1, rate:0.015},
     ],
-    /* Lists!A44:C48 — where the lead came from. */
+    /* Back End B113:D116 — where the lead came from. */
     sourceCredit: [
-      {label:'Self',                                weight:1.25, factor:1.25},
-      {label:'Company',                             weight:1,    factor:1},
-      {label:'Leads of company recruited partners', weight:0.5,  factor:0.5},
-      {label:'Leads of Mentor recruited partners',  weight:0.25, factor:0.25},
+      {label:'Self',                                factor:1},
+      {label:'Company',                             factor:0.75},
+      {label:'Leads of company recruited partners', factor:0.5},
+      {label:'Leads of Mentor recruited partners',  factor:0.25},
     ],
-    /* Lists!A51:C55 — who was in the room. A joint meeting credits a
-       quarter, except where the colleague led, which credits three
-       quarters. */
+    /* Back End B123:D126 — who was in the room. */
     meetingCredit: [
-      {label:'Independent meeting',                          weight:1,    factor:1},
-      {label:'Joint Meeting alongwith Senior',               weight:0.25, factor:0.25},
-      {label:'Joint Meeting alongwith Colleague - Leader Role',  weight:0.75, factor:0.75},
-      {label:'Joint Meeting alongwith Colleague - Support Role', weight:0.25, factor:0.25},
+      {label:'Independent meeting',                              factor:1},
+      {label:'Joint Meeting alongwith Senior',                   factor:0.25},
+      {label:'Joint Meeting alongwith Colleague - Leader Role',  factor:0.75},
+      {label:'Joint Meeting alongwith Colleague - Support Role', factor:0.5},
     ],
-    /* The seven streams of the RESULT block, in the workbook's order.
-       `baseline` is how the qualifier is worked out, `bands` are the
-       slab matrix rows, `payout` is which of the three shapes applies.
-       Each band starts AT its From figure (the workbook's approximate
-       VLOOKUP), so a credit of exactly 7 x CTC is Gold, 300 calls Gold.
-       A band edge given as {times, plus} is read off whichever CTC
-       `slabBase` names; a plain number is a plain number. */
-    streams: [
-      {key:'netSales', label:'Net Sales', kind:'money', order:1,
-       baseline:{of:'ctc', times:5, note:'5 Times CTC'},
-       payout:'pctOfCredit', rateNote:'% of Net Credit',
-       bands:[
-         {from:{of:'slabCtc', times:5},             to:{of:'slabCtc', times:7},  slab:'Silver Slab',  rate:0.0015},
-         {from:{of:'slabCtc', times:7},             to:{of:'slabCtc', times:10}, slab:'Gold Slab',    rate:0.002},
-         {from:{of:'slabCtc', times:10},            to:99999999,                 slab:'Diamond Slab', rate:0.0025}]},
-
-      {key:'freshSip', label:'Fresh SIP', kind:'money', order:2,
-       baseline:{of:'monthly', times:2, note:'2 Times Monthly Salary'},
-       payout:'perThousandExcess', rateNote:'Per Rs 1000 excess SIP',
-       bands:[
-         {from:{of:'slabMonthly', times:2},         to:{of:'slabMonthly', times:4}, slab:'Silver Slab',  rate:40},
-         {from:{of:'slabMonthly', times:4},         to:{of:'slabMonthly', times:6}, slab:'Gold Slab',    rate:50},
-         {from:{of:'slabMonthly', times:6},         to:9999999,                     slab:'Diamond Slab', rate:60}]},
-
-      {key:'meetings', label:'Meetings', kind:'count', order:3,
-       baseline:{of:'fixed', value:25, note:'Daily One Meeting'},
-       payout:'perExcessUnit', rateNote:'Per excess meeting',
-       bands:[{from:25, to:40, slab:'Silver Slab', rate:100},
-              {from:40, to:75, slab:'Gold Slab', rate:110},
-              {from:75, to:9999, slab:'Diamond Slab', rate:120}]},
-
-      {key:'newClients', label:'New Clients', kind:'count', order:4,
-       baseline:{of:'fixed', value:5, note:'Monthly Target'},
-       payout:'perExcessUnit', rateNote:'Per excess client',
-       bands:[{from:5, to:10, slab:'Silver Slab', rate:400},
-              {from:11, to:15, slab:'Gold Slab', rate:500},
-              {from:15, to:9999, slab:'Diamond Slab', rate:600}]},
-
-      {key:'callLogs', label:'Call Logs', kind:'count', order:5,
-       baseline:{of:'fixed', value:150, note:'5 Calls a Day'},
-       payout:'perExcessUnit', rateNote:'Per excess call',
-       bands:[{from:150, to:300, slab:'Silver Slab', rate:5},
-              {from:300, to:500, slab:'Gold Slab', rate:6},
-              {from:500, to:9999, slab:'Diamond Slab', rate:7}]},
-
-      {key:'lifeInsurance', label:'Life insurance', kind:'money', order:6,
-       baseline:{of:'fixed', value:10000, note:'Fresh LIP'},
-       payout:'perThousandExcess', rateNote:'Per Rs 1000 excess premium',
-       bands:[{from:10000, to:50000, slab:'Silver Slab', rate:100},
-              {from:50000, to:100000, slab:'Gold Slab', rate:110},
-              {from:100000, to:9999999, slab:'Diamond Slab', rate:120}]},
-
-      {key:'healthInsurance', label:'Health insurance', kind:'money', order:7,
-       baseline:{of:'fixed', value:10000, note:'Fresh GIP/HIP'},
-       payout:'perThousandExcess', rateNote:'Per Rs 1000 excess premium',
-       bands:[{from:10000, to:30000, slab:'Silver Slab', rate:50},
-              {from:30000, to:100000, slab:'Gold Slab', rate:60},
-              {from:100000, to:9999999, slab:'Diamond Slab', rate:70}]},
+    /* FINAL!J106 =(J104-25)*10 and X106 =(X104-5)*200. */
+    meetings:   {threshold:25, perUnit:10},
+    newClients: {threshold:5,  perUnit:200},
+    /* The two formulas above go below zero under their thresholds and
+       take points off the total. 'negative' is the workbook; 'zero'
+       treats the threshold as a floor. See INCENTIVE_QUERIES. */
+    belowThreshold: 'negative',
+    /* FINAL!T28 — the multiplier on the qualified amount, by how many
+       monthly salaries it comes to. `below` is in salaries; the last
+       band has none. Back End B224:D228 builds the same ranges. */
+    multiplier: [
+      {below:1,    factor:1},
+      {below:2,    factor:1.1},
+      {below:3,    factor:1.2},
+      {below:null, factor:1.3},
     ],
-    /* Which sub-categories of the insurance section feed streams 6 and
-       7. The workbook does this with SUMIF on the Sub Category column
-       — "Term Plan" for life, "Health" for health — so an Endowment or
-       a ULIP is credited on its line and then counted by neither
-       stream. Left configurable because that looks like an oversight
-       rather than a rule; see INCENTIVE_QUERIES. */
-    lifeSubs: ['Term Plan'],
-    healthSubs: ['Health'],
+    /* FINAL!C143:H147 — how the month's incentive is paid out. */
+    disbursal: [
+      {label:'Monthly',   share:0.5,  note:'Paid the next month'},
+      {label:'Quarterly', share:0.25, note:'Paid the month after the quarter ends'},
+      {label:'Annual',    share:0.25, note:'Paid in April'},
+    ],
     /* The non-sales task bank. Empty until the firm fills it: the
        workbook covers sales people only. */
     tasks: [],
@@ -102363,58 +102304,60 @@ function defaultIncentiveConfig(){
 /* WHAT THE WORKBOOK DOES NOT SAY.
 
    Every one of these is a real question the sheet cannot answer, found
-   by reading it rather than by running it. None of them is guessed at
-   in code: where a choice had to be made the workbook's own behaviour
-   was kept and the question is raised here, on the screen, until
-   somebody rules on it. */
+   by reading it rather than by running it. */
 const INCENTIVE_QUERIES = [
-  {id:'slabCtc', title:'The slab bands are built from a different CTC than the qualifier',
-   detail:'REIS works the Net Sales and Fresh SIP qualifiers out from the person’s own pay '
-     + '(M8 = 3,60,000). The Slabs sheet builds its bands from a CTC of its own (C6 = 4,00,000). '
-     + 'So on the sample sheet somebody qualifies at 18,00,000 of net credit but the lowest slab '
-     + 'does not start until 20,00,000: anything from 18,00,001 to 19,99,999 qualifies and pays '
-     + 'nothing. Kept as the workbook has it; switchable to the person’s '
-     + 'own CTC in Setup.'},
-  {id:'deadBand', title:'Qualified but below the lowest slab pays nothing',
-   detail:'A stream whose credit clears the baseline but falls under the first band has no slab '
-     + 'and no rate. The workbook’s VLOOKUP returns the header row there, and then the rate '
-     + 'lookup fails with #N/A. BOSS reports it plainly as “Qualified, below the lowest '
-     + 'slab” and pays nothing, rather than showing an error. Resolving the CTC question '
-     + 'above removes the gap for Net Sales and Fresh SIP.'},
-  {id:'insuranceSubs', title:'Endowment, Annuity, Money Back, ULIP and General earn no stream',
-   detail:'The insurance section credits every one of them, but stream 6 sums only the sub-category '
-     + '“Term Plan” and stream 7 only “Health”. Everything else is credited on '
-     + 'its line and then counted by nothing. Kept as the workbook has it; the sub-categories each '
-     + 'stream counts are configurable in Setup.'},
-  {id:'premiumTotal', title:'The insurance TOTAL cell over-counts',
-   detail:'Sheet1!M82 is SUM(M58:M80), which reaches up past the premium column into the New Client '
-     + 'Acquisition block and adds its counts to the premium total — 107,013 where the premiums '
-     + 'are 107,000. Nothing downstream reads that cell, so no payout was ever affected. BOSS totals '
-     + 'the premiums only.'},
+  {id:'ep-healthRow', title:'The workbook’s Insurance total leaves out its last line',
+   detail:'FINAL!X92 and Z92 sum rows 82 to 88 only, so the Health line on row 90 is credited on its '
+     + 'line and then left out of the total (on the sample, 510 points). That looks like a range that was '
+     + 'not stretched when a row was added. BOSS counts every insurance line. On the workbook’s own '
+     + 'sample that makes Total EP 81,800 rather than 81,290.'},
+  {id:'ep-threshold', title:'Below 25 meetings or 5 new clients takes points away',
+   detail:'The notes call 25 meetings and 5 new clients “minimum thresholds”, but the formulas '
+     + '(meetings − 25) × 10 and (clients − 5) × 200 go below zero under them, so 20 meetings costs 50 points '
+     + 'and 2 new clients costs 600. Kept as the formulas have it; switchable in Setup to count nothing below '
+     + 'the threshold instead.'},
+  {id:'ep-multiplier', title:'The notes and the formula disagree on the multiplier',
+   detail:'The notes table reads 0 / 1 / 1.2 / 1.3 for 0–1×, 1–2×, 2–3× and over 3×. The formula that '
+     + 'produces the Final Incentive Amount (FINAL!T28) uses 1 / 1.1 / 1.2 / 1.3. BOSS follows the formula, '
+     + 'which is what the sample’s 52,752.33 comes from. The bands are editable in Setup.'},
+  {id:'ep-general', title:'General insurance cannot be looked up in the workbook',
+   detail:'Back End B104 and B105 hold the words “Motor” and “Non Motor” where every other row '
+     + 'holds Category & Sub, so a General / Motor or General / Other line returns #N/A on FINAL and earns '
+     + 'nothing. BOSS looks General lines up by Category and Sub like every other line, at the rates the EP '
+     + 'table gives them (1% and 1.5%).'},
+  {id:'ep-clawback', title:'Clawback is not worked out automatically',
+   detail:'A registered SIP paused, stopped or cancelled within a year is clawed back. Nothing in the '
+     + 'workbook says how much or in which month, so BOSS does not deduct it on its own: HR corrects or removes '
+     + 'the SIP line on the month concerned.'},
   {id:'pointValue', title:'Nothing says what a non-sales point is worth',
    detail:'The workbook is the Relationship Executive grid and covers sales people only. There is no '
-     + 'task bank in it, no point value, no payout slab and no eligibility rule for anybody else. '
-     + 'The task bank and its points are configurable here and the module will award points, but it '
-     + 'will not show a rupee payout until somebody sets the conversion in Setup.'},
-  {id:'meetingWeight', title:'Meetings are credited by type in business, counted flat in stream 3',
-   detail:'A joint meeting is worth a quarter when it multiplies a business line, but the Meetings '
-     + 'Summary adds all four types up at face value and stream 3 reads that raw total. Kept as the '
-     + 'workbook has it.'},
+     + 'task bank in it, no point value and no eligibility rule for anybody else. The task bank and its points '
+     + 'are configurable here and the module will award points, but it will not show a rupee payout until '
+     + 'somebody sets the conversion in Setup.'},
 ];
+
+/* What the firm saved, with anything left over from the old slab grid
+   taken out. The factors changed between the two workbooks (Self was
+   1.25, now 1; Company was 1, now 0.75) and the old tables carry no
+   factor rates at all, so a table saved under the old grid cannot be
+   read under this one. Its own rows go and the Dec 2026 ones come in;
+   the firm's mappings, task bank, point value and sales rules stay. */
+const INC_OLD_GRID_KEYS = ['productCredit','insuranceCredit','sourceCredit','meetingCredit',
+  'streams','lifeSubs','healthSubs','slabCtc','slabBase'];
+function incSavedConfig(){
+  const saved = Object.assign({}, DB.config.incentive || {});
+  if(saved.model !== 'ep') INC_OLD_GRID_KEYS.forEach(k=>{ delete saved[k]; });
+  return saved;
+}
 function incentiveConfig(){
   const d = defaultIncentiveConfig();
-  const c = Object.assign({}, d, DB.config.incentive || {});
-  /* A firm that has edited one table keeps its edit; one it has never
-     touched reads the workbook's. */
-  ['productCredit','insuranceCredit','sourceCredit','meetingCredit','streams','lifeSubs','healthSubs']
+  const c = Object.assign({}, d, incSavedConfig());
+  ['productCredit','insuranceCredit','sourceCredit','meetingCredit','multiplier','disbursal']
     .forEach(k=>{ if(!Array.isArray(c[k]) || !c[k].length) c[k] = d[k]; });
+  ['meetings','newClients'].forEach(k=>{ c[k] = Object.assign({}, d[k], c[k] || {}); });
   if(!Array.isArray(c.tasks)) c.tasks = [];
-  /* A grid saved under Ver 2 keeps every stream somebody edited and
-     moves the rest to the current workbook's bands and rates. */
-  if(c.streams !== d.streams && c.source !== d.source){
-    c.streams = c.streams.map(st=>incIsVer2Stream(st) ? (d.streams.find(x=>x.key === st.key) || st) : st);
-  }
   c.source = d.source;
+  c.model = 'ep';
   return c;
 }
 
@@ -102424,11 +102367,10 @@ function incentiveConfig(){
    answers for a sheet being edited, a sheet finalised last March and a
    test. */
 const incNum = v => { const n = Number(v); return isFinite(n) ? n : 0; };
-/* The workbook's keys carry stray spaces — "Independent meeting " on
-   REIS against "Independent meeting " on Lists, "PMS"+"Equity " in the
-   product table. Matching on the squeezed, lower-cased text gets the
-   same answers the sheet gets without anybody having to reproduce a
-   typo to be paid. */
+/* The workbook's keys carry stray spaces ("Independent meeting ",
+   "PMS"+"Equity ", "Mutual Fund"+"Other  "). Matching on the squeezed,
+   lower-cased text gets the same answers the sheet gets without anybody
+   having to reproduce a typo to be paid. */
 const incKey = s => String(s == null ? '' : s).replace(/\s+/g, ' ').trim().toLowerCase();
 function incFindProduct(cfg, section, cat, sub){
   const table = section === 'insurance' ? cfg.insuranceCredit : cfg.productCredit;
@@ -102439,144 +102381,131 @@ function incFindLabel(list, label){
   const want = incKey(label);
   return (list || []).find(r=>incKey(r.label) === want) || null;
 }
-/* One line of business, credited. PCW x LSW x MW is the composite
-   multiplier and amount x multiplier is the weighted net credit, which
-   is the only figure any stream reads. A line that cannot be looked up
-   has no multiplier and no credit, and says which lookup failed: the
-   workbook drops it from the total with SUMIF(...,"<>#N/A") and so
-   does incSectionTotal, but a line silently worth nothing is how a
-   payout goes wrong quietly. */
+/* The factor rate a product earns on one section: Net Sales and
+   Insurance read `rate`, Fresh SIP reads `sipRate`. Null where the
+   workbook's rate table has no row for it. */
+function incRateOf(p, section){
+  if(!p) return null;
+  const v = section === 'sip' ? p.sipRate : p.rate;
+  return v === null || v === undefined || v === '' ? null : incNum(v);
+}
+const INC_SECTION_NAME = {investment:'Net Sales', sip:'Fresh SIP', insurance:'Insurance'};
+/* One line of business, credited and pointed. PCW x LSW x MTW is the
+   composite multiplier, amount x multiplier is the WBNC and WBNC x the
+   factor rate is the line's EP. A line that cannot be looked up earns
+   nothing and says which lookup failed. */
 function incCreditRow(cfg, section, row){
   const amount = incNum(row.amount);
   const p = incFindProduct(cfg, section, row.cat, row.sub);
   const s = incFindLabel(cfg.sourceCredit, row.source);
   const m = incFindLabel(cfg.meetingCredit, row.meeting);
+  const rate = incRateOf(p, section);
   const problems = [];
   if(!p) problems.push('“' + (String(row.cat || '') + ' / ' + String(row.sub || '')).trim()
     + '” is not on the ' + (section === 'insurance' ? 'insurance' : 'product') + ' credit list');
+  else if(rate === null) problems.push('“' + p.cat + ' / ' + p.sub + '” has no '
+    + INC_SECTION_NAME[section] + ' factor rate on the grid');
   if(!s) problems.push('“' + String(row.source || '') + '” is not a lead source on the list');
   if(!m) problems.push('“' + String(row.meeting || '') + '” is not a meeting type on the list');
-  const ok = !!(p && s && m);
+  const ok = !!(p && s && m && rate !== null);
   const pcw = p ? incNum(p.factor) : null;
   const lsw = s ? incNum(s.factor) : null;
   const mw  = m ? incNum(m.factor) : null;
   const mult = ok ? pcw * lsw * mw : null;
-  return {amount, pcw, lsw, mw, mult, credit: ok ? amount * mult : null, ok, problems};
+  const credit = ok ? amount * mult : null;
+  return {amount, pcw, lsw, mw, mult, credit, rate, ep: ok ? credit * rate : null, ok, problems};
 }
 function incSectionRows(cfg, section, rows){
   return (rows || []).filter(r=>r && (r.cat || r.sub || r.source || r.meeting || r.amount))
     .map(r=>Object.assign({row:r}, incCreditRow(cfg, section, r)));
 }
-/* The two TOTAL cells under each business section: the plain amount
-   and the weighted credit, both over the lines that resolved. */
+/* The TOTAL row under each business section, over the lines that resolved. */
 function incSectionTotal(priced){
-  return {amount: priced.filter(p=>p.ok).reduce((s, p)=>s + p.amount, 0),
-          credit: priced.filter(p=>p.ok).reduce((s, p)=>s + p.credit, 0),
-          lines: priced.length, dropped: priced.filter(p=>!p.ok).length};
+  const ok = priced.filter(p=>p.ok);
+  return {amount: ok.reduce((s, p)=>s + p.amount, 0),
+          credit: ok.reduce((s, p)=>s + p.credit, 0),
+          ep: ok.reduce((s, p)=>s + p.ep, 0),
+          lines: priced.length, dropped: priced.length - ok.length};
 }
-/* The pay figures every baseline and band is measured against. The
-   person's own two come off their CTC; the matrix's two come off
-   whichever CTC `slabBase` names. */
 function incBasis(cfg, sheet){
   const ctc = incNum(sheet.annualCtc);
-  const slabCtc = cfg.slabBase === 'individual' ? ctc : incNum(cfg.slabCtc);
-  return {ctc, monthly: ctc / 12, slabCtc, slabMonthly: slabCtc / 12};
+  return {ctc, monthly: ctc / 12};
 }
-function incEdge(edge, basis){
-  if(edge == null) return null;
-  if(typeof edge === 'number') return edge;
-  const base = edge.of === 'slabCtc' ? basis.slabCtc
-             : edge.of === 'slabMonthly' ? basis.slabMonthly
-             : edge.of === 'monthly' ? basis.monthly : basis.ctc;
-  return base * incNum(edge.times) + incNum(edge.plus);
+/* A counted stream: (count - threshold) x points each. */
+function incCountEp(cfg, key, n){
+  const spec = cfg[key] || {};
+  const raw = (n - incNum(spec.threshold)) * incNum(spec.perUnit);
+  return cfg.belowThreshold === 'zero' ? Math.max(0, raw) : raw;
 }
-function incBaseline(stream, basis){
-  const b = stream.baseline || {};
-  if(b.of === 'fixed') return incNum(b.value);
-  const base = b.of === 'monthly' ? basis.monthly : basis.ctc;
-  return base * incNum(b.times);
-}
-/* The band the credit falls in — the last one whose floor it reaches,
-   which is what the workbook's approximate VLOOKUP does on an ascending
-   From column. Below the first floor there is no band: the workbook
-   lands on the header row there and then fails its rate lookup, so
-   this says so in words instead. */
-function incBandFor(stream, credit, basis){
-  let found = null;
-  (stream.bands || []).forEach(b=>{
-    const from = incEdge(b.from, basis);
-    if(from !== null && credit >= from) found = b;
-  });
-  return found;
-}
-/* One stream, start to finish. Qualification is strictly above the
-   baseline — the workbook's IF(credit>baseline), so a credit that
-   equals it does not pay. */
-function incStreamResult(cfg, stream, credit, basis){
-  const baseline = incBaseline(stream, basis);
-  const qualified = credit > baseline;
-  const band = qualified ? incBandFor(stream, credit, basis) : null;
-  const slab = !qualified ? 'Not Qualified' : (band ? band.slab : 'No Slab');
-  const rate = band ? incNum(band.rate) : 0;
-  const excess = credit - baseline;
-  let incentive = 0;
-  if(band){
-    if(stream.payout === 'pctOfCredit') incentive = credit * rate;
-    else if(stream.payout === 'perThousandExcess') incentive = excess * rate / 1000;
-    else incentive = excess * rate;
+/* The multiplier band a qualified amount falls in — strictly below each
+   band's ceiling, the workbook's IF(T26<T8, ...), so exactly one salary
+   is already 1.1. */
+function incMultiplierFor(cfg, qualifiedAmount, monthly){
+  const bands = cfg.multiplier || [];
+  let lo = 0;
+  for(let i = 0; i < bands.length; i++){
+    const b = bands[i];
+    const hi = b.below === null || b.below === undefined || b.below === '' ? null : incNum(b.below);
+    if(hi === null || qualifiedAmount < hi * monthly)
+      return {factor: incNum(b.factor), from: lo, to: hi, index: i};
+    lo = hi;
   }
-  /* Qualified with nowhere to land is not the same as not qualifying,
-     and a payslip that cannot tell them apart will be argued about. */
-  const belowLowest = qualified && !band;
-  return {key: stream.key, label: stream.label, kind: stream.kind, payout: stream.payout,
-          rateNote: stream.rateNote, baseline, baselineNote: (stream.baseline || {}).note || '',
-          credit, qualified, belowLowest, slab, rate, excess, incentive,
-          floor: (stream.bands || []).length ? incEdge(stream.bands[0].from, basis) : null};
+  return {factor: 1, from: lo, to: null, index: -1};
 }
-/* The seven net credits a sheet produces, each one named by the cell
-   of REIS it comes from so a disagreement can be chased to a row. */
 function incSheetCredits(cfg, sheet){
   const inv = incSectionRows(cfg, 'investment', sheet.netSalesRows);
-  const sip = incSectionRows(cfg, 'investment', sheet.sipRows);
+  const sip = incSectionRows(cfg, 'sip', sheet.sipRows);
   const ins = incSectionRows(cfg, 'insurance', sheet.insuranceRows);
-  const subTotal = (priced, subs) => priced.filter(p=>p.ok
-      && (subs || []).some(s=>incKey(s) === incKey(p.row.sub)))
-    .reduce((s, p)=>s + p.credit, 0);
   const count = list => (list || []).reduce((s, r)=>s + incNum(r && r.n), 0);
+  const totals = {investment: incSectionTotal(inv), sip: incSectionTotal(sip), insurance: incSectionTotal(ins)};
   return {
     sections: {investment: inv, sip, insurance: ins},
-    totals: {investment: incSectionTotal(inv), sip: incSectionTotal(sip),
-             insurance: incSectionTotal(ins)},
-    premiumTotal: ins.filter(p=>p.ok).reduce((s, p)=>s + p.amount, 0),
-    credits: {
-      netSales: incSectionTotal(inv).credit,
-      freshSip: incSectionTotal(sip).credit,
-      meetings: count(sheet.meetingRows),
-      newClients: count(sheet.clientRows),
-      callLogs: count(sheet.callRows),
-      lifeInsurance: subTotal(ins, cfg.lifeSubs),
-      healthInsurance: subTotal(ins, cfg.healthSubs),
-    }};
+    totals,
+    premiumTotal: totals.insurance.amount,
+    credits: {netSales: totals.investment.credit, freshSip: totals.sip.credit,
+              insurance: totals.insurance.credit,
+              meetings: count(sheet.meetingRows), newClients: count(sheet.clientRows)}};
 }
-/* A whole month for one person: the credits, the seven streams and the
-   total. Deterministic — hand it the same sheet and config and it
-   gives the same answer, which is what lets a finalised month keep the
-   figures it was finalised on. */
+/* A whole month for one person: the five streams, Total EP, the
+   qualifier, the multiplier and the final amount. Deterministic — the
+   same sheet and config give the same answer, which is what lets a
+   finalised month keep the figures it was finalised on. */
 function incCalculate(sheet, cfgIn){
   const cfg = cfgIn || incentiveConfig();
   const basis = incBasis(cfg, sheet || {});
   const built = incSheetCredits(cfg, sheet || {});
-  const streams = (cfg.streams || []).slice().sort((a, b)=>incNum(a.order) - incNum(b.order))
-    .map(s=>incStreamResult(cfg, s, incNum(built.credits[s.key]), basis));
+  const t = built.totals, c = built.credits;
+  const counted = (key, label, note) => ({key, label, kind:'count', business: c[key],
+    threshold: incNum(cfg[key].threshold), perUnit: incNum(cfg[key].perUnit),
+    ep: incCountEp(cfg, key, c[key]), note});
+  const streams = [
+    {key:'netSales', label:'Net Sales', kind:'money', business: t.investment.credit, ep: t.investment.ep,
+     note:'Weighted net credit × the product’s factor rate'},
+    {key:'freshSip', label:'Fresh SIP', kind:'money', business: t.sip.credit, ep: t.sip.ep,
+     note:'Weighted SIP credit × the product’s SIP factor rate'},
+    {key:'insurance', label:'Insurance', kind:'money', business: t.insurance.credit, ep: t.insurance.ep,
+     note:'Weighted premium × the plan’s factor rate'},
+    counted('meetings', 'Review Meetings', '(meetings − ' + incNum(cfg.meetings.threshold) + ') × '
+      + incNum(cfg.meetings.perUnit)),
+    counted('newClients', 'New Clients', '(new clients − ' + incNum(cfg.newClients.threshold) + ') × '
+      + incNum(cfg.newClients.perUnit)),
+  ];
+  const totalEp = streams.reduce((s, r)=>s + r.ep, 0);
+  const qualifier = basis.monthly;
+  const qualified = totalEp > qualifier;
+  const qualifiedAmount = qualified ? totalEp - qualifier : 0;
+  const mult = incMultiplierFor(cfg, qualifiedAmount, basis.monthly);
+  const total = qualified ? qualifiedAmount * mult.factor : 0;
   const problems = [];
   ['investment','sip','insurance'].forEach(k=>{
     built.sections[k].forEach((p, i)=>{ if(!p.ok) problems.push({section:k, line:i + 1, why:p.problems}); });
   });
-  return {basis, sections: built.sections, totals: built.totals,
-          premiumTotal: built.premiumTotal, credits: built.credits,
-          streams, problems,
-          total: streams.reduce((s, r)=>s + r.incentive, 0),
-          slabBase: cfg.slabBase, slabCtc: basis.slabCtc};
+  return {model:'ep', source: cfg.source, basis, sections: built.sections, totals: built.totals,
+          premiumTotal: built.premiumTotal, credits: built.credits, streams, problems,
+          totalEp, qualifier, qualified, qualifiedAmount, multiplier: mult, total,
+          disbursal: (cfg.disbursal || []).map(d=>({label: d.label, share: incNum(d.share), note: d.note || '',
+            amount: total * incNum(d.share)})),
+          belowThreshold: cfg.belowThreshold};
 }
 
 /* ---- who is paid which way -----------------------------------------
@@ -102697,12 +102626,12 @@ function incBlankSheet(userId, month){
     annualCtc: memberAnnualCtc(u), branch: u.branch || '',
     designation: u.designation || roleOf(u) || '',
     netSalesRows: [], sipRows: [], insuranceRows: [],
-    meetingRows: [], clientRows: [], callRows: [],
+    meetingRows: [], clientRows: [],
     status: 'Draft', snapshot: null, ledger: [],
     createdAt: new Date().toISOString(), createdBy: currentUser};
 }
-/* The three counted streams come straight out of BOSS — meetings, new
-   clients and call logs are records the firm already keeps, and asking
+/* The two counted streams come straight out of BOSS — meetings and new
+   clients are records the firm already keeps, and asking
    anybody to type them again is how two numbers come to disagree.
 
    The money sections are not pre-filled from records. A business line
@@ -102725,11 +102654,9 @@ function incPrefillCounts(sheet){
   };
   const meetings = one('meetings', 'Meetings recorded in BOSS');
   const clients = one('clients', 'Clients created in BOSS');
-  const calls = one('calls', 'Calls logged in BOSS');
   sheet.meetingRows = meetings.rows;
   sheet.clientRows = clients.rows;
-  sheet.callRows = calls.rows;
-  return [meetings, clients, calls].filter(x=>!x.ok).map(x=>x.why);
+  return [meetings, clients].filter(x=>!x.ok).map(x=>x.why);
 }
 /* ---- filling the sheet from BOSS ------------------------------------
    Every column of the workbook has a home in BOSS, and the firm said
@@ -102754,7 +102681,8 @@ function incPrefillCounts(sheet){
 
      Meetings     ← RMS reviews held that month, by who was in the room
      New clients  ← LMS leads converted into clients that month, by source
-     Calls        ← Call Logs, by direction
+
+   (The Dec 2026 grid has no Call Logs stream, so calls are not read.)
 
    BOSS's own lists do not use the workbook's words ("Large Cap" is not
    "Equity", "Meeting along with Senior" is not "Joint Meeting alongwith
@@ -102783,7 +102711,7 @@ function incFeedDefaults(){
       {from:'Hybrid', to:'Hybrid'}, {from:'Balanced Advantage', to:'Hybrid'}, {from:'Hybrid MF', to:'Hybrid'},
       {from:'Multi Asset', to:'Multi Asset'},
       {from:'Index', to:'Index Fund'}, {from:'Gold', to:'FOF'}, {from:'FOF', to:'FOF'},
-      {from:'Debt', to:'Debt'}, {from:'Liquid', to:'Debt'}, {from:'Debt MF', to:'Debt'},
+      {from:'Debt', to:'Debt'}, {from:'Liquid', to:'Debt (Liquid)'}, {from:'Debt MF', to:'Debt'},
     ],
     sourceMap: [
       {from:'Self Acquired', to:'Self'}, {from:'Client Referral', to:'Self'},
@@ -102812,10 +102740,11 @@ function incFeedDefaults(){
       {from:'ULIP',             cat:'Life',    sub:'ULIP'},
       {from:'Traditional Plan', cat:'Life',    sub:'Endowment'},
       {from:'Whole Life',       cat:'Life',    sub:'Endowment'},
-      {from:'Health',           cat:'Health',  sub:'Health'},
-      {from:'Marine',           cat:'General', sub:'General'},
-      {from:'Travel',           cat:'General', sub:'General'},
-      {from:'Business',         cat:'General', sub:'General'},
+      {from:'Health',           cat:'Health',  sub:'Comprehensive'},
+      {from:'Motor',            cat:'General', sub:'Motor'},
+      {from:'Marine',           cat:'General', sub:'Other'},
+      {from:'Travel',           cat:'General', sub:'Other'},
+      {from:'Business',         cat:'General', sub:'Other'},
     ],
     acquisitionMap: [
       {from:'Client Referral', to:'Reference by existing Client'},
@@ -102823,7 +102752,6 @@ function incFeedDefaults(){
       {from:'Social Media',    to:'Social Media'},
       {from:'Website',         to:'Website'},
     ],
-    callMap: [{from:'Inbound', to:'Incoming'}, {from:'Outbound', to:'Outgoing'}],
     /* "Net" sales: a redemption that month comes off. */
     redemptionsReduce: true,
   };
@@ -102971,15 +102899,7 @@ function incCountsFromBoss(feed, userId, month){
     const m = incMapFind(feed.acquisitionMap, raw);
     return m ? m.to : (raw || 'Source not recorded');
   }, feed.acquisitionMap.map(m=>m.to));
-  const calls = (DB.callEntries || []).filter(c=>c && !c.deletedAt
-    && incDay(c.callDate || c.createdAt).slice(0, 7) === month
-    && (c.loggedBy || c.createdBy) === userId
-    && !/schedul/i.test(String(c.status || '')));
-  const callRows = incCountRows(calls, c=>{
-    const m = incMapFind(feed.callMap, c.callType);
-    return m ? m.to : (c.callType || 'Other');
-  }, feed.callMap.map(m=>m.to));
-  return {meetingRows, clientRows, callRows};
+  return {meetingRows, clientRows};
 }
 /* Fill a sheet from BOSS: every auto line replaced, every hand-added line kept. */
 function incFillFromBoss(sheet){
@@ -102988,7 +102908,7 @@ function incFillFromBoss(sheet){
   const counts = incCountsFromBoss(feed, sheet.userId, sheet.month);
   const fresh = {netSalesRows: inv.net, sipRows: inv.sip,
     insuranceRows: incInsuranceFromBoss(feed, sheet.userId, sheet.month),
-    meetingRows: counts.meetingRows, clientRows: counts.clientRows, callRows: counts.callRows};
+    meetingRows: counts.meetingRows, clientRows: counts.clientRows};
   let lines = 0;
   Object.keys(fresh).forEach(k=>{
     const kept = (sheet[k] || []).filter(r=>r && (!r.auto || r.edited));
@@ -103073,7 +102993,7 @@ async function incAddRow(sheetId, section){
   const sheet = (DB.hrIncentives || []).find(r=>r.id === sheetId);
   const no = incGuardEdit(sheet); if(no){ alert(no); return; }
   sheet[section] = sheet[section] || [];
-  sheet[section].push(section === 'meetingRows' || section === 'clientRows' || section === 'callRows'
+  sheet[section].push(section === 'meetingRows' || section === 'clientRows'
     ? {label:'', n:0}
     : {cat:'', sub:'', source:'', meeting:'', amount:0});
   sheet.updatedAt = new Date().toISOString();
@@ -103173,8 +103093,8 @@ function incQueryBannerHtml(){
   return `<div class="card" style="border-left:3px solid var(--warn)">
     <div class="between" style="align-items:flex-start">
       <div><b style="font-size:13px">${open.length} thing${open.length === 1 ? '' : 's'} the workbook does not settle</b>
-      <div class="small-note" style="margin-top:3px">Found by reading the sheet, not by running it. Nothing below is
-        guessed at: where a choice had to be made the workbook’s own behaviour was kept.</div></div>
+      <div class="small-note" style="margin-top:3px">Found by reading the sheet, not by running it. Each one says
+        what BOSS does about it.</div></div>
     </div>
     ${open.map(q=>`<div class="cp-arc" style="margin-top:9px">
       <b style="font-size:12.5px">${esc(q.title)}</b>
@@ -103193,55 +103113,55 @@ async function incSettleQuery(id){
     [{field:'Query', oldValue:'', newValue: id}]);
   render();
 }
-const INC_SLAB_TONE = {'Diamond Slab':'ok', 'Gold Slab':'warn', 'Silver Slab':'info'};
-function incSlabBadge(r){
-  if(!r.qualified) return '<span class="badge muted">Not Qualified</span>';
-  if(r.belowLowest) return '<span class="badge warn">Qualified, below the lowest slab</span>';
-  return '<span class="badge ' + (INC_SLAB_TONE[r.slab] || 'info') + '">' + esc(r.slab) + '</span>';
-}
-function incRateText(r){
-  if(!r.qualified || r.belowLowest) return '—';
-  if(r.payout === 'pctOfCredit') return (r.rate * 100).toFixed(2).replace(/\.?0+$/, '') + '%';
-  return money(r.rate);
-}
-function incWorkingText(r){
-  if(!r.qualified) return 'Below the baseline, so nothing is due.';
-  if(r.belowLowest) return 'Above the baseline but under the lowest slab'
-    + (r.floor !== null ? ' (' + (r.kind === 'money' ? money(r.floor) : Math.round(r.floor)) + ')' : '')
-    + ', so there is no rate to apply.';
-  if(r.payout === 'pctOfCredit')
-    return money(r.credit) + ' × ' + (r.rate * 100).toFixed(2).replace(/\.?0+$/, '') + '% = ' + money(r.incentive);
-  const ex = r.kind === 'money' ? money(r.excess) : Math.round(r.excess);
-  if(r.payout === 'perThousandExcess')
-    return ex + ' over the baseline × ' + money(r.rate) + ' per 1,000 = ' + money(r.incentive);
-  return ex + ' over the baseline × ' + money(r.rate) + ' each = ' + money(r.incentive);
+/* Points are shown to two places, the way the workbook prints them. */
+const incPts = v => (Math.round(incNum(v) * 100) / 100).toLocaleString('en-IN', {maximumFractionDigits: 2});
+const incPct = r => r === null || r === undefined ? '—'
+  : (Math.round(incNum(r) * 1000000) / 10000).toString() + '%';
+/* A finalised month signed off under the old slab grid keeps the
+   figures it was signed off on, in the shape it had then. */
+const incIsEp = result => !!(result && result.model === 'ep');
+function incLegacyResultHtml(sheet, result){
+  return `<div class="card" style="margin-top:14px">
+    <div class="section-title" style="margin-top:0">Finalised under the old slab grid</div>
+    <div class="small-note" style="margin-top:0">This month was signed off on RE Incentive Template (02-12-2026),
+      before the Dec 2026 Earned Points model, and keeps the figures it was signed off on.</div>
+    <div class="table-wrap"><table><thead><tr><th>Stream</th><th>Result</th><th class="se-r">Incentive</th></tr></thead><tbody>
+      ${(result.streams || []).map(r=>`<tr><td><b>${esc(r.label || r.key || '')}</b></td>
+        <td>${esc(r.qualified ? (r.slab || 'Qualified') : 'Not Qualified')}</td>
+        <td class="se-r">${money(incNum(r.incentive))}</td></tr>`).join('')}
+      <tr><td colspan="2" style="text-align:right"><b>Total</b></td><td class="se-r"><b>${money(incNum(result.total))}</b></td></tr>
+    </tbody></table></div></div>`;
 }
 /* One business section of the sheet: the lines, their three
-   multipliers and the credit each one earns. Read-only once the month
-   is finalised, and read-only for anybody who is not HR. */
+   multipliers, the weighted credit and the points each one earns.
+   Read-only once the month is finalised, and for anybody not HR. */
 function incSectionHtml(sheet, result, section, title, amountLabel, listKind){
   const cfg = incentiveConfig();
-  const priced = result.sections[listKind === 'insurance' ? 'insurance'
-    : (section === 'sipRows' ? 'sip' : 'investment')];
+  const key = listKind === 'insurance' ? 'insurance' : (section === 'sipRows' ? 'sip' : 'investment');
+  const priced = result.sections[key];
   const may = !incGuardEdit(sheet);
-  const prods = listKind === 'insurance' ? cfg.insuranceCredit : cfg.productCredit;
+  const prods = listKind === 'insurance' ? cfg.insuranceCredit
+    : cfg.productCredit.filter(p=>key !== 'sip' || incRateOf(p, 'sip') !== null);
   const cats = Array.from(new Set(prods.map(p=>p.cat)));
-  const sel = (i, key, value, opts) => `<select onchange="incSetCell('${sheet.id}','${section}',${i},'${key}',this.value)"
-      ${may ? '' : 'disabled'} style="min-width:120px">
+  const sel = (i, k, value, opts) => `<select onchange="incSetCell('${sheet.id}','${section}',${i},'${k}',this.value)"
+      ${may ? '' : 'disabled'} style="min-width:0;width:100%;max-width:150px">
       <option value="">—</option>
       ${value && !opts.some(o=>incKey(o) === incKey(value)) ? `<option value="${esc(value)}" selected>${esc(value)} (not on the list)</option>` : ''}
       ${opts.map(o=>`<option value="${esc(o)}" ${incKey(o) === incKey(value) ? 'selected' : ''}>${esc(o || '(none)')}</option>`).join('')}
     </select>`;
   const rows = (sheet[section] || []);
+  const cols = may ? 13 : 12;
+  const dash = v => v === null || v === undefined ? '—' : v;
   return `<div class="card" style="margin-top:14px">
     <div class="between" style="margin-bottom:8px">
       <div class="section-title" style="margin:0">${esc(title)}</div>
       ${may ? `<button class="btn sm" onclick="incAddRow('${sheet.id}','${section}')">+ Line</button>` : ''}
     </div>
-    ${rows.length ? `<div class="table-wrap"><table><thead><tr>
+    ${rows.length ? `<div class="table-wrap"><table class="inc-lines"><thead><tr>
       <th>Product Category</th><th>Sub Category</th><th>Lead / Client Source</th><th>Type of Meeting</th>
-      <th class="se-r">${esc(amountLabel)}</th><th class="se-r">PCW</th><th class="se-r">LSW</th><th class="se-r">MW</th>
-      <th class="se-r">Multiplier</th><th class="se-r">Weighted Net Credit</th>${may ? '<th></th>' : ''}
+      <th class="se-r">${esc(amountLabel)}</th><th class="se-r">PCW</th><th class="se-r">LSW</th><th class="se-r">MTW</th>
+      <th class="se-r">Multiplier</th><th class="se-r">Weighted Net Credit</th><th class="se-r">Factor Rate</th>
+      <th class="se-r">Earned Points</th>${may ? '<th></th>' : ''}
     </tr></thead><tbody>
       ${rows.map((r, i)=>{
         const p = priced[i] || {};
@@ -103254,25 +103174,26 @@ function incSectionHtml(sheet, result, section, title, amountLabel, listKind){
           <td>${sel(i, 'source', r.source, cfg.sourceCredit.map(x=>x.label))}</td>
           <td>${sel(i, 'meeting', r.meeting, cfg.meetingCredit.map(x=>x.label))}</td>
           <td class="se-r"><input type="number" step="any" value="${esc(r.amount)}" ${may ? '' : 'disabled'}
-            style="width:120px;text-align:right"
+            style="width:96px;text-align:right"
             onchange="incSetCell('${sheet.id}','${section}',${i},'amount',this.value)"></td>
-          <td class="se-r">${p.pcw === null || p.pcw === undefined ? '—' : p.pcw}</td>
-          <td class="se-r">${p.lsw === null || p.lsw === undefined ? '—' : p.lsw}</td>
-          <td class="se-r">${p.mw === null || p.mw === undefined ? '—' : p.mw}</td>
-          <td class="se-r">${p.mult === null || p.mult === undefined ? '—' : p.mult}</td>
-          <td class="se-r"><b>${p.ok ? money(p.credit) : '—'}</b></td>
+          <td class="se-r">${dash(p.pcw)}</td>
+          <td class="se-r">${dash(p.lsw)}</td>
+          <td class="se-r">${dash(p.mw)}</td>
+          <td class="se-r">${dash(p.mult)}</td>
+          <td class="se-r">${p.ok ? money(p.credit) : '—'}</td>
+          <td class="se-r">${p.rate === null || p.rate === undefined ? '—' : incPct(p.rate)}</td>
+          <td class="se-r"><b>${p.ok ? incPts(p.ep) : '—'}</b></td>
           ${may ? `<td><button class="btn ghost sm" style="color:var(--danger)"
             onclick="incDropRow('${sheet.id}','${section}',${i})">Remove</button></td>` : ''}
-        </tr>${p.ok === false ? `<tr><td colspan="${may ? 11 : 10}" class="small-note"
+        </tr>${p.ok === false ? `<tr><td colspan="${cols}" class="small-note"
           style="color:var(--danger)">Not credited — ${esc((p.problems || []).join('; '))}. The workbook
           leaves a line like this out of the total, and so does this.</td></tr>` : ''}`;
       }).join('')}
       <tr><td colspan="4"><b>TOTAL</b></td>
-        <td class="se-r"><b>${money(result.totals[listKind === 'insurance' ? 'insurance'
-          : (section === 'sipRows' ? 'sip' : 'investment')].amount)}</b></td>
+        <td class="se-r"><b>${money(result.totals[key].amount)}</b></td>
         <td colspan="4"></td>
-        <td class="se-r"><b>${money(result.totals[listKind === 'insurance' ? 'insurance'
-          : (section === 'sipRows' ? 'sip' : 'investment')].credit)}</b></td>${may ? '<td></td>' : ''}</tr>
+        <td class="se-r"><b>${money(result.totals[key].credit)}</b></td><td></td>
+        <td class="se-r"><b>${incPts(result.totals[key].ep)}</b></td>${may ? '<td></td>' : ''}</tr>
     </tbody></table></div>` : `<div class="empty" style="padding:16px">No lines yet.</div>`}
   </div>`;
 }
@@ -103300,42 +103221,55 @@ function incCountSectionHtml(sheet, section, title, what){
     </tbody></table></div>
   </div>`;
 }
-/* The RESULT block: the seven streams, each one showing every figure
-   it was worked out from, and the month's total under them. This is
-   the calculation trail — somebody who disagrees with the number can
-   see which line of it they disagree with. */
+function incMultiplierText(result){
+  const m = result.multiplier || {};
+  const x = v => v === null || v === undefined ? '' : (v + '×');
+  return m.to === null || m.to === undefined ? 'from ' + x(m.from) + ' salary up'
+    : (m.from ? x(m.from) + ' to under ' : 'under ') + x(m.to) + ' salary';
+}
+/* The calculation trail: every stream with the figure it was worked out
+   from, then Total EP, the qualifier, the multiplier and the payout. */
 function incResultHtml(sheet, result){
+  if(!incIsEp(result)) return incLegacyResultHtml(sheet, result);
   return `<div class="card" style="margin-top:14px">
     <div class="between" style="align-items:flex-start;margin-bottom:8px">
       <div><div class="section-title" style="margin:0">Result</div>
-        <div class="small-note" style="margin:2px 0 0">Every stream pays only when its net credit is
-          strictly above its baseline. ${sheet.status === 'Finalised'
+        <div class="small-note" style="margin:2px 0 0">The month pays only when Total EP is above the monthly
+          gross salary. ${sheet.status === 'Finalised'
             ? 'These are the figures this month was finalised on.'
             : 'Worked out now, from the lines above and the grid in Setup.'}</div></div>
       <div class="md-total">${money(result.total)}</div>
     </div>
     <div class="table-wrap"><table><thead><tr>
-      <th>Stream</th><th class="se-r">Baseline</th><th class="se-r">Net Credit</th><th>Result</th>
-      <th class="se-r">Rate</th><th>How it was worked out</th><th class="se-r">Incentive</th>
+      <th>Stream</th><th class="se-r">Business</th><th>How it was worked out</th><th class="se-r">Earned Points</th>
     </tr></thead><tbody>
       ${result.streams.map(r=>`<tr>
-        <td><b>${esc(r.label)}</b>${r.baselineNote
-          ? `<div class="small-note" style="margin:0">[${esc(r.baselineNote)}]</div>` : ''}</td>
-        <td class="se-r">${r.kind === 'money' ? money(r.baseline) : Math.round(r.baseline)}</td>
-        <td class="se-r">${r.kind === 'money' ? money(r.credit) : Math.round(r.credit)}</td>
-        <td>${incSlabBadge(r)}</td>
-        <td class="se-r">${incRateText(r)}${r.qualified && !r.belowLowest && r.rateNote
-          ? `<div class="small-note" style="margin:0">${esc(r.rateNote)}</div>` : ''}</td>
-        <td class="small-note" style="margin:0">${esc(incWorkingText(r))}</td>
-        <td class="se-r"><b>${money(r.incentive)}</b></td>
+        <td><b>${esc(r.label)}</b></td>
+        <td class="se-r">${r.kind === 'money' ? money(r.business) : Math.round(r.business)}</td>
+        <td class="small-note" style="margin:0">${esc(r.note || '')}</td>
+        <td class="se-r"><b>${incPts(r.ep)}</b></td>
       </tr>`).join('')}
-      <tr><td colspan="6" style="text-align:right"><b>${result.total > 0 ? 'Congratulations! Your incentive for ' : 'Total incentive for '}${esc(incMonthLabel(sheet.month))}</b></td>
+      <tr><td colspan="3" style="text-align:right"><b>Total EP</b></td><td class="se-r"><b>${incPts(result.totalEp)}</b></td></tr>
+      <tr><td colspan="3" style="text-align:right">Monthly gross salary (the qualifier)</td><td class="se-r">${money(result.qualifier)}</td></tr>
+      <tr><td colspan="3" style="text-align:right">Result</td><td class="se-r">${result.qualified
+        ? '<span class="badge ok">Qualified</span>' : '<span class="badge muted">Not Qualified</span>'}</td></tr>
+      <tr><td colspan="3" style="text-align:right">Qualified Incentive Amount (Total EP − salary)</td>
+        <td class="se-r">${money(result.qualifiedAmount)}</td></tr>
+      <tr><td colspan="3" style="text-align:right">Multiplier${result.qualified ? ' — ' + esc(incMultiplierText(result)) : ''}</td>
+        <td class="se-r">× ${result.qualified ? result.multiplier.factor : '—'}</td></tr>
+      <tr><td colspan="3" style="text-align:right"><b>${result.total > 0 ? 'Congratulations! Your final incentive for ' : 'Final incentive for '}${esc(incMonthLabel(sheet.month))}</b></td>
         <td class="se-r"><b style="font-size:15px">${money(result.total)}</b></td></tr>
     </tbody></table></div>
-    <div class="small-note">Slab bands are built from ${result.slabBase === 'individual'
-      ? 'this person’s own CTC' : 'the grid’s CTC of ' + money(result.slabCtc)}, which is how the
-      workbook does it. ${result.slabBase === 'individual' ? '' : 'Switchable in Setup › Incentive Grid.'}</div>
+    ${incDisbursalHtml(result)}
   </div>`;
+}
+function incDisbursalHtml(result){
+  if(!(result.disbursal || []).length) return '';
+  return `<div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>Paid out</th><th class="se-r">Share</th>
+      <th>When</th><th class="se-r">Amount</th></tr></thead><tbody>
+    ${result.disbursal.map(d=>`<tr><td>${esc(d.label)}</td><td class="se-r">${Math.round(d.share * 10000) / 100}%</td>
+      <td class="small-note" style="margin:0">${esc(d.note)}</td><td class="se-r">${money(d.amount)}</td></tr>`).join('')}
+  </tbody></table></div>`;
 }
 
 /* "2026-11" → "Nov-2026", the way the workbook's TEXT(T5,"mmm-yyyy") prints it. */
@@ -103512,60 +103446,54 @@ function incDashboardHtml(month){
       opened shows what the records come to; opening it saves the sheet and lets HR finalise it. Sales people
       are paid on the firm’s grid, ${esc(INCENTIVE_WORKBOOK)}; everybody else on the task bank.</div>`;
 }
-const INC_SLAB_CLASS = s => /diamond/i.test(s) ? 'diamond' : /gold/i.test(s) ? 'gold' : /silver/i.test(s) ? 'silver' : 'none';
 function incStreamCardHtml(r, i){
-  const fmt = v => r.kind === 'money' ? money(v) : String(Math.round(v));
-  const resultPill = r.qualified ? '<span class="inc-pill ok">Qualified</span>' : '<span class="inc-pill no">Not Qualified</span>';
-  const slab = !r.qualified ? '—' : r.belowLowest ? 'Below lowest slab' : r.slab;
-  const rate = !r.qualified || r.belowLowest ? '—'
-    : r.payout === 'pctOfCredit' ? (Math.round(r.rate * 10000) / 100) + '%' : '₹' + r.rate;
-  return `<div class="inc-stream ${r.incentive > 0 ? 'paid' : ''}">
+  const biz = r.kind === 'money' ? money(r.business) : String(Math.round(r.business));
+  return `<div class="inc-stream ${r.ep > 0 ? 'paid' : ''}">
     <div class="inc-stream-head"><span class="inc-stream-no">Stream ${i + 1}</span><span class="inc-stream-name">${esc(r.label)}</span></div>
-    <div class="inc-kv"><span>Baseline</span><b>${fmt(r.baseline)}</b></div>
-    ${r.baselineNote ? `<div class="inc-note">${esc(r.baselineNote)}</div>` : ''}
-    <div class="inc-kv"><span>Net Credit</span><b>${fmt(r.credit)}</b></div>
-    <div class="inc-kv"><span>Result</span>${resultPill}</div>
-    <div class="inc-kv"><span>Applicable Slab</span><span class="inc-slab ${INC_SLAB_CLASS(slab)}">${esc(slab)}</span></div>
-    <div class="inc-kv"><span>Applicable Rate</span><b>${esc(rate)}</b></div>
-    ${r.rateNote && r.qualified && !r.belowLowest ? `<div class="inc-note">${esc(r.rateNote)}</div>` : ''}
-    <div class="inc-kv inc-pay"><span>Incentive</span><b>${money(r.incentive)}</b></div>
+    <div class="inc-kv"><span>${r.kind === 'money' ? 'Weighted Business' : 'Count'}</span><b>${biz}</b></div>
+    ${r.kind === 'count' ? `<div class="inc-kv"><span>Minimum</span><b>${r.threshold}</b></div>` : ''}
+    <div class="inc-note">${esc(r.note || '')}</div>
+    <div class="inc-kv inc-pay"><span>Earned Points</span><b>${incPts(r.ep)}</b></div>
   </div>`;
 }
 function incResultCardsHtml(sheet, result){
+  if(!incIsEp(result)) return incLegacyResultHtml(sheet, result);
   return `<div class="inc-result-band">RESULT</div>
     <div class="inc-grid">
       ${result.streams.map(incStreamCardHtml).join('')}
+      <div class="inc-stream ${result.qualified ? 'paid' : ''}">
+        <div class="inc-stream-head"><span class="inc-stream-no">Total</span><span class="inc-stream-name">Earned Points</span></div>
+        <div class="inc-kv"><span>Total EP</span><b>${incPts(result.totalEp)}</b></div>
+        <div class="inc-kv"><span>Monthly Salary</span><b>${money(result.qualifier)}</b></div>
+        <div class="inc-kv"><span>Result</span>${result.qualified
+          ? '<span class="inc-pill ok">Qualified</span>' : '<span class="inc-pill no">Not Qualified</span>'}</div>
+        <div class="inc-kv"><span>Qualified Amount</span><b>${money(result.qualifiedAmount)}</b></div>
+        <div class="inc-kv"><span>Multiplier</span><b>${result.qualified ? '× ' + result.multiplier.factor : '—'}</b></div>
+      </div>
       <div class="inc-congrats">
         <div class="inc-congrats-msg">${result.total > 0 ? 'Congratulations!' : 'Keep going!'}<br>Your incentive for<br>${esc(incMonthLabel(sheet.month))}</div>
         <div class="inc-total">${money(result.total)}</div>
       </div>
     </div>`;
 }
-/* The Slabs sheet, as a matrix: every stream's three bands, with the
-   one this person landed in marked. */
-function incSlabMatrixHtml(result){
+/* The multiplier ladder off FINAL!T28, with the band this month landed
+   in marked, and the disbursal split under it. */
+function incMultiplierHtml(result){
   const cfg = incentiveConfig();
-  const basis = result.basis;
-  const edge = e => incEdge(e, basis);
-  return `<div class="table-wrap"><table class="inc-matrix"><thead><tr><th>Stream</th><th>Baseline</th>
-      <th>Silver</th><th>Gold</th><th>Diamond</th></tr></thead><tbody>
-    ${(cfg.streams || []).slice().sort((a, b)=>incNum(a.order) - incNum(b.order)).map(st=>{
-      const r = result.streams.find(x=>x.key === st.key) || {};
-      const fmt = v => v === null || v === undefined ? '' : (st.kind === 'money' ? money(v) : String(Math.round(v)));
-      const cell = (b, nextB) => {
-        if(!b) return '<td>—</td>';
-        const to = nextB ? edge(nextB.from) : null;
-        const rate = st.payout === 'pctOfCredit' ? (Math.round(incNum(b.rate) * 10000) / 100) + '% of credit'
-          : '₹' + b.rate + (st.payout === 'perThousandExcess' ? ' / ₹1000 excess' : ' / excess unit');
-        const hit = r.slab === b.slab;
-        return `<td class="${hit ? 'inc-hit ' + INC_SLAB_CLASS(b.slab) : ''}"><div>${fmt(edge(b.from))}${to !== null && to < 9999990 ? ' – ' + fmt(to) : '+'}</div>
-          <div class="inc-note" style="margin:0">${esc(rate)}</div></td>`;
-      };
-      const bands = st.bands || [];
-      return `<tr><td><b>${esc(st.label)}</b></td><td>${fmt(r.baseline)}<div class="inc-note" style="margin:0">${esc((st.baseline || {}).note || '')}</div></td>
-        ${cell(bands[0], bands[1])}${cell(bands[1], bands[2])}${cell(bands[2], null)}</tr>`;
+  const monthly = result.basis.monthly;
+  let lo = 0;
+  return `<div class="table-wrap"><table class="inc-matrix"><thead><tr><th>Qualified amount</th>
+      <th class="se-r">In rupees</th><th class="se-r">Multiplier</th></tr></thead><tbody>
+    ${(cfg.multiplier || []).map((b, i)=>{
+      const hi = b.below === null || b.below === undefined || b.below === '' ? null : incNum(b.below);
+      const label = hi === null ? lo + '× salary and over' : (lo ? lo + '× to under ' : 'Under ') + hi + '× salary';
+      const rupees = hi === null ? money(lo * monthly) + '+' : money(lo * monthly) + ' – ' + money(hi * monthly);
+      const hit = result.qualified && result.multiplier.index === i;
+      lo = hi;
+      return `<tr><td class="${hit ? 'inc-hit gold' : ''}">${esc(label)}</td><td class="se-r">${rupees}</td>
+        <td class="se-r ${hit ? 'inc-hit gold' : ''}">× ${incNum(b.factor)}</td></tr>`;
     }).join('')}
-  </tbody></table></div>`;
+  </tbody></table></div>${incDisbursalHtml(result)}`;
 }
 function incFold(title, body, open){
   return `<details class="inc-fold" ${open === false ? '' : 'open'}><summary>${title}</summary><div class="inc-fold-body">${body}</div></details>`;
@@ -103620,17 +103548,16 @@ function incPersonHtml(who, month, staff){
             onchange="incSetHeader('${sheet.id}','branch',this.value)"></div>
       </div>${sheet.status === 'Finalised' ? `<div class="small-note">Finalised ${fmtDate(sheet.finalisedAt)} by
         ${esc(teamName(sheet.finalisedBy))} at ${money(sheet.finalTotal)}. A later change to a rate or band does not restate it.</div>` : ''}`, false) : ''}
-      ${incFold('Slab matrix', incSlabMatrixHtml(result))}
-      ${incQualifierHtml(shown, result)}
+      ${incIsEp(result) ? incFold('Multiplier &amp; payout', incMultiplierHtml(result)) : ''}
+      ${incIsEp(result) ? incQualifierHtml(shown, result) : ''}
       ${sheet ? incFeedBarHtml(sheet, may) : ''}
       ${incSectionHtml(shown, result, 'netSalesRows', 'Investment Business Summary · Net Sales', 'Net Sales', 'investment')}
-      ${incSectionHtml(shown, result, 'sipRows', 'Investment Business Summary · New SIP', 'SIP Amount', 'investment')}
+      ${incSectionHtml(shown, result, 'sipRows', 'Investment Business Summary · Fresh SIP', 'SIP Amount', 'investment')}
       <div class="inc-three">
-        <div>${incCountSectionHtml(shown, 'meetingRows', 'Meetings Summary · RMS', 'Type of Meeting')}</div>
+        <div>${incCountSectionHtml(shown, 'meetingRows', 'Review Meetings Summary · RMS', 'Type of Meeting')}</div>
         <div>${incCountSectionHtml(shown, 'clientRows', 'New Client Acquisition · LMS', 'Source')}</div>
-        <div>${incCountSectionHtml(shown, 'callRows', 'Call Log Summary · Call Logs', 'Type of Call')}</div>
       </div>
-      ${incSectionHtml(shown, result, 'insuranceRows', 'Insurance Business Summary · New Policies', 'Annual Premium', 'insurance')}
+      ${incSectionHtml(shown, result, 'insuranceRows', 'Insurance Business Summary · Fresh Policies', 'Annual Premium', 'insurance')}
       ${incFold('Calculation trail', incResultHtml(shown, result), false)}
     `}`;
 }
@@ -103652,18 +103579,22 @@ function incFeedBarHtml(sheet, may){
     </div>
   </div>`;
 }
-/* The qualifier strip off the top of REIS: what has to be beaten
-   before any of it pays. */
+/* The qualifier strip off the top of FINAL: what Total EP has to beat
+   before any of it pays, and the two counted minimums. */
 function incQualifierHtml(sheet, result){
+  const cfg = incentiveConfig();
   return `<div class="card" style="margin-top:14px">
-    <div class="section-title" style="margin-top:0">Your incentive qualifier baseline for ${esc(incMonthLabel(sheet.month))}</div>
+    <div class="section-title" style="margin-top:0">Your incentive qualifier for ${esc(incMonthLabel(sheet.month))}</div>
     <div class="md-figs">
-      ${result.streams.map(r=>`<div class="md-fig">
-        <div class="md-fig-num" style="font-size:17px">${r.kind === 'money'
-          ? money(r.baseline) : Math.round(r.baseline)}</div>
-        <div class="md-fig-lbl">${esc(r.label)}</div>
-        <div class="small-note" style="margin:2px 0 0">${esc(r.baselineNote || '')}</div>
-      </div>`).join('')}
+      <div class="md-fig"><div class="md-fig-num" style="font-size:17px">${money(result.qualifier)}</div>
+        <div class="md-fig-lbl">Total EP must beat</div>
+        <div class="small-note" style="margin:2px 0 0">Monthly gross salary, CTC ÷ 12</div></div>
+      <div class="md-fig"><div class="md-fig-num" style="font-size:17px">${incNum(cfg.meetings.threshold)}</div>
+        <div class="md-fig-lbl">Review meetings</div>
+        <div class="small-note" style="margin:2px 0 0">${incNum(cfg.meetings.perUnit)} points for each one over</div></div>
+      <div class="md-fig"><div class="md-fig-num" style="font-size:17px">${incNum(cfg.newClients.threshold)}</div>
+        <div class="md-fig-lbl">New clients</div>
+        <div class="small-note" style="margin:2px 0 0">${incNum(cfg.newClients.perUnit)} points for each one over</div></div>
     </div>
   </div>`;
 }
@@ -103675,7 +103606,7 @@ function incQualifierHtml(sheet, result){
    out of a spreadsheet: the spreadsheet was already configurable. */
 async function incCfgSet(path, value){
   if(!incMayAdminister()){ alert('The incentive grid is HR’s to set.'); return; }
-  const cur = Object.assign({}, defaultIncentiveConfig(), DB.config.incentive || {});
+  const cur = Object.assign({}, defaultIncentiveConfig(), incSavedConfig(), {model:'ep'});
   const before = cur[path];
   cur[path] = value;
   DB.config.incentive = cur;
@@ -103690,24 +103621,25 @@ async function incCfgTableSet(table, i, key, value){
   const list = (cfg[table] || []).map(r=>Object.assign({}, r));
   if(!list[i]) return;
   const before = list[i][key];
-  list[i][key] = key === 'factor' || key === 'weight' ? incNum(value) : value;
+  list[i][key] = key === 'factor' || key === 'weight' ? incNum(value)
+    : (key === 'rate' || key === 'sipRate') ? (String(value).trim() === '' ? null : incNum(value)) : value;
   await incCfgSet(table, list);
   await logAudit('Settings', 'incentive', 'Incentive credit factor changed', [
     {field: table + ' · ' + (list[i].label || (list[i].cat + ' / ' + list[i].sub)),
      oldValue: String(before), newValue: String(list[i][key])}]);
 }
-async function incCfgBandSet(streamKey, bi, key, value){
+/* One field of a small settings object (meetings, newClients) or one
+   row of a list (multiplier, disbursal). */
+async function incCfgPartSet(key, sub, value){
   if(!incMayAdminister()){ alert('The incentive grid is HR’s to set.'); return; }
   const cfg = incentiveConfig();
-  const streams = JSON.parse(JSON.stringify(cfg.streams || []));
-  const st = streams.find(s=>s.key === streamKey); if(!st) return;
-  const band = (st.bands || [])[bi]; if(!band) return;
-  const before = band[key];
-  band[key] = incNum(value);
-  await incCfgSet('streams', streams);
-  await logAudit('Settings', 'incentive', 'Incentive slab changed', [
-    {field: st.label + ' · ' + band.slab + ' · ' + key,
-     oldValue: String(before && before.times ? '(formula)' : before), newValue: String(band[key])}]);
+  const cur = JSON.parse(JSON.stringify(cfg[key]));
+  if(Array.isArray(cur)){
+    const [i, field] = sub;
+    if(!cur[i]) return;
+    cur[i][field] = field === 'below' && String(value).trim() === '' ? null : incNum(value);
+  } else cur[sub] = incNum(value);
+  await incCfgSet(key, cur);
 }
 /* Sales or not, set on the account in Setup › Users & Access. */
 function incMethodPickHtml(t){
@@ -103792,36 +103724,31 @@ async function incTaskRemove(id){
   if(!t || !confirm('Remove “' + (t.name || '') + '” from the task bank?')) return;
   await incCfgSet('tasks', (incentiveConfig().tasks || []).filter(x=>x.id !== id));
 }
-function incEdgeText(e, basis){
-  if(e == null) return '';
-  if(typeof e === 'number') return String(e);
-  return Math.round(incEdge(e, basis)) + '  [' + (e.of === 'slabMonthly' ? 'monthly salary' : 'CTC')
-    + ' × ' + e.times + (e.plus ? ' + ' + e.plus : '') + ']';
-}
 function renderSettingsIncentiveGrid(){
   const cfg = incentiveConfig();
   const may = incMayAdminister();
-  const basis = {ctc: incNum(cfg.slabCtc), monthly: incNum(cfg.slabCtc) / 12,
-                 slabCtc: incNum(cfg.slabCtc), slabMonthly: incNum(cfg.slabCtc) / 12};
-  const num = (val, on) => `<input type="number" step="any" value="${esc(val)}" ${may ? '' : 'disabled'}
-    style="width:100px;text-align:right" onchange="${on}">`;
-  const factorTable = (key, title, cols) => `<div class="card" style="margin-top:14px">
+  const num = (val, on, w) => `<input type="number" step="any" value="${esc(val == null ? '' : val)}" ${may ? '' : 'disabled'}
+    style="width:${w || 100}px;text-align:right" onchange="${on}">`;
+  /* Credit factor beside the factor rate(s), one table per list. */
+  const factorTable = (key, title, cols, rates) => `<div class="card" style="margin-top:14px">
     <div class="section-title" style="margin-top:0">${esc(title)}</div>
     <div class="table-wrap"><table><thead><tr>${cols.map(c=>`<th>${esc(c)}</th>`).join('')}
-      <th class="se-r">Credit Factor</th></tr></thead><tbody>
+      <th class="se-r">Credit Factor</th>${(rates || []).map(r=>`<th class="se-r">${esc(r.label)}</th>`).join('')}</tr></thead><tbody>
       ${(cfg[key] || []).map((r, i)=>`<tr>
         ${cols.length === 1 ? `<td>${esc(r.label)}</td>`
           : `<td>${esc(r.cat)}</td><td>${esc(r.sub || '—')}</td>`}
         <td class="se-r">${num(r.factor, `incCfgTableSet('${key}',${i},'factor',this.value)`)}</td>
+        ${(rates || []).map(rt=>`<td class="se-r">${num(r[rt.key], `incCfgTableSet('${key}',${i},'${rt.key}',this.value)`)}</td>`).join('')}
       </tr>`).join('')}
-    </tbody></table></div></div>`;
+    </tbody></table></div>
+    ${rates ? '<div class="small-note">Factor rates are fractions: 0.007 is 0.7% of the weighted credit, earned as points. An empty rate means the line earns nothing in that section.</div>' : ''}</div>`;
   return `
     <div class="section-title" style="margin-top:0">Incentive Grid</div>
     <p style="color:var(--muted);font-size:13px;margin-top:0">Every figure the incentive calculation reads,
-      lifted out of <b>${esc(INCENTIVE_WORKBOOK)}</b> and editable here. Nothing below was invented: each
-      number is a cell of that workbook, and the questions it leaves open are listed on the
-      <a href="javascript:void(0)" class="cell-link" onclick="navigate('hrincentive')">Incentive Management</a>
-      screen.</p>
+      lifted out of <b>${esc(INCENTIVE_WORKBOOK)}</b> and editable here. Each line of business earns points
+      (weighted credit × factor rate); review meetings and new clients earn points over a minimum; the month
+      pays when Total EP beats the monthly gross salary, and the excess is paid with a multiplier.</p>
+    ${incQueryBannerHtml()}
     ${may ? '' : '<div class="small-note">You need Administer HR to change any of this.</div>'}
 
     <div class="card">
@@ -103843,23 +103770,6 @@ function renderSettingsIncentiveGrid(){
     </div>
 
     <div class="card" style="margin-top:14px">
-      <div class="section-title" style="margin-top:0">The slab matrix’s own CTC</div>
-      <div class="field-grid">
-        <div class="field"><label>Slab bands are built from</label>
-          <select ${may ? '' : 'disabled'} onchange="incCfgSet('slabBase', this.value)">
-            <option value="matrix" ${cfg.slabBase === 'matrix' ? 'selected' : ''}>The grid’s own CTC (as the workbook has it)</option>
-            <option value="individual" ${cfg.slabBase === 'individual' ? 'selected' : ''}>Each person’s own CTC</option>
-          </select></div>
-        <div class="field"><label>The grid’s CTC (Slabs!C6)</label>
-          ${num(cfg.slabCtc, "incCfgSet('slabCtc', Number(this.value)||0)")}</div>
-      </div>
-      <div class="small-note">The workbook works the Net Sales and Fresh SIP <i>qualifiers</i> out from the
-        person’s own pay but builds the slab <i>bands</i> from this one number, and on the sample sheet the
-        two differ. Kept as the workbook has it. Switching to each person’s own CTC closes the gap between
-        qualifying and reaching the lowest slab.</div>
-    </div>
-
-    <div class="card" style="margin-top:14px">
       <div class="section-title" style="margin-top:0">What a non-sales point is worth</div>
       <div class="field-grid">
         <div class="field"><label>Rupees per point</label>
@@ -103873,29 +103783,55 @@ function renderSettingsIncentiveGrid(){
         no point value, no payout slab and no eligibility rule for anybody else, so none is assumed here.</div>
     </div>
 
-    ${factorTable('productCredit', 'Credit factor · investment products', ['Product Category','Sub-category'])}
-    ${factorTable('insuranceCredit', 'Credit factor · insurance products', ['Product Category','Sub-category'])}
-    ${factorTable('sourceCredit', 'Credit factor · lead source', ['Lead Source'])}
-    ${factorTable('meetingCredit', 'Credit factor · type of meeting', ['Type of Meeting'])}
+    ${factorTable('productCredit', 'Investment products · credit factor and factor rates', ['Product Category','Sub-category'],
+      [{key:'rate', label:'Net Sales rate'}, {key:'sipRate', label:'Fresh SIP rate'}])}
+    ${factorTable('insuranceCredit', 'Insurance products · credit factor and factor rate', ['Product Category','Sub-category'],
+      [{key:'rate', label:'Premium rate'}])}
+    ${factorTable('sourceCredit', 'Credit factor · lead source (LSW)', ['Lead Source'])}
+    ${factorTable('meetingCredit', 'Credit factor · type of meeting (MTW)', ['Type of Meeting'])}
 
     <div class="card" style="margin-top:14px">
-      <div class="section-title" style="margin-top:0">The seven streams, their slabs and their rates</div>
-      <div class="table-wrap"><table><thead><tr><th>Stream</th><th>Baseline</th><th>Slab</th>
-        <th class="se-r">From</th><th class="se-r">To</th><th class="se-r">Rate</th><th>Paid as</th>
-      </tr></thead><tbody>
-        ${(cfg.streams || []).map(s=>(s.bands || []).map((b, bi)=>`<tr>
-          ${bi === 0 ? `<td rowspan="${s.bands.length}"><b>${esc(s.label)}</b></td>
-            <td rowspan="${s.bands.length}" class="small-note" style="margin:0">${esc((s.baseline || {}).note || '')}</td>` : ''}
-          <td>${esc(b.slab)}</td>
-          <td class="se-r small-note" style="margin:0">${esc(incEdgeText(b.from, basis))}</td>
-          <td class="se-r small-note" style="margin:0">${esc(incEdgeText(b.to, basis))}</td>
-          <td class="se-r">${num(b.rate, `incCfgBandSet('${esc(s.key)}',${bi},'rate',this.value)`)}</td>
-          ${bi === 0 ? `<td rowspan="${s.bands.length}" class="small-note" style="margin:0">${esc(s.rateNote || '')}</td>` : ''}
-        </tr>`).join('')).join('')}
+      <div class="section-title" style="margin-top:0">Review meetings and new clients</div>
+      <div class="field-grid">
+        <div class="field"><label>Minimum review meetings</label>
+          ${num(cfg.meetings.threshold, "incCfgPartSet('meetings','threshold',this.value)")}</div>
+        <div class="field"><label>Points per meeting over it</label>
+          ${num(cfg.meetings.perUnit, "incCfgPartSet('meetings','perUnit',this.value)")}</div>
+        <div class="field"><label>Minimum new clients</label>
+          ${num(cfg.newClients.threshold, "incCfgPartSet('newClients','threshold',this.value)")}</div>
+        <div class="field"><label>Points per new client over it</label>
+          ${num(cfg.newClients.perUnit, "incCfgPartSet('newClients','perUnit',this.value)")}</div>
+        <div class="field"><label>Below the minimum</label>
+          <select ${may ? '' : 'disabled'} onchange="incCfgSet('belowThreshold', this.value)">
+            <option value="negative" ${cfg.belowThreshold !== 'zero' ? 'selected' : ''}>Takes points away (as the workbook’s formula does)</option>
+            <option value="zero" ${cfg.belowThreshold === 'zero' ? 'selected' : ''}>Earns nothing</option>
+          </select></div>
+      </div>
+      <div class="small-note">Meetings and clients are counted flat, whatever the meeting type or source.</div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="section-title" style="margin-top:0">The multiplier on the qualified amount</div>
+      <div class="table-wrap"><table><thead><tr><th>Band</th><th class="se-r">Below (× monthly salary)</th>
+        <th class="se-r">Multiplier</th></tr></thead><tbody>
+        ${(cfg.multiplier || []).map((b, i)=>`<tr><td>${i + 1}</td>
+          <td class="se-r">${num(b.below, `incCfgPartSet('multiplier',[${i},'below'],this.value)`)}</td>
+          <td class="se-r">${num(b.factor, `incCfgPartSet('multiplier',[${i},'factor'],this.value)`)}</td></tr>`).join('')}
       </tbody></table></div>
-      <div class="small-note">A band edge shown with a formula beside it is worked out from the grid’s CTC
-        above, which is how the workbook builds it. Rates are editable; the Net Sales rate is a fraction, so
-        0.0025 is a quarter of one per cent.</div>
+      <div class="small-note">Qualified amount = Total EP − monthly gross salary. A band applies while the qualified
+        amount is under its ceiling; leave the last ceiling empty. As FINAL!T28 has it: 1 under one salary, 1.1 under
+        two, 1.2 under three, 1.3 from three up.</div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="section-title" style="margin-top:0">How it is paid out</div>
+      <div class="table-wrap"><table><thead><tr><th>Part</th><th class="se-r">Share</th><th>When</th></tr></thead><tbody>
+        ${(cfg.disbursal || []).map((d, i)=>`<tr><td>${esc(d.label)}</td>
+          <td class="se-r">${num(d.share, `incCfgPartSet('disbursal',[${i},'share'],this.value)`)}</td>
+          <td class="small-note" style="margin:0">${esc(d.note || '')}</td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="small-note">Shares are fractions of the final incentive (0.5 is half). Shown on each person’s
+        result; BOSS does not run payroll.</div>
     </div>
 
     <div class="card" style="margin-top:14px">
@@ -103967,8 +103903,6 @@ const INC_FEED_TABLES = [
    subOpts:cfg=>Array.from(new Set(cfg.insuranceCredit.map(p=>p.sub)))},
   {key:'acquisitionMap', title:'New Client Acquisition — from LMS', from:'Lead Source',
    fromOpts:()=>cfgLabels('lms.sources'), toOpts:()=>['Reference by existing Client','FWP / IAP','Social Media','Website']},
-  {key:'callMap', title:'Call Log — from Call Logs', from:'Call Type',
-   fromOpts:()=>cfgLabels('calls.types'), toOpts:()=>['Incoming','Outgoing']},
 ];
 function incFeedSetupHtml(cfg, may){
   const feed = incFeed();

@@ -4,8 +4,8 @@
      Product Category ← DBT entry, Sub Category ← Asset Allocation line,
      Lead / Client Source ← the client in CMS, Type of Meeting ← RMS,
      Amount ← Transaction Tracker; insurance from the policy and its
-     premium; meetings from RMS, new clients from LMS, calls from Call
-     Logs.
+     premium; meetings from RMS, new clients from LMS. (The Dec 2026
+     grid has no Call Logs stream, so calls are not read.)
 
    One month of records for one person is written below, the sheet is
    opened, and every line has to land with the workbook's own words,
@@ -80,21 +80,24 @@ suite(async t => {
     return 'Term Insurance → Life / Term Plan, ₹3,000 a month → ₹36,000 a year';
   });
 
-  await t.step('Meetings from RMS, new clients from LMS, calls from Call Logs', async () => {
+  await t.step('Meetings from RMS, new clients from LMS, and no call logs', async () => {
     const s = await sheet();
     const say = rows => rows.map(r => r.label + '=' + r.n).join(', ');
-    const got = {m: say(s.meetingRows), c: say(s.clientRows), k: say(s.callRows)};
+    const got = {m: say(s.meetingRows), c: say(s.clientRows), k: s.callRows === undefined ? 'none' : say(s.callRows)};
     if(got.m !== 'Individual=1, Joint Meeting alongwith Senior=1' || got.c !== 'Website=1, Self Acquired=1'
-       && got.c !== 'Self Acquired=1, Website=1' || got.k !== 'Incoming=1, Outgoing=1') throw new Error(JSON.stringify(got));
-    return got.m + ' · ' + got.c + ' · ' + got.k + ' (the scheduled call not counted)';
+       && got.c !== 'Self Acquired=1, Website=1' || got.k !== 'none') throw new Error(JSON.stringify(got));
+    return got.m + ' · ' + got.c + ' · calls not read (no Call Logs stream in Dec 2026)';
   });
 
   await t.step('the sheet prices what it read', async () => {
     const r = await t.eval((U) => { const o = incCalculate(incSheetFor(U, incMonthKey()));
-      return {inv: o.totals.investment.credit, life: o.credits.lifeInsurance, dropped: o.totals.investment.dropped}; }, U);
-    /* 400000 × 1 × 1.25 × 0.25 — the T3 line has no source yet, so it waits. */
-    if(r.inv !== 125000 || r.dropped !== 1 || r.life !== 11250) throw new Error(JSON.stringify(r));
-    return 'Net credit ₹1,25,000 (one line waiting for a source) · life credit ₹11,250 (36,000 × Self 1.25 × joint 0.25)';
+      return {inv: o.totals.investment.credit, invEp: o.totals.investment.ep, ins: o.credits.insurance,
+              insEp: o.totals.insurance.ep, dropped: o.totals.investment.dropped}; }, U);
+    /* 400000 × Equity 1 × Self 1 × joint 0.25 = 1,00,000, at 0.7% = 700 points.
+       The T3 line has no source yet, so it waits. Term plan 36,000 × 0.25 = 9,000, at 3% = 270. */
+    if(r.inv !== 100000 || Math.round(r.invEp * 100) !== 70000 || r.dropped !== 1
+       || r.ins !== 9000 || Math.round(r.insEp * 100) !== 27000) throw new Error(JSON.stringify(r));
+    return 'Net credit ₹1,00,000 → 700 EP (one line waiting for a source) · term plan ₹9,000 → 270 EP';
   });
 
   await t.step('a hand correction survives filling again, and is not added twice', async () => {
@@ -139,8 +142,8 @@ suite(async t => {
     const want = ['Person','Method','Designation','Department','Incentive Amount','Total Incentive'];
     if(r.head.join('|') !== want.join('|')) throw new Error('columns: ' + r.head.join('|'));
     if(r.banner) throw new Error('the open questions are still on the dashboard');
-    if(r.cards !== 7 || !r.total || !r.matrix || !r.back || !r.nets) throw new Error(JSON.stringify(r));
-    return want.join(' · ') + '; a click → 7 stream cards, the total, the slab matrix and the business tables';
+    if(r.cards !== 6 || !r.total || !r.matrix || !r.back || !r.nets) throw new Error(JSON.stringify(r));
+    return want.join(' · ') + '; a click → 5 stream cards and the Total EP card, the total, the multiplier and the business tables';
   });
 
   await t.step('sales or not is set on the account in Users & Access', async () => {

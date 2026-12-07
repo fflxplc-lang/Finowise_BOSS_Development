@@ -1,232 +1,160 @@
 /* THE FIRM'S OWN INCENTIVE GRID, CHECKED AGAINST THE SHEET IT CAME FROM.
 
-   The Incentive module held the wiring and said so in as many words:
-   "No formula, payout rule, target, slab or eligibility condition has
-   been created, because none has been supplied." One has now been
-   supplied — "RE Incentive Template", 02-12-2026, three sheets of it
-   (it replaced Ver 2: calls now start at 150, and every band starts AT
-   its From figure) — and this is the proof that what BOSS computes is
-   what that workbook computes, not something near it.
+   The grid is "RE Incentive Model Dec 2026 Final" (sheets FINAL and
+   Back End). It replaced the seven-stream slab template: every line of
+   business now earns Earned Points (weighted credit x the product's
+   factor rate), review meetings and new clients earn points over a
+   minimum, and the month pays when Total EP beats the monthly gross
+   salary, with a multiplier on the excess.
 
    The sample below is the workbook's own filled-in month, line for
-   line: three investment lines, two SIP lines, three insurance lines,
-   the three counted summaries, a CTC of 3,60,000 and November 2026.
-   Every figure asserted here was read off a cell of Sheet1 — the three
-   multipliers on each line, the two totals under each section, the
-   seven net credits, the seven slabs, the seven rates, the seven
-   payouts, and the 20,092.50 at the bottom (R114).
+   line: four Net Sales lines, one Fresh SIP line, five insurance lines,
+   34 meetings, 15 new clients and a CTC of 4,00,000. Every figure
+   asserted here was read off a cell of FINAL.
+
+   One deliberate difference: FINAL's Insurance total (X92/Z92) sums
+   rows 82-88 and so leaves out the Health line on row 90. BOSS counts
+   every line. Without that line BOSS gives the workbook's 52,752.33
+   exactly, and that is asserted too.
 
    Then the edges, because a payout argument is always about an edge:
-   the exact baseline, the exact band floors, a stream that qualifies
-   but lands under the lowest slab, and a line whose product is not on
-   the firm's list. */
+   the qualifier, each multiplier band, the minimums, and a line whose
+   product is not on the firm's list. */
 const {suite} = require('../lib/harness');
 
-/* Sheet1, filled in exactly as the workbook ships it. */
+/* FINAL, filled in exactly as the workbook ships it. */
 const SAMPLE = {
-  id:'INC-SAMPLE', userId:'', month:'2026-11', kind:'sales',
-  annualCtc:360000, branch:'', designation:'', status:'Draft',
+  id:'INC-SAMPLE', userId:'', month:'2026-12', kind:'sales',
+  annualCtc:400000, branch:'', designation:'', status:'Draft',
   netSalesRows:[
-    {cat:'Mutual Fund',   sub:'Equity',          source:'Self',    meeting:'Independent meeting ', amount:400000},
-    {cat:'Mutual Fund',   sub:'Hybrid',          source:'Company', meeting:'Independent meeting ', amount:875000},
-    {cat:'Direct Equity', sub:'Stocks Advisory', source:'Self',    meeting:'Independent meeting ', amount:600000}],
+    {cat:'Mutual Fund',  sub:'Equity',       source:'Self', meeting:'Joint Meeting alongwith Colleague - Support Role', amount:5000000},
+    {cat:'Corporate FD', sub:'Corporate FD', source:'Self', meeting:'Joint Meeting alongwith Colleague - Leader Role',  amount:1000000},
+    {cat:'PMS',          sub:'Hybrid',       source:'Self', meeting:'Independent meeting ',                             amount:5000000},
+    {cat:'PMS',          sub:'Hybrid',       source:'Self', meeting:'Joint Meeting alongwith Colleague - Support Role', amount:5000000}],
   sipRows:[
-    {cat:'Mutual Fund', sub:'Equity', source:'Self',    meeting:'Independent meeting ', amount:124000},
-    {cat:'Mutual Fund', sub:'Equity', source:'Company', meeting:'Joint Meeting alongwith Senior', amount:100000}],
-  meetingRows:[{label:'Individual', n:13}, {label:'Joint Meeting alongwith Senior', n:18},
-               {label:'Joint Meeting alongwith Colleague with Support Role', n:3}],
-  clientRows:[{label:'Reference by existing Client', n:4}, {label:'FWP / IAP', n:3},
-              {label:'Social Media', n:5}, {label:'Website', n:1}],
-  callRows:[{label:'Incoming', n:180}, {label:'Outgoing', n:200}],
+    {cat:'Direct Equity', sub:'Stocks Advisory', source:'Self', meeting:'Independent meeting ', amount:55000}],
   insuranceRows:[
-    {cat:'Life',   sub:'Term Plan', source:'Company', meeting:'Independent meeting ',          amount:38000},
-    {cat:'Life',   sub:'Term Plan', source:'Company', meeting:'Joint Meeting alongwith Senior', amount:45000},
-    {cat:'Health', sub:'Health',    source:'Company', meeting:'Independent meeting ',          amount:24000}],
+    {cat:'Life',   sub:'Term Plan',     source:'Leads of Mentor recruited partners', meeting:'Independent meeting ', amount:100000},
+    {cat:'Life',   sub:'Endowment',     source:'Self', meeting:'Independent meeting ', amount:100000},
+    {cat:'Life',   sub:'Annuity',       source:'Self', meeting:'Independent meeting ', amount:100000},
+    {cat:'Life',   sub:'ULIP',          source:'Self', meeting:'Independent meeting ', amount:100000},
+    {cat:'Health', sub:'Comprehensive', source:'Self', meeting:'Independent meeting ', amount:34000}],
+  meetingRows:[{label:'Individual', n:34}],
+  clientRows:[{label:'Reference by existing Client', n:15}],
 };
 
 suite(async t => {
 
-  t.section('every line of business, credited the workbook’s way');
+  t.section('every line of business, credited and pointed the workbook’s way');
 
-  await t.step('the three multipliers and the credit on each line', async () => {
+  await t.step('the three multipliers, the weighted credit, the factor rate and the points on each line', async () => {
     const r = await t.eval((sheet)=>{
       const out = incCalculate(sheet);
-      const say = p => [p.pcw, p.lsw, p.mw, p.mult, p.credit].join('/');
-      return {inv: out.sections.investment.map(say),
-              sip: out.sections.sip.map(say),
-              ins: out.sections.insurance.map(say),
-              bad: out.problems.length};
+      const say = p => [p.pcw, p.lsw, p.mw, p.mult, p.credit, p.rate, Math.round(p.ep * 100) / 100].join('/');
+      return {inv: out.sections.investment.map(say), sip: out.sections.sip.map(say),
+              ins: out.sections.insurance.map(say), bad: out.problems.length};
     }, SAMPLE);
-    /* Sheet1 O/R/T/V/X on rows 17, 19, 21 — 46, 48 — 72, 74, 76. */
+    /* FINAL O/R/T/V/X/AC/Z on rows 36-42, 65 and 82-90. */
     const want = {
-      inv: ['1/1.25/1/1.25/500000', '1/1/1/1/875000', '1/1.25/1/1.25/750000'],
-      sip: ['1/1.25/1/1.25/155000', '1/1/0.25/0.25/25000'],
-      ins: ['1/1/1/1/38000', '1/1/0.25/0.25/11250', '1/1/1/1/24000'],
+      inv: ['1/1/0.5/0.5/2500000/0.007/17500', '1/1/0.75/0.75/750000/0.002/1500',
+            '1/1/1/1/5000000/0.007/35000', '1/1/0.5/0.5/2500000/0.007/17500'],
+      sip: ['1/1/1/1/55000/0.06/3300'],
+      ins: ['1/0.25/1/0.25/25000/0.03/750', '1/1/1/1/100000/0.02/2000', '1/1/1/1/100000/0.0075/750',
+            '1/1/1/1/100000/0.009/900', '1/1/1/1/34000/0.015/510'],
     };
     ['inv','sip','ins'].forEach(k=>{
       if(r[k].join(' | ') !== want[k].join(' | '))
         throw new Error(k + ' reads ' + r[k].join(' | ') + '\n  want ' + want[k].join(' | '));
     });
     if(r.bad) throw new Error(r.bad + ' line(s) failed to look up');
-    return 'eight lines, every PCW, LSW, MW, multiplier and credit matching Sheet1';
+    return 'ten lines, every PCW, LSW, MTW, multiplier, credit, rate and EP matching FINAL';
   });
 
   await t.step('the TOTAL under each section', async () => {
     const r = await t.eval((sheet)=>{
       const o = incCalculate(sheet);
-      return {invA:o.totals.investment.amount, invC:o.totals.investment.credit,
-              sipA:o.totals.sip.amount, sipC:o.totals.sip.credit,
-              premium:o.premiumTotal,
-              life:o.credits.lifeInsurance, health:o.credits.healthInsurance};
+      return {invA:o.totals.investment.amount, invC:o.totals.investment.credit, invE:o.totals.investment.ep,
+              sipC:o.totals.sip.credit, sipE:o.totals.sip.ep, insC:o.totals.insurance.credit, insE:o.totals.insurance.ep};
     }, SAMPLE);
-    const want = {invA:1875000, invC:2125000, sipA:224000, sipC:180000,
-                  premium:107000, life:49250, health:24000};
+    const want = {invA:16000000, invC:10750000, invE:71500, sipC:55000, sipE:3300, insC:359000, insE:4910};
     Object.keys(want).forEach(k=>{
-      if(Math.round(r[k]) !== want[k])
-        throw new Error(k + ' is ' + r[k] + ', the workbook says ' + want[k]);
+      if(Math.round(r[k] * 100) !== want[k] * 100) throw new Error(k + ' is ' + r[k] + ', want ' + want[k]);
     });
-    return 'M39 18,75,000 · X39 21,25,000 · M54 2,24,000 · X54 1,80,000 · X82 49,250 · X84 24,000';
+    return 'X58 1,07,50,000 · Z58 71,500 · X75 55,000 · Z75 3,300 · insurance 4,910 EP (FINAL’s Z92 is 4,400 without the Health line)';
   });
 
-  await t.step('and the premium total leaves out what Sheet1!M82 wrongly adds', async () => {
-    const r = await t.eval((sheet)=>({p: incCalculate(sheet).premiumTotal}), SAMPLE);
-    if(r.p !== 107000) throw new Error('the premium total is ' + r.p);
-    /* M82 is SUM(M58:M80), which reaches up into the New Client block
-       and makes it 107,013. Nothing downstream reads it. */
-    return '107,000, not the 107,013 the workbook’s own cell prints';
+  t.section('the five streams and the payout');
+
+  await t.step('meetings and new clients earn over their minimums', async () => {
+    const r = await t.eval((sheet)=>incCalculate(sheet).streams.map(s=>[s.key, Math.round(s.business),
+      Math.round(s.ep * 100) / 100].join('|')), SAMPLE);
+    const want = ['netSales|10750000|71500', 'freshSip|55000|3300', 'insurance|359000|4910',
+                  'meetings|34|90', 'newClients|15|2000'];
+    if(r.join(' ; ') !== want.join(' ; ')) throw new Error(r.join(' ; ') + '\n want ' + want.join(' ; '));
+    return '(34 − 25) × 10 = 90 · (15 − 5) × 200 = 2,000';
   });
 
-  t.section('the seven streams');
-
-  await t.step('baseline, credit, slab, rate and payout, all seven', async () => {
-    const r = await t.eval((sheet)=>incCalculate(sheet).streams.map(s=>
-      [s.key, Math.round(s.baseline), Math.round(s.credit), s.slab, s.rate,
-       Math.round(s.incentive)].join('|')), SAMPLE);
-    const want = [
-      'netSales|1800000|2125000|Silver Slab|0.0015|3188',
-      'freshSip|60000|180000|Gold Slab|50|6000',
-      'meetings|25|34|Silver Slab|100|900',
-      'newClients|5|13|Gold Slab|500|4000',
-      'callLogs|150|380|Gold Slab|6|1380',
-      'lifeInsurance|10000|49250|Silver Slab|100|3925',
-      'healthInsurance|10000|24000|Silver Slab|50|700'];
-    r.forEach((got, i)=>{ if(got !== want[i])
-      throw new Error('stream ' + (i + 1) + ' reads ' + got + '\n            want ' + want[i]); });
-    return r.length + ' streams, every slab and rate off the Slabs sheet';
-  });
-
-  await t.step('and they add up to the 20,092.50 the workbook prints', async () => {
-    const r = await t.eval((sheet)=>({total: incCalculate(sheet).total}), SAMPLE);
-    if(Math.abs(r.total - 20092.5) > 0.001)
-      throw new Error('BOSS makes it ' + r.total + '; Sheet1!R114 says 20,092.50');
-    return '₹20,092.50 — Sheet1!R114 to the paisa';
-  });
-
-  await t.step('each band starts at its own figure: 300 calls, 40 meetings, 15 clients', async () => {
+  await t.step('without the Health line it is the workbook’s 52,752.33 to the paisa', async () => {
     const r = await t.eval((sheet)=>{
-      const at = (key, rows) => { const s = JSON.parse(JSON.stringify(sheet)); s[key] = rows;
-        const k = {callRows:'callLogs', meetingRows:'meetings', clientRows:'newClients'}[key];
-        return incCalculate(s).streams.find(x=>x.key === k).slab; };
-      return [at('callRows', [{n:299}]), at('callRows', [{n:300}]), at('callRows', [{n:500}]),
-              at('meetingRows', [{n:39}]), at('meetingRows', [{n:40}]), at('meetingRows', [{n:75}]),
-              at('clientRows', [{n:10}]), at('clientRows', [{n:11}]), at('clientRows', [{n:15}])];
+      const s = JSON.parse(JSON.stringify(sheet));
+      s.insuranceRows = s.insuranceRows.filter(x=>x.cat !== 'Health');
+      const o = incCalculate(s);
+      return {ep:o.totalEp, q:o.qualifier, qa:o.qualifiedAmount, m:o.multiplier.factor, total:o.total, ok:o.qualified};
     }, SAMPLE);
-    const want = ['Silver Slab','Gold Slab','Diamond Slab','Silver Slab','Gold Slab','Diamond Slab',
-                  'Silver Slab','Gold Slab','Diamond Slab'];
-    if(r.join(' | ') !== want.join(' | ')) throw new Error(r.join(' | '));
-    return '299 Silver · 300 Gold · 500 Diamond calls; 40 / 75 meetings; 11 / 15 clients';
+    if(Math.abs(r.ep - 81290) > 0.001) throw new Error('Total EP ' + r.ep + ', FINAL!T21 says 81,290');
+    if(Math.abs(r.q - 33333.333) > 0.01) throw new Error('qualifier ' + r.q);
+    if(!r.ok || Math.abs(r.qa - 47956.667) > 0.01) throw new Error('qualified amount ' + r.qa + ', FINAL!T26 says 47,956.67');
+    if(r.m !== 1.1) throw new Error('multiplier ' + r.m);
+    if(Math.abs(r.total - 52752.333) > 0.01) throw new Error('final ' + r.total + ', FINAL!T28 says 52,752.33');
+    return 'T21 81,290 · T24 Qualified · T26 47,956.67 · ×1.1 · T28 ₹52,752.33';
   });
 
-  await t.step('a grid saved under Ver 2 moves to 02-12-2026, and an edited stream stays as edited', async () => {
-    const r = await t.eval(()=>{
-      const was = DB.config.incentive;
-      const d = defaultIncentiveConfig();
-      const ver2 = JSON.parse(JSON.stringify(d.streams)).map(st=>{
-        const v = INCENTIVE_STREAMS_VER2[st.key];
-        st.baseline = Object.assign({}, st.baseline, v.baseline);
-        st.bands = st.bands.map((b, i)=>Object.assign({}, b, {from:v.bands[i][0], to:v.bands[i][1], rate:v.rates[i]}));
-        return st; });
-      ver2.find(x=>x.key === 'meetings').bands[0].rate = 999;   /* somebody's own edit */
-      DB.config.incentive = Object.assign({}, was, {source:'RE Incentive Template - Ver 2', streams:ver2});
-      const c = incentiveConfig();
-      DB.config.incentive = was;
-      const calls = c.streams.find(x=>x.key === 'callLogs'), meet = c.streams.find(x=>x.key === 'meetings');
-      return {calls: calls.baseline.value, callFloor: calls.bands[1].from, meetRate: meet.bands[0].rate, src: c.source};
-    });
-    if(r.calls !== 150 || r.callFloor !== 300) throw new Error('Ver 2 calls not moved: ' + JSON.stringify(r));
-    if(r.meetRate !== 999) throw new Error('an edited stream was overwritten: ' + JSON.stringify(r));
-    return 'calls now 150 / 300; the edited Meetings rate kept at 999';
+  await t.step('with every line counted it is 53,313.33', async () => {
+    const r = await t.eval((sheet)=>{ const o = incCalculate(sheet);
+      return {ep:o.totalEp, total:o.total, split:o.disbursal.map(d=>Math.round(d.amount * 100) / 100)}; }, SAMPLE);
+    if(Math.abs(r.ep - 81800) > 0.001) throw new Error('Total EP ' + r.ep);
+    if(Math.abs(r.total - 53313.333) > 0.01) throw new Error('final ' + r.total);
+    if(r.split.join('/') !== '26656.67/13328.33/13328.33') throw new Error('split ' + r.split.join('/'));
+    return 'Total EP 81,800 → ₹53,313.33, paid 50 / 25 / 25';
   });
 
   t.section('the edges a payout gets argued over');
 
-  await t.step('exactly the baseline does not qualify; a rupee over does', async () => {
-    const r = await t.eval((sheet)=>{
-      const at = JSON.parse(JSON.stringify(sheet));
-      at.meetingRows = [{label:'x', n:25}];
-      const over = JSON.parse(JSON.stringify(sheet));
-      over.meetingRows = [{label:'x', n:26}];
-      const one = incCalculate(at).streams.find(s=>s.key === 'meetings');
-      const two = incCalculate(over).streams.find(s=>s.key === 'meetings');
-      return {at:{q:one.qualified, inc:one.incentive}, over:{q:two.qualified, slab:two.slab, inc:two.incentive}};
-    }, SAMPLE);
-    if(r.at.q) throw new Error('25 meetings against a baseline of 25 was treated as qualifying');
-    if(r.at.inc !== 0) throw new Error('and it paid ' + r.at.inc);
-    if(!r.over.q || r.over.slab !== 'Silver Slab' || r.over.inc !== 100)
-      throw new Error('26 meetings gave ' + JSON.stringify(r.over));
-    return '25 pays nothing, 26 is Silver and pays ₹100 — the workbook’s strict >';
+  /* CTC 1,20,000 → salary 10,000. 25 meetings earn nothing, and each
+     new client over 5 is 200 points, so EP = (clients − 5) × 200. */
+  const edge = n => ({id:'INC-EDGE', month:'2026-12', annualCtc:120000, status:'Draft',
+    netSalesRows:[], sipRows:[], insuranceRows:[], meetingRows:[{n:25}], clientRows:[{n}]});
+
+  await t.step('Total EP equal to the salary does not qualify; above it does', async () => {
+    const r = await t.eval((sheets)=>sheets.map(s=>{ const o = incCalculate(s);
+      return [o.totalEp, o.qualified, Math.round(o.total * 100) / 100].join('|'); }), [edge(55), edge(56)]);
+    if(r.join(' ; ') !== '10000|false|0 ; 10200|true|200') throw new Error(r.join(' ; '));
+    return '10,000 EP against a 10,000 salary pays nothing; 10,200 pays ₹200 — the workbook’s strict >';
   });
 
-  await t.step('every band floor and ceiling of the Net Sales slab', async () => {
-    const r = await t.eval((sheet)=>{
-      const at = n => { const s = JSON.parse(JSON.stringify(sheet));
-        s.netSalesRows = [{cat:'Mutual Fund', sub:'Equity', source:'Company',
-          meeting:'Independent meeting ', amount:n}];
-        const row = incCalculate(s).streams.find(x=>x.key === 'netSales');
-        return row.slab + '@' + Math.round(row.rate * 10000) / 10000; };
-      return [1999999, 2000000, 2799999, 2800000, 3999999, 4000000].map(at);
-    }, SAMPLE);
-    const want = ['No Slab@0', 'Silver Slab@0.0015', 'Silver Slab@0.0015',
-                  'Gold Slab@0.002', 'Gold Slab@0.002', 'Diamond Slab@0.0025'];
-    if(r.join(' ') !== want.join(' '))
-      throw new Error('the bands read ' + r.join(' ') + '\n            want ' + want.join(' '));
-    return '2,000,000 → Silver · 2,800,000 → Gold · 4,000,000 → Diamond, and nothing below the floor';
+  await t.step('each multiplier band starts at its own salary multiple', async () => {
+    const r = await t.eval((sheets)=>sheets.map(s=>{ const o = incCalculate(s);
+      return o.multiplier.factor + '@' + Math.round(o.total * 100) / 100; }),
+      [edge(104), edge(105), edge(154), edge(155), edge(204), edge(205)]);
+    const want = ['1@9800', '1.1@11000', '1.1@21780', '1.2@24000', '1.2@35760', '1.3@39000'];
+    if(r.join(' ') !== want.join(' ')) throw new Error(r.join(' ') + '\n want ' + want.join(' '));
+    return 'just under 1× → 1 · exactly 1× → 1.1 · 2× → 1.2 · 3× → 1.3';
   });
 
-  await t.step('qualified but under the lowest slab is said plainly, and pays nothing', async () => {
-    /* Net credit 19,00,000 clears a baseline of 18,00,000 but the
-       first band does not start until 20,00,000. The workbook returns
-       the header row and then #N/A. BOSS says what happened. */
-    const r = await t.eval((sheet)=>{
-      const s = JSON.parse(JSON.stringify(sheet));
-      s.netSalesRows = [{cat:'Mutual Fund', sub:'Equity', source:'Company',
-        meeting:'Independent meeting ', amount:1900000}];
-      const row = incCalculate(s).streams.find(x=>x.key === 'netSales');
-      return {q: row.qualified, below: row.belowLowest, slab: row.slab,
-              inc: row.incentive, floor: row.floor};
-    }, SAMPLE);
-    if(!r.q) throw new Error('1,900,000 against 1,800,000 did not qualify');
-    if(!r.below) throw new Error('it was not flagged as below the lowest slab');
-    if(r.inc !== 0) throw new Error('and it paid ' + r.inc);
-    if(r.floor !== 2000000) throw new Error('the floor reads ' + r.floor);
-    return 'qualified, below the 2,000,000 floor, ₹0 — and it says so rather than erroring';
-  });
-
-  await t.step('putting the slab on each person’s own CTC closes that gap', async () => {
+  await t.step('under the minimum takes points away, unless Setup says it earns nothing', async () => {
     const r = await t.eval(async (sheet)=>{
-      const was = (DB.config.incentive || {}).slabBase;
-      DB.config.incentive = Object.assign({}, DB.config.incentive, {slabBase:'individual'});
       const s = JSON.parse(JSON.stringify(sheet));
-      s.netSalesRows = [{cat:'Mutual Fund', sub:'Equity', source:'Company',
-        meeting:'Independent meeting ', amount:1900000}];
-      const row = incCalculate(s).streams.find(x=>x.key === 'netSales');
-      DB.config.incentive = Object.assign({}, DB.config.incentive, {slabBase: was || 'matrix'});
-      return {slab: row.slab, inc: Math.round(row.incentive), below: row.belowLowest};
+      s.meetingRows = [{n:20}]; s.clientRows = [{n:2}];
+      const neg = incCalculate(s).streams.filter(x=>x.kind === 'count').map(x=>x.ep);
+      const was = DB.config.incentive;
+      DB.config.incentive = Object.assign({}, was, {model:'ep', belowThreshold:'zero'});
+      const zero = incCalculate(s).streams.filter(x=>x.kind === 'count').map(x=>x.ep);
+      DB.config.incentive = was;
+      return {neg, zero};
     }, SAMPLE);
-    if(r.below || r.slab !== 'Silver Slab')
-      throw new Error('on their own CTC it still reads ' + r.slab);
-    if(r.inc !== 2850) throw new Error('it pays ' + r.inc + ', not 1,900,000 × 0.15%');
-    return 'Silver at ₹2,850 — the switch in Setup does what the question says it does';
+    if(r.neg.join('/') !== '-50/-600') throw new Error('workbook formula gave ' + r.neg.join('/'));
+    if(r.zero.join('/') !== '0/0') throw new Error('floored gave ' + r.zero.join('/'));
+    return '20 meetings −50, 2 clients −600 as the formula has it; 0 and 0 when floored';
   });
 
   await t.step('a line that is not on the firm’s lists is dropped, loudly', async () => {
@@ -234,30 +162,57 @@ suite(async t => {
       const s = JSON.parse(JSON.stringify(sheet));
       s.netSalesRows = s.netSalesRows.concat([
         {cat:'Crypto', sub:'Doge', source:'Self', meeting:'Independent meeting ', amount:9999999}]);
+      s.sipRows = s.sipRows.concat([{cat:'AIF', sub:'AIF', source:'Self', meeting:'Independent meeting', amount:50000}]);
       const o = incCalculate(s);
-      return {credit: o.totals.investment.credit, dropped: o.totals.investment.dropped,
-              problems: o.problems.length, why: (o.problems[0] || {}).why || []};
+      return {ep: o.totals.investment.ep, sipEp: o.totals.sip.ep, dropped: o.totals.investment.dropped + o.totals.sip.dropped,
+              why: o.problems.map(p=>p.why.join(' ')).join(' | ')};
     }, SAMPLE);
-    if(Math.round(r.credit) !== 2125000)
-      throw new Error('the unknown line reached the total: ' + r.credit);
-    if(r.dropped !== 1 || r.problems !== 1) throw new Error('it was not reported');
-    if(!/Crypto/.test(r.why.join(' '))) throw new Error('and the reason does not name it: ' + r.why.join('; '));
-    return 'left out of the total exactly as SUMIF(…,"<>#N/A") leaves it out, and named as the reason';
+    if(Math.round(r.ep) !== 71500 || Math.round(r.sipEp) !== 3300) throw new Error('an unknown line reached a total: ' + JSON.stringify(r));
+    if(r.dropped !== 2) throw new Error('they were not reported: ' + JSON.stringify(r));
+    if(!/Crypto/.test(r.why) || !/no Fresh SIP factor rate/.test(r.why)) throw new Error('the reasons: ' + r.why);
+    return 'an unknown product and an AIF SIP (no SIP rate in Back End) both left out and named';
   });
 
-  await t.step('a joint meeting credits a quarter, a colleague leading three quarters', async () => {
+  await t.step('meeting type: independent 1, senior 0.25, colleague leading 0.75, supporting 0.5', async () => {
     const r = await t.eval((sheet)=>{
       const at = m => { const s = JSON.parse(JSON.stringify(sheet));
         s.netSalesRows = [{cat:'Mutual Fund', sub:'Equity', source:'Company', meeting:m, amount:100000}];
         return incCalculate(s).totals.investment.credit; };
-      return {indep: at('Independent meeting'), senior: at('Joint Meeting alongwith Senior'),
-              lead: at('Joint Meeting alongwith Colleague - Leader Role'),
-              support: at('Joint Meeting alongwith Colleague - Support Role')};
+      return [at('Independent meeting'), at('Joint Meeting alongwith Senior'),
+              at('Joint Meeting alongwith Colleague - Leader Role'), at('Joint Meeting alongwith Colleague - Support Role')];
     }, SAMPLE);
-    const want = {indep:100000, senior:25000, lead:75000, support:25000};
-    Object.keys(want).forEach(k=>{ if(r[k] !== want[k])
-      throw new Error(k + ' credits ' + r[k] + ', Lists!C51:C55 says ' + want[k]); });
-    return '1 · 0.25 · 0.75 · 0.25, straight off Lists';
+    if(r.join('/') !== '75000/18750/56250/37500') throw new Error(r.join('/'));
+    return 'with Company 0.75: 75,000 · 18,750 · 56,250 · 37,500';
+  });
+
+  t.section('moving off the old slab grid');
+
+  await t.step('a grid saved under the slab template reads the Dec 2026 tables, and keeps the firm’s own settings', async () => {
+    const r = await t.eval(()=>{
+      const was = DB.config.incentive;
+      DB.config.incentive = {source:'RE Incentive Template (02-12-2026)', slabCtc:400000, pointValue:42,
+        salesRoles:['ZZ Seller'], sourceCredit:[{label:'Self', factor:1.25}], streams:[{key:'callLogs'}]};
+      const c = incentiveConfig();
+      DB.config.incentive = was;
+      return {self: c.sourceCredit.find(x=>x.label === 'Self').factor, streams: c.streams, pv: c.pointValue,
+              roles: c.salesRoles, src: c.source};
+    });
+    if(r.self !== 1 || r.streams !== undefined) throw new Error('old tables still read: ' + JSON.stringify(r));
+    if(r.pv !== 42 || (r.roles || []).join() !== 'ZZ Seller') throw new Error('firm settings lost: ' + JSON.stringify(r));
+    return 'Self 1 (was 1.25), no streams; point value and sales roles kept';
+  });
+
+  await t.step('a month finalised under the old grid still shows what it was paid', async () => {
+    const r = await t.eval((sheet)=>{
+      const s = JSON.parse(JSON.stringify(sheet));
+      s.status = 'Finalised';
+      s.snapshot = {total: 20092.5, streams:[{key:'netSales', label:'Net Sales', qualified:true, slab:'Silver Slab', incentive:3187.5}], problems:[]};
+      let html = '', err = '';
+      try { html = incResultCardsHtml(s, incResultOf(s)) + incResultHtml(s, incResultOf(s)); } catch(e){ err = e.message; }
+      return {err, old: /old slab grid/.test(html), amount: /20,09[23]/.test(html)};
+    }, SAMPLE);
+    if(r.err || !r.old || !r.amount) throw new Error(JSON.stringify(r));
+    return 'shown as finalised under the old grid at its ₹20,092.50';
   });
 
   await t.step('nothing was alerted', async () => {
