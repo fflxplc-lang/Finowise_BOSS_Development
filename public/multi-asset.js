@@ -2179,9 +2179,9 @@ async function maNjValuation(file){
   for(const sh of (book.sheets || [])){
     const rows = (sh.rows || []).map(r=>Array.from(r || [], v=>v === undefined || v === null ? '' : String(v).trim()));
     const title = rows.slice(0, 3).map(r=>r.join(' ')).join(' ');
-    if(!/scheme\s*wise\s*summary/i.test(title) || !/valuation\s*report/i.test(title)) continue;
+    if(!/scheme\s*wise/i.test(title) || !/valuation\s*report/i.test(title)) continue;
     const hi = rows.findIndex(r=>r.some(c=>/^scheme$/i.test(c)) && r.some(c=>/current\s*value/i.test(c)));
-    if(hi < 0) continue;
+    if(hi < 0){ const tx = maNjValuationTxn(rows, title); if(tx) return tx; continue; }
     const H = rows[hi].map(c=>c.toLowerCase());
     const col = rx => H.findIndex(h=>rx.test(h));
     const C = {scheme: col(/^scheme$/), sub: col(/sub\s*type/), amount: col(/^amount/), units: col(/no\.?\s*of\s*unit|units/), value: col(/^current\s*value/),
@@ -2224,6 +2224,68 @@ async function maNjValuation(file){
         + money(inv) + ' invested, ' + money(cur) + ' current value' + (asOf ? ', as on ' + fmtDate(asOf) : '')]};
   }
   return null;
+}
+/* NJ — SCHEME WISE VALUATION REPORT, TRANSACTION BY TRANSACTION (07-12-2026).
+   The other shape of NJ's valuation report ("Scheme Wise - Valuation Report", not "… Summary"):
+   no Scheme column. Each scheme is a heading line of its own, then one line per purchase
+   (Sr. No., Investor, UCC, ISIN, Folio No, Date, Sub Type = the transaction type, Amount, units,
+   Current Value…), then that scheme's "Sub Total". Read as one holding per scheme: the heading's
+   name, the lines' ISIN and folio(s), and the Sub Total's own amount, units and current value
+   (the lines added up only when a scheme has no Sub Total). Before this the generic reader took
+   the Folio No column ("*1234567", NJ's mark for a dematerialised folio) for the scheme name and
+   made a holding of every purchase. */
+function maNjValuationTxn(rows, title){
+  const P = MaExtract;
+  const hi = rows.findIndex(r=>/^sr\.?\s*no/i.test(r[0] || '') && r.some(c=>/^folio/i.test(c)) && r.some(c=>/current\s*value/i.test(c)));
+  if(hi < 0) return null;
+  const H = rows[hi].map(c=>c.toLowerCase());
+  const col = rx => H.findIndex(h=>rx.test(h));
+  const C = {investor: col(/^investor/), isin: col(/^isin/), folio: col(/^folio/), amount: col(/^amount/), units: col(/no\.?\s*of\s*unit|^units?$/),
+    value: col(/^current\s*value/), ann: col(/annuali[sz]ed/), abs: col(/abs\.?\s*return/)};
+  if(C.value < 0) return null;
+  const dm = /as\s*on\s*date\s*:?\s*(\d{1,2}[-\/.]\d{1,2}[-\/.]\d{2,4}|\d{1,2}[-\s][A-Za-z]{3}[-\s]\d{2,4})/i.exec(title);
+  const asOf = dm ? P.parseDate(dm[1]) : null;
+  let mobile = '', email = '';
+  rows.slice(0, hi).forEach(r=>{
+    if(/^mobile$/i.test(r[0]) && /\d{10}/.test(String(r[1]).replace(/\D/g, ''))) mobile = String(r[1]).replace(/\D/g, '').slice(-10);
+    if(/^e-?mail$/i.test(r[0]) && /@/.test(r[1])) email = r[1];
+  });
+  const top = rows.slice(1, 6).map(r=>r[0]).find(c=>c && !/^(address|city|pincode|phone|e-?mail|mobile)$/i.test(c) && !/valuation\s*report/i.test(c)) || '';
+  const num = (r, k) => C[k] >= 0 ? P.parseNumber(r[C[k]]) : null;
+  const out = [];
+  let cur = null, portfolioXirr = null;
+  const emit = (sub) => {
+    if(!cur || !cur.lines) { cur = null; return; }
+    const sum = k => cur.sum[k];
+    const h = {client_name: cur.investor || top || null, security_name: cur.scheme, isin: cur.isin || null,
+      identifier: [...cur.folios].join(', ') || null, invested: sub ? num(sub, 'amount') : sum('amount'), quantity: sub ? num(sub, 'units') : sum('units'),
+      current_value: sub ? num(sub, 'value') : sum('value'), xirr: sub ? num(sub, 'ann') : null, return_pct: sub ? num(sub, 'abs') : null,
+      as_of: asOf, asset_class: P.inferAssetClass(cur.scheme, null, null, null)};
+    const cd = {}; if(mobile) cd.mobile = mobile; if(email) cd.email = email; h.cd = cd;
+    if(h.current_value !== null && h.invested !== null) h.gain_loss = Math.round((h.current_value - h.invested) * 100) / 100;
+    out.push(h); cur = null;
+  };
+  for(let i = hi + 1; i < rows.length; i++){
+    const r = rows[i], first = r[0] || '', filled = r.filter(c=>c !== '');
+    if(/^grand\s*total/i.test(first)){ emit(null); if(C.ann >= 0) portfolioXirr = P.parseNumber(r[C.ann]); break; }
+    if(/^sub\s*total/i.test(first)){ emit(r); continue; }
+    if(/^return\s*:|^current value of your|^note\b/i.test(first)) continue;
+    if(filled.length === 1 && first && !/^\d+$/.test(first)){ emit(null); cur = {scheme: first, isin: '', investor: '', folios: new Set(), lines: 0, sum: {amount: 0, units: 0, value: 0}}; continue; }
+    if(!cur || !/^\d+$/.test(first)) continue;
+    cur.lines++;
+    if(!cur.isin && C.isin >= 0 && /^INF[A-Z0-9]{9}$/i.test(r[C.isin])) cur.isin = r[C.isin].toUpperCase();
+    if(!cur.investor && C.investor >= 0 && r[C.investor]) cur.investor = r[C.investor];
+    if(C.folio >= 0 && r[C.folio]) cur.folios.add(String(r[C.folio]).replace(/^\*/, ''));
+    ['amount', 'units', 'value'].forEach(k=>{ const v = num(r, k); if(v !== null) cur.sum[k] += v; });
+  }
+  emit(null);
+  if(!out.length) return null;
+  if(portfolioXirr !== null) out.forEach(h=>{ h.portfolio_xirr = portfolioXirr; });
+  const name = out[0].client_name || 'the investor';
+  const inv = out.reduce((n, h)=>n + (h.invested || 0), 0), val = out.reduce((n, h)=>n + (h.current_value || 0), 0);
+  return {fmt: {id: 'nj_valuation', label: 'NJ — Scheme Wise Valuation Report (transaction-wise)'}, rows: out, failed: 0,
+    notes: ['Read as NJ’s Scheme Wise Valuation Report (transaction-wise) for ' + name + ': ' + out.length + ' schemes, '
+      + money(inv) + ' invested, ' + money(val) + ' current value' + (asOf ? ', as on ' + fmtDate(asOf) : '')]};
 }
 /* OMNISCIENCE — DETAILED PORTFOLIO REPORT (24-11-2026).
    Every Omniscience product (Stocks and PMS) is uploaded as Omniscience's own Detailed Portfolio
