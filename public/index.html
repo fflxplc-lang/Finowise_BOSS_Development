@@ -103511,6 +103511,20 @@ function incResultCardsHtml(sheet, result){
       </div>
     </div>`;
 }
+/* When each part of a month's incentive is paid: Monthly the next
+   month; Quarterly the month after the quarter ends (FY quarters,
+   Apr-Jun, Jul-Sep, Oct-Dec, Jan-Mar); Annual in the April after the
+   financial year ends. */
+function incPayMonth(month, label){
+  const y = Number(String(month).slice(0, 4)), m = Number(String(month).slice(5, 7));
+  if(!y || !m) return '';
+  const key = (yy, mm) => { const d = new Date(yy, mm - 1, 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
+  const k = incKey(label);
+  if(k === 'monthly') return key(y, m + 1);
+  if(k === 'quarterly') return key(y, m + (3 - (m % 3)) % 3 + 1);
+  if(k === 'annual') return key(m >= 4 ? y + 1 : y, 4);
+  return '';
+}
 function incFold(title, body, open){
   return `<details class="inc-fold" ${open === false ? '' : 'open'}><summary>${title}</summary><div class="inc-fold-body">${body}</div></details>`;
 }
@@ -103538,7 +103552,8 @@ function incPersonHtml(who, month, staff){
         <div><div class="inc-kpi-lbl">${esc(incFyLabel(month))}</div><div class="inc-kpi-num">${money(fyTotal)}</div></div>
         ${incIsEp(result) ? (result.disbursal || []).map(d=>`<div class="inc-hero-split" title="${esc(d.note)}">
           <div class="inc-kpi-lbl">${esc(d.label)} · ${Math.round(d.share * 10000) / 100}%</div>
-          <div class="inc-kpi-num">${money(d.amount)}</div></div>`).join('') : ''}
+          <div class="inc-kpi-num">${money(d.amount)}</div>
+          ${incPayMonth(month, d.label) ? `<div class="inc-th-sub">Paid ${esc(incMonthLabel(incPayMonth(month, d.label)))}</div>` : ''}</div>`).join('') : ''}
       </div>
       <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">
         <select class="list-sort" onchange="incSetMonth(this.value)">${incMonthOptions(month)}</select>

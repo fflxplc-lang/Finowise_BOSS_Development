@@ -118,6 +118,14 @@ suite(async t => {
     return 'Total EP 81,800 → ₹53,313.33, paid 50 / 25 / 25';
   });
 
+  await t.step('each part is paid in its own month: next month, after the quarter, the April after the year', async () => {
+    const r = await t.eval(()=>['2026-12','2026-10','2026-04','2027-03'].map(m=>
+      ['Monthly','Quarterly','Annual'].map(l=>incPayMonth(m, l)).join(' ')));
+    const want = ['2027-01 2027-01 2027-04', '2026-11 2027-01 2027-04', '2026-05 2026-07 2027-04', '2027-04 2027-04 2027-04'];
+    if(r.join(' | ') !== want.join(' | ')) throw new Error(r.join(' | ') + '\n want ' + want.join(' | '));
+    return 'Dec-26 → Jan / Jan / Apr-27 · Oct-26 → Nov / Jan / Apr · Apr-26 → May / Jul / Apr-27 · Mar-27 → Apr / Apr / Apr';
+  });
+
   t.section('the edges a payout gets argued over');
 
   /* CTC 1,20,000 → salary 10,000. 25 meetings earn nothing, and each
