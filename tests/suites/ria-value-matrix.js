@@ -370,6 +370,31 @@ suite(async t => {
     return 'CAGR ' + m[1] + '%, ' + m[2] + 'x, chart 21 points × 2, ratios for 2 schemes + portfolio + index (beta 1.00), rf 5.25% from RBI; only names / ISINs / % weights sent';
   });
 
+  await t.step('5d. holdings saved with a folio number for a name (an upload read before BOSS knew its layout) are shown under the scheme their ISIN names; the folio is never sent', async () => {
+    await t.eval(async () => {
+      const c = {id: uid('CMS'), cmsName: 'Zzvm Foliofolk', rmName: currentUser, branch: (DB.config.branches || ['Varanasi'])[0], riskProfile: 'Aggressive', createdAt: new Date().toISOString(), createdBy: currentUser};
+      initState('CMS', c); DB.clients.push(c);
+      DB.platformHoldings.push({id: uid('PFH'), clientId: c.id, platform: 'nj', schemeName: '*90000001', isin: 'INF000ZZ0001', invested: 40000, current: 60000});
+      DB.platformHoldings.push({id: uid('PFH'), clientId: c.id, platform: 'nj', schemeName: '90000002/11', isin: 'INF000ZZ0002', invested: 30000, current: 40000});
+      await save('clients'); await save('platformHoldings');
+      riaVmAutoCache.clear(); riaVmPerfCache.clear();
+      window.__sent = []; window.__realFetch = window.__realFetch || window.fetch;
+      window.fetch = (u, o) => { if(/value-matrix\/(auto|perf)/.test(String(u))) window.__sent.push(String(o && o.body || '')); return window.__realFetch(u, o); };
+    });
+    await fresh();
+    let a;
+    try { a = await ask('value matrix report Zzvm Foliofolk'); }
+    finally { await t.eval(() => { window.fetch = window.__realFetch; }); }
+    const sent = await t.eval(() => window.__sent.join('\n'));
+    if(a.engine !== 'valuematrix') throw new Error(a.content.slice(0, 800));
+    /* both under the workbook's own names: the first matched on its ISIN, the second through the name AMFI gives its ISIN */
+    has(a, '| ZZ Flexicap Fund Regular Growth | Equity | Flexi Cap | ₹60,000 | 60.0% |');
+    has(a, '| ZZ Large & Mid Cap Fund - Regular Plan - Growth Option | Equity | Large & Mid Cap | ₹40,000 | 40.0% |');
+    if(/90000001|90000002/.test(a.content)) throw new Error('a folio in the answer: ' + a.content.slice(0, 1500));
+    if(!sent || /90000001|90000002|Foliofolk|60000|40000/.test(sent) || !/INF000ZZ0001/.test(sent)) throw new Error('sent: ' + sent.slice(0, 600));
+    return 'both shown and matched by scheme name (ISIN → workbook, ISIN → AMFI name → workbook); only ISINs and % weights went to the server';
+  });
+
   await t.step('6. no order words in the chat answer; an empty workbook is refused and the saved one kept', async () => {
     t.expectConsole(/status of 400/);
     if(BAD.test(rep.content)) throw new Error('order word: ' + rep.content.match(new RegExp('.{40}' + BAD.source + '.{40}'))[0]);

@@ -74021,7 +74021,7 @@ function riaVmRiskFree(vm){
 async function riaVmPerfFetch(x, vm){
   const rows = x.rows.filter(r=>!r.sleeve && r.pct > 0).slice(0, 60);
   if(!rows.length) return null;
-  const items = rows.map(r=>({name: r.p.scheme, isin: riaVmIsin(r.p.isin), weight: Math.round(r.pct * 100) / 100})), rf = riaVmRiskFree(vm);
+  const items = rows.map(r=>({name: riaVmFolioish(r.p.scheme) ? (riaVmFolioish(r.name) || /^Scheme with folio /.test(r.name) ? '' : r.name) : r.p.scheme, isin: riaVmIsin(r.p.isin), weight: Math.round(r.pct * 100) / 100})), rf = riaVmRiskFree(vm);
   const key = JSON.stringify([items, rf]), hit = riaVmPerfCache.get(key);
   if(hit && Date.now() - hit.at < 30 * 60000) return hit.v;
   let v;
@@ -74057,7 +74057,7 @@ function riaVmMaster(name, isin){
   const amc = (typeof amcName === 'function' && sc.amcId && amcName(sc.amcId) !== '—') ? amcName(sc.amcId) : (typeof schemeAmcNameOn === 'function' ? schemeAmcNameOn(sc) : '');
   const category = String(sc.category || sc.fundCategory || '').trim();
   const cls = category ? riaClassOf(riaCategoryOf(category)) : '';
-  return {amc: amc && !/^[A-Z]{2,5}-[A-Z0-9]{6,}$/.test(amc) ? amc : '', category, type: cls && cls !== 'Unclassified' ? cls : ''};
+  return {amc: amc && !/^[A-Z]{2,5}-[A-Z0-9]{6,}$/.test(amc) ? amc : '', category, type: cls && cls !== 'Unclassified' ? cls : '', schemeName: sc.schemeName};
 }
 /* the firm's quartile sheet: the scheme's last three calendar years, as the sheet ranks them */
 function riaVmFirmQ(name){
@@ -74079,14 +74079,17 @@ function riaVmCompute(c, vm, auto){
   const findScheme = riaVmMatcher(sh.schemes), findSector = riaVmMatcher(sh.sectors), findTheme = riaVmMatcher(sh.themes);
   auto = auto || new Map();
   const rows = pos.map(p=>{
-    const isin = riaVmIsin(p.isin), s = findScheme(p.scheme, isin), au = auto.get(riaVmAutoKey(p.scheme, isin)) || null, ms = riaVmMaster(p.scheme, isin);
+    const isin = riaVmIsin(p.isin), au = auto.get(riaVmAutoKey(p.scheme, isin)) || null, ms = riaVmMaster(p.scheme, isin);
+    /* a folio-number name is matched to the workbook by the scheme its ISIN names */
+    const s = findScheme(p.scheme, isin) || (riaVmFolioish(p.scheme) && ((ms && ms.schemeName) || (au && au.scheme)) ? findScheme((ms && ms.schemeName) || au.scheme, isin) : null);
     /* each field: the upload, then the scheme master, then AMFI's list, then BOSS's own name rules */
     const pick = (up, m, a, rules) => up ? [up, RIA_VM_SRC.up] : m ? [m, RIA_VM_SRC.master] : a ? [a, RIA_VM_SRC.amfi] : rules ? [rules, RIA_VM_SRC.rules] : null;
     const cat = pick(s && s.category, ms && ms.category, au && au.category, p.cat && p.cat.label) || ['Unclassified', '—'];
     const typ = pick(s && s.type, ms && ms.type, au && au.type, p.cls && p.cls !== 'Unclassified' ? p.cls : '') || ['Unclassified', '—'];
     const amc = pick(s && s.amc, ms && ms.amc, au && au.amc, p.amc) || ['Other', '—'];
-    return {p, s, au, name: p.scheme, value: numVal(p.current), pct: total ? numVal(p.current) / total * 100 : 0,
-      type: typ[0], cat: cat[0], amc: amc[0], src: {type: typ[1], cat: cat[1], amc: amc[1]}, fq: riaVmFirmQ(p.scheme),
+    const name = riaVmFolioish(p.scheme) ? ((s && s.name) || (ms && ms.schemeName) || (au && au.scheme) || 'Scheme with folio ' + String(p.scheme).trim()) : p.scheme;
+    return {p, s, au, name, value: numVal(p.current), pct: total ? numVal(p.current) / total * 100 : 0,
+      type: typ[0], cat: cat[0], amc: amc[0], src: {type: typ[1], cat: cat[1], amc: amc[1]}, fq: riaVmFirmQ(name),
       sleeve: /\(platform sleeve\)|^Unclassified holdings/i.test(String(p.scheme || '')),
       sec: s ? findSector(s.name, s.isin) : null, th: s ? findTheme(s.name, s.isin) : null};
   }).sort((a, b)=>b.value - a.value);
@@ -74191,7 +74194,12 @@ function riaVmCompute(c, vm, auto){
 }
 /* the Value Matrix review is of mutual funds: a stock, PMS, bond or AIF row from a multi-asset upload is left out (and said so) */
 const riaVmIsMf = p => !p.product || p.product === 'MF';
-function riaVmAutoItems(c){ return riaPositions(c).filter(p=>numVal(p.current) > 0 && riaVmIsMf(p) && !/\(platform sleeve\)|^Unclassified holdings/.test(p.scheme)).map(p=>({name: p.scheme, isin: riaVmIsin(p.isin)})); }
+/* A holding whose "scheme" is a folio number ("*1234567", "12345678/90"): an upload read before BOSS knew the file's layout
+   (07-12-2026, NJ's transaction-wise valuation report). Shown under the scheme its ISIN names, and the folio itself is never
+   sent anywhere — only the ISIN. */
+const riaVmFolioish = s => /^\*?\d[\d\/\-\s]*$/.test(String(s || '').trim());
+function riaVmAutoItems(c){ return riaPositions(c).filter(p=>numVal(p.current) > 0 && riaVmIsMf(p) && !/\(platform sleeve\)|^Unclassified holdings/.test(p.scheme))
+  .map(p=>({name: riaVmFolioish(p.scheme) ? '' : p.scheme, isin: riaVmIsin(p.isin)})).filter(q=>q.name || q.isin); }
 function riaVmNarrative(x){
   const e = x.equity; if(!e) return '';
   const who = 'For ' + (/^[aeiou]/i.test(x.profile) ? 'an ' : 'a ') + x.profile + ' risk profile investor, the current equity allocation of ' + riaVmP(e.now);
