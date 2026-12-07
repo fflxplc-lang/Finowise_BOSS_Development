@@ -1113,6 +1113,8 @@ async function maCreateUpload(body){
   const clientName = uploadType === 'client' ? maTidy(body.clientName) : '';
   if(!platform) throw new Error('Choose the investment platform.');
   if(uploadType === 'client' && !clientName) throw new Error('Enter the client name.');
+  if(uploadType === 'client' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clientName) && !body.clientId && !maClientFromName(clientName))
+    throw new Error('"' + clientName + '" is an email address, not a client name. Type the client\u2019s name as it is in CMS.');
   const sameScope = u => u.uploadType === uploadType && maKey(u.clientName) === maKey(clientName)
     && maKey(u.platform) === maKey(platform) && u.product === prod && u.kind === kind;
   const scoped = maUploads().filter(sameScope);
@@ -1756,15 +1758,15 @@ function viewAssetUpload(){
       </div>
       <div class="form-grid" style="margin-top:12px">
         ${MA.uploadType === 'client' ? `<div class="field"><label>Client name <span class="req">*</span></label>
-          <input type="text" id="maClientName" list="maClientList" value="${esc(MA.clientName)}" placeholder="A BOSS client, or a name" autocomplete="off"
+          <input type="text" id="maClientName" list="maClientList" value="${esc(MA.clientName)}" name="ma-client-name" placeholder="A BOSS client, or a name" autocomplete="off"
             onchange="MA.clientName=this.value; render()">
           <datalist id="maClientList">${clientNames.slice(0, 3000).map(n=>`<option value="${esc(n)}">`).join('')}</datalist>
-          <div class="small-note" style="margin:4px 0 0">${maClientFromName(MA.clientName) ? 'Matched to the BOSS client of that name.' : (MA.clientName ? (MA.createClients ? 'No BOSS client has this name yet; one is added when you upload.' : 'No BOSS client has this name; the data stays on the upload screens until one is added.') : '')}</div></div>` : ''}
+          <div class="small-note" style="margin:4px 0 0">${/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(MA.clientName || '').trim()) ? '<b style="color:#b45309">This looks like an email address, probably filled in by the browser. Type the client&rsquo;s name as it is in CMS.</b> ' : ''}${maClientFromName(MA.clientName) ? 'Matched to the BOSS client of that name.' : (MA.clientName ? (MA.createClients ? 'No BOSS client has this name yet; one is added when you upload.' : 'No BOSS client has this name; the data stays on the upload screens until one is added.') : '')}</div></div>` : ''}
         <div class="field"><label>Data as of <span class="small-note">(optional)</span></label>
           <input type="date" id="maSnapDate" value="${esc(MA.snapDate)}" onchange="MA.snapDate=this.value">
           <div class="small-note" style="margin:4px 0 0">Leave blank to use the date in each file, or today.</div></div>
         <div class="field"><label>File password <span class="small-note">(only for locked PDF or Excel files)</span></label>
-          <input type="password" id="maPdfPassword" autocomplete="off" placeholder="Optional">
+          <input type="password" id="maPdfPassword" name="ma-file-password" autocomplete="new-password" placeholder="Optional">
           <div class="small-note" style="margin:4px 0 0">Used to open the file in this browser, never sent or stored.</div></div>
       </div>
       <div class="ma-opts" style="margin-top:10px;display:flex;gap:18px;flex-wrap:wrap">
