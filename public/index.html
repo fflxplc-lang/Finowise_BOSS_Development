@@ -67068,7 +67068,8 @@ function aiTurnHtml(t){
    bold markers are turned into tags afterwards. */
 /* A GitHub-style table ("| a | b |", then "|---|---|") becomes a real table, every cell escaped like the rest, inside a sideways scroller. */
 function aiFormat(text){
-  const inline = t => esc(t).replace(/\*\*([^*\n]+)\*\*/g,'<b>$1</b>');
+  /* **bold**, and _italic_ when the underscores stand at word edges (so a file name like Value_Matrix_x.pdf is left alone) */
+  const inline = t => esc(t).replace(/\*\*([^*\n]+)\*\*/g,'<b>$1</b>').replace(/(^|[\s(])_([^_\n]+?)_(?=$|[\s).,;:!?])/g, '$1<i>$2</i>');
   const lines = String(text||'').split('\n'), out = [];
   let buf = [];
   const flush = () => { if(buf.length){ out.push(buf.map(inline).join('<br>')); buf = []; } };
@@ -67077,6 +67078,8 @@ function aiFormat(text){
   const cells = l => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c=>c.trim());
   const numeric = c => /^[-+]?(₹|Rs\.?\s*)?[-+]?[\d,]+(\.\d+)?\s*(%|L|Cr|K)?(\/mo)?$/i.test(c.replace(/\*\*/g, ''));
   for(let i = 0; i < lines.length; i++){
+    const hd = lines[i].match(/^\s*(#{1,4})\s+(.+?)\s*#*\s*$/);
+    if(hd){ flush(); out.push('<div class="ria-md-h" style="font-weight:700;font-size:' + (hd[1].length <= 2 ? '1.08em' : '1em') + ';margin:2px 0 6px">' + inline(hd[2]) + '</div>'); continue; }
     if(isRow(lines[i]) && i + 1 < lines.length && isSep(lines[i + 1])){
       flush();
       const head = cells(lines[i]), body = [];
