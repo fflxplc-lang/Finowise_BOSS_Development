@@ -62,7 +62,7 @@ suite(async t => {
       const p = id => maPlatforms().find(x => x.id === id);
       const head = (id, k, n, layout) => maTemplateBook(p(id), k, {layout, asOn: '2026-10-30'}).sheets[0].rows.slice(0, n).map(x => x.filter(Boolean).join(' | '));
       return {fw: head('mf-finowise', 'aum', 4), njaum: head('mf-nj', 'aum', 3), njsip: head('mf-nj', 'sip', 1), ar: head('mf-anand-rathi', 'aum', 1),
-        omni: head('pms-omni-science', 'aum', 6), folio: head('mf-nj', 'aum', 1, 'nj_folio')};
+        omni: head('pms-omni-science', 'aum', 14), folio: head('mf-nj', 'aum', 1, 'nj_folio')};
     });
     const want = [
       [r.fw.slice(0, 3).join(' / '), 'Finowise Freedom LLP / Investor Wise AUM Report (Oct-2026) / Report Date: 30-10-2026'],
@@ -70,8 +70,8 @@ suite(async t => {
       [r.njaum.join(' / '), 'Investor Wise AUM Report ( As On 30-10-2026 ) / Sr. No. | Partner/Employee | Group | Investor | AUM(₹) / EQUITY | DEBT | HYBRID | PHYSICAL ASSETS | OTHERS | TOTAL'],
       [r.njsip[0], 'Live SIP Detail Report |  As on 30-10-2026'],
       [r.ar[0].split(' | ').slice(0, 3).join(' | '), 'Since inception to 30-10-2026 | Strategy Set by the client while onboarding | Equity MF'],
-      [r.omni[0] + ' / ' + r.omni[3], 'Fund Activity Report\nFor the period 30-10-2026 To 30-10-2026 / Capital IN | Capital Out | AUM'],
-      [r.omni[5].split(' | ').slice(0, 6).join(' | '), 'OFINCode | PMS | Cash | Stock | Total | Cash'],
+      [r.omni[0].split('\n').slice(0, 2).concat(r.omni[0].split('\n').slice(-2)).join(' / '), 'Omniscience Investment Adviser / Sample Client One / Detailed Portfolio Report / As on  30-Oct-2026'],
+      [r.omni[13].split(' | ').slice(0, 6).join(' | '), 'Asset Class | Item Description | ISIN | Quantity | Unit Cost | Total Cost'],
       [r.folio[0], 'Folio Detail Report( As on30-10-2026)'],
     ];
     const off = want.filter(([got, w]) => got !== w);

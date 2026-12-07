@@ -25,6 +25,10 @@ suite(async t => {
       DB.team.push(m); await save('team');
       const key = d => hrDateKey(d);
       const at = (base, n) => { const d = new Date(base + 'T00:00:00'); d.setDate(d.getDate() + n); return key(d); };
+      /* Every span this suite files runs up to ~6 weeks ahead. In December that crosses into January, which
+         is charged to next year's balance, and the year's totals stop adding up (03-12-2026). The page is
+         told it is 1 June of this year, so all of it sits inside one leave year — the year the balances show. */
+      if(Number(hrToday().slice(5, 7)) >= 11){ const fake = hrToday().slice(0, 4) + '-06-01'; window.hrToday = () => fake; }
       const today = hrToday();
       // the Monday at least a week ahead, all inside this year where possible
       let mon = at(today, 7); while(new Date(mon + 'T00:00:00').getDay() !== 1) mon = at(mon, 1);
@@ -145,10 +149,20 @@ suite(async t => {
 
   await t.step('asking for more paid days than are free is refused, and says Unpaid is the way', async () => {
     const r = await t.eval(async (o)=>{
+      /* More working days than the year has free — inside ONE year. A range that crosses
+         into January is charged to next year's fresh balance (rightly), which is what made
+         this step fail every late November. */
+      let from = o.from;
+      if(from.slice(5) > '12-10') from = (Number(from.slice(0, 4)) + 1) + '-01-12';
+      const y = from.slice(0, 4);
+      const free = hrLeaveBalances(o.me, y).paidFree;
+      let to = from;
+      const step = d => { const x = new Date(d + 'T00:00:00'); x.setDate(x.getDate() + 1); return hrDateKey(x); };
+      while(hrLeaveChargeDays({userId: o.me, from, to, type: 'Casual Leave'}, y) <= free && step(to).slice(0, 4) === y) to = step(to);
       const before = DB.hrLeave.length;
-      const x = await zzApply({who: o.me, from: o.from, to: o.to, cat: 'Paid'});   // 9 working days
-      return {wrote: DB.hrLeave.length - before, id: x.id};
-    }, Object.assign({}, ids, {from: plus(ids.mon, 28), to: plus(ids.mon, 38)}));
+      const x = await zzApply({who: o.me, from, to, cat: 'Paid'});
+      return {wrote: DB.hrLeave.length - before, id: x.id, from, to, free};
+    }, Object.assign({}, ids, {from: plus(ids.mon, 28)}));
     const said = t.dialogs.filter(d=>/Paid Leave for/.test(d)).pop() || '';
     if(r.wrote || r.id) throw new Error('it was filed');
     if(!/Unpaid/.test(said)) throw new Error('no refusal naming Unpaid: ' + said);

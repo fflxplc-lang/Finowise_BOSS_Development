@@ -49,26 +49,40 @@ suite(async t => {
       return {total: a.total, kyc, nom, cards: document.querySelectorAll('#content svg[role=img], main svg[role=img]').length,
         heading: document.body.innerText.includes('KYC Status') && document.body.innerText.includes('Risk Profile')};
     });
+    /* RIA AI's groupings (RIA_SEGMENTS.kyc): a blank status is grouped by what the record shows, not "Not recorded". */
     const k = Object.fromEntries(r.kyc.map(x=>[x.label, x.count]));
-    /* A blank status is grouped by what the record shows, never "Not recorded". */
-    if(k['KYC validated'] < 2 || k['On hold / rejected — physical KYC needed'] < 1 || !k['PAN & KYC missing — fresh eKYC needed'] || k['Not recorded'])
-      throw new Error(JSON.stringify(r.kyc));
+    if(!(k['KYC validated'] >= 2) || !(k['On hold / rejected — physical KYC needed'] >= 1) || !k['PAN & KYC missing — fresh eKYC needed']) throw new Error(JSON.stringify(r.kyc));
+    if(r.kyc.some(x=>x.label === 'Not recorded')) throw new Error('a blank KYC status is shown as Not recorded: ' + JSON.stringify(r.kyc));
     if(!r.nom.find(x=>x.label==='Nominee registered')) throw new Error(JSON.stringify(r.nom));
     if(!r.heading || r.cards < 4) throw new Error('page: ' + r.cards + ' charts drawn');
     return r.total + ' clients, ' + r.cards + ' charts drawn';
   });
-  await t.step('blank mandate, risk and tax statuses are grouped by what the record shows', async () => {
-    const r = await t.eval(() => {
-      const c = {id: uid('CMS'), cmsName:'An Huf', createdAt: new Date().toISOString(), assignedTo: me().id, branch:'Pune', pan:'ABCHF1234K'};
-      initState('CMS', c); DB.clients.push(c);
-      DB.platformHoldings.push({id: uid('PFH'), clientId: c.id, schemeName:'Parag Parikh Flexi Cap Reg Gr', invested: 100000, current: 150000});
-      const a = analyticsCharts('clients'), rows = id => Object.fromEntries((a.charts.find(x=>x.id===id) || {rows:[]}).rows.map(x=>[x.label, x.count]));
-      return {tax: rows('tax'), mandate: rows('mandate'), risk: rows('risk'), sip: rows('sip')};
+  await t.step('clicking a bar opens that group\'s analysis: clients, total AUM, monthly SIP, AUM by category / platform / RM, the clients', async () => {
+    const r = await t.eval(async () => {
+      const now = new Date().toISOString();
+      const mk = (name, cur, prod, plat) => { const c = {id: uid('CMS'), cmsName: name, createdAt: now, assignedTo: me().id, rmName: me().id, branch: 'Pune', clientCategory: 'ZZCharlie'}; initState('CMS', c); DB.clients.push(c);
+        DB.platformHoldings.push({id: uid('PHD'), clientId: c.id, platform: plat, product: prod, report: 'AUM', invested: cur * 0.8, current: cur, source: 'zz'}); return c; };
+      const a = mk('ZZ Drill One', 100000, 'MF', 'NJ'), b = mk('ZZ Drill Two', 50000, 'Stocks', 'Motilal Oswal');
+      DB.platformSips.push({id: uid('PSP'), clientId: a.id, platform: 'NJ', product: 'MF', amount: 5000, monthlyAmount: 5000, status: 'Active', source: 'zz'});
+      setAnalyticsSource('clients'); navigate('analytics'); await new Promise(z=>setTimeout(z, 300));
+      const bar = document.querySelector('g.an-bar[data-bar="ZZCharlie"]');
+      if(!bar) return {bar: false};
+      bar.dispatchEvent(new MouseEvent('click', {bubbles: true})); await new Promise(z=>setTimeout(z, 150));
+      const box = document.getElementById('anDrill');
+      const txt = box ? box.textContent.replace(/\s+/g, ' ') : '';
+      const out = {bar: true, title: (document.querySelector('#modalBody .modal-head h3') || {}).textContent, txt, rows: box ? box.querySelectorAll('#anDrillTable tbody tr').length : 0,
+        firstRow: box ? (box.querySelector('#anDrillTable tbody tr') || {}).textContent : ''};
+      closeModal();
+      return out;
     });
-    if(!r.tax['HUF (from PAN)'] || !r.mandate['AUM client — mandate registration needed'] || !r.risk['Aggressive (from holdings)'] || !r.sip['AUM, no active SIP'])
-      throw new Error(JSON.stringify(r));
-    return 'tax: HUF (from PAN) · mandate: AUM client — registration needed · risk: Aggressive (from holdings) · SIP: AUM, no active SIP';
+    if(!r.bar) throw new Error('no clickable ZZCharlie bar');
+    if(!/Client Category — ZZCharlie/.test(r.title)) throw new Error('title ' + r.title);
+    for(const want of ['Total AUM', '₹1,50,000', 'Total monthly SIP', '₹5,000', 'AUM by category of investment', 'AUM by platform', 'NJ', 'Motilal Oswal', 'AUM by relationship manager'])
+      if(r.txt.indexOf(want) < 0) throw new Error('missing "' + want + '" in ' + r.txt.slice(0, 400));
+    if(r.rows !== 2 || !/ZZ Drill One/.test(r.firstRow)) throw new Error('clients ' + r.rows + ' ' + r.firstRow);
+    return '2 clients, AUM ₹1,50,000, SIP ₹5,000, split by category, platform and RM; biggest first';
   });
+
   await t.step('the leads tab charts leads', async () => {
     const r = await t.eval(() => { setAnalyticsSource('leads'); return analyticsCharts('leads').charts.find(c=>c.id==='source').rows; });
     if(!r.find(x=>x.label==='Referral' && x.count>=2)) throw new Error(JSON.stringify(r));
@@ -77,7 +91,6 @@ suite(async t => {
   });
   await t.step('a pick-list with data gets a chart of its own', async () => {
     const r = await t.eval(() => {
-      /* The fields a named chart already covers (State, Occupation… have charts of their own). */
       const f = CMS_FIELDS_FLAT.find(f=>f.t==='select' && !['kycStatus','riskProfile','mandateStatus','taxStatus','clientCategory','branch','accountActivated','salutation','gender','occupation','mailingState','mailingCity'].includes(f.k));
       DB.clients.filter(c=>/^An /.test(c.cmsName)).forEach((c,i)=>{ c[f.k] = f.opts ? f.opts[i % 2] : ('V'+(i%2)); });
       const a = analyticsCharts('clients');

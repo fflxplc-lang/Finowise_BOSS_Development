@@ -136,8 +136,10 @@ async function login(base) {
   const r = await fetch(base + '/login', { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ email: signIn.EMAIL, password: signIn.PASSWORD }).toString() });
   const cookie = (r.headers.getSetCookie() || []).map((c) => c.split(';')[0]).find((c) => /^finowise_session=/.test(c));
+  const gate = (await (await fetch(base + '/api/health')).json()).gate || '';
   const call = async (method, p, body) => {
-    const res = await fetch(base + p, { method, headers: Object.assign({ Cookie: cookie }, body ? { 'Content-Type': 'application/json' } : {}), body: body ? JSON.stringify(body) : undefined });
+    const extra = method === 'PUT' && /^\/api\/storage\//.test(p) ? { 'X-CRM-Build': gate, 'X-CRM-Stamped': '1', 'X-CRM-Replace': '1' } : {};
+    const res = await fetch(base + p, { method, headers: Object.assign({ Cookie: cookie }, extra, body ? { 'Content-Type': 'application/json' } : {}), body: body ? JSON.stringify(body) : undefined });
     const text = await res.text(); let json = null; try { json = JSON.parse(text); } catch (e) { /* not json */ }
     if (p === '/api/ai/chat') everyText.push(text);
     return { status: res.status, json, text };
@@ -876,14 +878,14 @@ const timed = async (fn) => { const t0 = Date.now(); const r = await fn(); retur
         const names = a.table ? a.table.rows.map((r) => r[0]) : [];
         const want = deskClients.filter((c) => /varanasi/i.test(c.branch || '')).length;          // "Varanasi" and "Varanasi Branch"
         if (!a.table || a.table.rows.length !== want || names.slice(0, 3).join() !== 'ZZ Varanasi One,ZZ Ravi Kumar,ZZ Varanasi Two' || !a.table.cols.includes('Age group')
-          || !a.table.rows.slice(3).every((r) => r[4] === 'DOB not on file') || !a.table.rows.some((r) => r[6] === 'Varanasi') || !a.table.rows.some((r) => r[6] === 'Varanasi Branch')
+          || !a.table.rows.slice(3).every((r) => r[4] === 'DOB not on file') || !a.table.rows.some((r) => r[6] === 'Varanasi') || a.table.rows.some((r) => r[6] === 'Varanasi Branch')   /* this repo files "Varanasi Branch" as "Varanasi" (B2C 18) */
           || !a.charts.some((c) => /^donut:Age group/.test(c)) || !a.charts.some((c) => /^hbar:Birth month/.test(c)) || seen.length !== n) throw new Error(JSON.stringify(a));
         const dl = pg3.waitForEvent('download', { timeout: 10000 });
         await click('#aiTurns .ria-act', '⬇ Download Excel');
         const f = fs.readFileSync(await (await dl).path());
         const read = await pg3.evaluate(() => aiReadSource('clients', { where: [{ col: 'branch', op: 'eq', value: 'Varanasi' }], cols: ['name', 'branch', 'dob', 'ageGroup', 'birthMonth'] }));
         if (f.slice(0, 2).toString() !== 'PK' || read.total !== want) throw new Error('excel ' + f.slice(0, 2) + ' / read ' + read.total);
-        return want + ' clients ("Varanasi" + "Varanasi Branch"), birthday order: ' + names.slice(0, 3).join(', ') + ', then no DOB; Excel ' + f.length + ' bytes; aiReadSource branch = "Varanasi" → ' + read.total;
+        return want + ' clients (sent as "Varanasi" and "Varanasi Branch", filed as Varanasi), birthday order: ' + names.slice(0, 3).join(', ') + ', then no DOB; Excel ' + f.length + ' bytes; aiReadSource branch = "Varanasi" → ' + read.total;
       });
 
       await step('the same list the guided way: Statements & Reports → Branch-wise Client / DOB Report → 5. Branch / RM → the Varanasi chip', async () => {
@@ -892,8 +894,10 @@ const timed = async (fn) => { const t0 = Date.now(); const r = await fn(); retur
         await click('#aiTurns .ria-sub', 'Branch-wise Client / DOB Report');
         await click('#aiTurns .ria-sub', '5. Branch / RM Name');
         const chips = await lastBot();
-        if (!chips.ui || !chips.ui.items.some((x) => /^Varanasi Branch \(3\)$/.test(x))) throw new Error(JSON.stringify(chips));
-        await click('#aiTurns .ria-sub', 'Varanasi Branch (3)');
+        /* one Varanasi chip: "Varanasi Branch" is filed as "Varanasi" here (B2C 18) */
+        const vn = deskClients.filter((c) => /varanasi/i.test(c.branch || '')).length;
+        if (!chips.ui || !chips.ui.items.some((x) => x === 'Varanasi (' + vn + ')') || chips.ui.items.some((x) => /^Varanasi Branch/.test(x))) throw new Error(JSON.stringify(chips));
+        await click('#aiTurns .ria-sub', 'Varanasi (' + vn + ')');
         const a = await lastBot();
         const want = deskClients.filter((c) => /varanasi/i.test(c.branch || '')).length;
         if (!a.table || a.table.rows.length !== want || !a.actions.includes('DOB & Age List') || !a.actions.includes('⬇ Download Excel')) throw new Error(JSON.stringify(a).slice(0, 400));
@@ -1010,7 +1014,7 @@ const timed = async (fn) => { const t0 = Date.now(); const r = await fn(); retur
         await click('#aiTurns .ria-tile', 'Statements & Reports');
         await click('#aiTurns .ria-sub', 'Branch-wise Client / DOB Report');
         await click('#aiTurns .ria-sub', '5. Branch / RM Name');
-        await click('#aiTurns .ria-sub', 'Varanasi Branch (');
+        await click('#aiTurns .ria-sub', 'Varanasi (');
         await click('#aiTurns .ria-act', 'Date-wise (created date)');
         const a = await lastBot();
         if (!isSlice(a) || a.table.rows.length !== varanasi.length || a.table.rows[0][0] !== 'ZZ Varanasi One' || !/Date-wise clients/.test(a.text)) throw new Error(JSON.stringify(a).slice(0, 400));

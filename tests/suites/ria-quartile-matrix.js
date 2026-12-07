@@ -100,7 +100,7 @@ suite(async t => {
 
   await t.step('4. the review sheet: cards without a suggestion show the sheet’s; "Fill RIA suggestions" saves them and fills nothing twice', async () => {
     const r = await t.eval(async (id) => {
-      ReviewReport.open(id);
+      ReviewReport.open(id, 'individual');
       for(let i = 0; i < 60; i++){ await new Promise(r => setTimeout(r, 250)); if(document.querySelectorAll('#xlTabs .xl-tab').length) break; }
       const tab = [...document.querySelectorAll('#xlTabs .xl-tab')].find(x => /Detailed Portfolio/i.test(x.textContent));
       if(!tab) return {err: 'no Detailed Portfolio: ' + ((document.getElementById('rrOverlay') || {}).innerText || '').slice(0, 300)};

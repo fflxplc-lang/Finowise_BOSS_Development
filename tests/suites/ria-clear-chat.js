@@ -84,7 +84,7 @@ suite(async t => {
 
   await t.step('setup: four synthetic clients and the stand-in model', async () => {
     const r = await t.eval(async ({port, clients}) => {
-      const put = await fetch('/api/storage/clients', {method:'PUT', headers:Object.assign({'Content-Type':'application/json'}, apiHeaders()), body: JSON.stringify({value: JSON.stringify(clients)})});
+      const put = await fetch('/api/storage/clients', {method:'PUT', headers:Object.assign({'Content-Type':'application/json'}, apiHeaders(), {'X-CRM-Replace':'1'}), body: JSON.stringify({value: JSON.stringify(clients)})});
       await fetch('/api/connections/bossai', {method:'PUT', headers:Object.assign({'Content-Type':'application/json'}, apiHeaders()),
         body: JSON.stringify({enabled:true, config:{baseUrl:'http://127.0.0.1:'+port+'/v1', model:'mock-model'}})});
       const test = await (await fetch('/api/connections/bossai/test', {method:'POST', headers: apiHeaders()})).json();
@@ -93,8 +93,8 @@ suite(async t => {
       {id:'PFH-CC-B', clientId:'CMS-CC-B', schemeName:'ZZ Large Cap', invested:1500000, current:2000000},
       {id:'PFH-CC-N1', clientId:'CMS-CC-N1', schemeName:'ZZ Liquid', invested:500000, current:500000}];
     const S = [{id:'PFS-CC-A', clientId:'CMS-CC-A', schemeName:'ZZ Flexi Cap', monthlyAmount:10000}, {id:'PFS-CC-N1', clientId:'CMS-CC-N1', schemeName:'ZZ Liquid', monthlyAmount:2000}];
-    const h = await fetch('/api/storage/platformHoldings', {method:'PUT', headers:Object.assign({'Content-Type':'application/json'}, apiHeaders()), body: JSON.stringify({value: JSON.stringify(H)})});
-    const sp = await fetch('/api/storage/platformSips', {method:'PUT', headers:Object.assign({'Content-Type':'application/json'}, apiHeaders()), body: JSON.stringify({value: JSON.stringify(S)})});
+    const h = await fetch('/api/storage/platformHoldings', {method:'PUT', headers:Object.assign({'Content-Type':'application/json'}, apiHeaders(), {'X-CRM-Replace':'1'}), body: JSON.stringify({value: JSON.stringify(H)})});
+    const sp = await fetch('/api/storage/platformSips', {method:'PUT', headers:Object.assign({'Content-Type':'application/json'}, apiHeaders(), {'X-CRM-Replace':'1'}), body: JSON.stringify({value: JSON.stringify(S)})});
     return {put: put.status === 200 && h.status === 200 && sp.status === 200 ? 200 : [put.status, h.status, sp.status], test};
     }, {port: MOCK_PORT, clients: CLIENTS});
     if(r.put !== 200 || (!r.test.ok && !/Connected/.test(JSON.stringify(r.test)))) throw new Error(JSON.stringify(r));

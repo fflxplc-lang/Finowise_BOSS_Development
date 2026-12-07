@@ -60,7 +60,7 @@ suite(async t => {
 
   await t.step('setup: one existing client and the stand-in model', async () => {
     const r = await t.eval(async (port) => {
-      const put = await fetch('/api/storage/clients', {method:'PUT', headers:Object.assign({'Content-Type':'application/json'}, apiHeaders()),
+      const put = await fetch('/api/storage/clients', {method:'PUT', headers:Object.assign({'Content-Type':'application/json'}, apiHeaders(), {'X-CRM-Replace':'1'}),
         body: JSON.stringify({value: JSON.stringify([{id:'CMS-OB-EX', cmsName:'ZZ Existing Investor', mobile:'9800000555', pan:'ABCPE9999E', branch:'Pune'}])})});
       await fetch('/api/connections/bossai', {method:'PUT', headers:Object.assign({'Content-Type':'application/json'}, apiHeaders()),
         body: JSON.stringify({enabled:true, config:{baseUrl:'http://127.0.0.1:'+port+'/v1', model:'mock-model'}})});
@@ -72,14 +72,14 @@ suite(async t => {
     return 'model connected; branches: ' + (await t.eval(() => (DB.config.branches || []).join(', ')));
   });
 
-  await t.step('1. the spec’s example → a draft in the form’s own fields; Family or Individual and Product Category still needed; no model call', async () => {
+  await t.step('1. the spec’s example → a draft in the form’s own fields; Product Category still needed (Family or Individual is optional); no model call', async () => {
     await fresh();
     const n = seen.length;
     await ask(SPEC);
     const a = await last();
     const want = {'Client name':'Rahul Ramesh Sharma', 'Mobile':'9820123456', 'PAN':'ABCPS1234F', 'Email':'rahul@gmail.com', 'Branch':'Mumbai', 'Bank':'HDFC Bank', 'A/c no.':'501004321098', 'IFSC':'HDFC0000123'};
     const got = Object.fromEntries(a.rows); const wrong = Object.keys(want).filter(k => got[k] !== want[k]);
-    if(!a.onboard || !a.private || wrong.length || !/^14 Jul 1992/.test(got['Date of birth'] || '') || !/Still needed before saving: \*\*Family or Individual, Product Category\*\*/.test(a.text)
+    if(!a.onboard || !a.private || wrong.length || !/^14 Jul 1992/.test(got['Date of birth'] || '') || !/Still needed before saving: \*\*Product Category\*\*/.test(a.text)
       || !a.actions.includes('📝 Open Pre-filled Form in CMS') || !a.actions.includes('💾 Direct Save to CMS') || seen.length !== n)
       throw new Error(JSON.stringify({wrong: wrong.map(k => k + '=' + got[k]), a, calls: seen.length - n}).slice(0, 900));
     const draft = await t.eval(() => { const x = ai.turns[ai.turns.length - 1]; return x.actions.find(a => a.act.t === 'onboard').act.draft; });

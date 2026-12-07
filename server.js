@@ -83,10 +83,26 @@ const USER_COLUMNS = {
   last_login_at: "ALTER TABLE users ADD COLUMN last_login_at TEXT",
   // Two-step sign-in: after the password, a code emailed to this address.
   two_factor: "ALTER TABLE users ADD COLUMN two_factor INTEGER NOT NULL DEFAULT 0",
+  // Password management. When the person last set a password of their own;
+  // whether the one they have was issued (by account creation, a reset or a
+  // temporary password) and must be replaced at their next sign-in; and a
+  // pending reset link — only its hash, and when it stops working.
+  password_set_at: "ALTER TABLE users ADD COLUMN password_set_at TEXT",
+  must_change: "ALTER TABLE users ADD COLUMN must_change INTEGER NOT NULL DEFAULT 0",
+  reset_hash: "ALTER TABLE users ADD COLUMN reset_hash TEXT",
+  reset_expires: "ALTER TABLE users ADD COLUMN reset_expires INTEGER",
+  reset_requested_at: "ALTER TABLE users ADD COLUMN reset_requested_at TEXT",
 };
 for (const [column, ddl] of Object.entries(USER_COLUMNS)) {
   if (!usersDb.prepare("SELECT 1 FROM pragma_table_info('users') WHERE name = ?").get(column)) usersDb.exec(ddl);
 }
+/* No password is kept readable, by anyone. An issued password used to wait
+   here in plain text until the person signed in, so an admin could read it
+   off their profile; it is the one thing the firm asked never to happen. A
+   password still waiting is dropped (the hash it was made from stays, so it
+   still signs them in) and the account is marked to choose its own at the
+   next sign-in. */
+usersDb.exec("UPDATE users SET must_change = 1, issued_password = NULL WHERE issued_password IS NOT NULL");
 const findUserByEmail = usersDb.prepare('SELECT * FROM users WHERE email = ?');
 const findUserById = usersDb.prepare('SELECT * FROM users WHERE id = ?');
 const findUserByMember = usersDb.prepare('SELECT * FROM users WHERE member_id = ?');
@@ -101,6 +117,29 @@ const insertMemberUser = usersDb.prepare(
 const updateUserAccount = usersDb.prepare(
   'UPDATE users SET email = ?, role = ?, member_id = ?, crm_role = ?, active = ? WHERE id = ?');
 const updateUserPassword = usersDb.prepare('UPDATE users SET password_hash = ?, issued_password = ? WHERE id = ?');
+/* An issued password (a new account, a temporary one) is hashed like any
+   other and never kept readable; the person must replace it when they sign in. */
+const setIssuedPassword = usersDb.prepare('UPDATE users SET password_hash = ?, issued_password = NULL, must_change = 1, reset_hash = NULL, reset_expires = NULL WHERE id = ?');
+const setOwnPassword = usersDb.prepare("UPDATE users SET password_hash = ?, issued_password = NULL, must_change = 0, password_set_at = datetime('now'), reset_hash = NULL, reset_expires = NULL WHERE id = ?");
+const setResetToken = usersDb.prepare("UPDATE users SET reset_hash = ?, reset_expires = ?, reset_requested_at = datetime('now') WHERE id = ?");
+const findUserByReset = usersDb.prepare('SELECT * FROM users WHERE reset_hash = ?');
+const RESET_TTL_MS = 24 * 60 * 60 * 1000;
+/* What a password has to be: long enough, and not one kind of character. The
+   browser says the same thing as it is typed; this is the rule that counts. */
+function passwordProblem(p) {
+  p = String(p || '');
+  if (p.length < 8) return 'A password needs at least 8 characters.';
+  if (p.length > 128) return 'A password can be at most 128 characters.';
+  if (!/[a-z]/.test(p) || !/[A-Z]/.test(p)) return 'A password needs both capital and small letters.';
+  if (!/[0-9]/.test(p)) return 'A password needs at least one number.';
+  if (!/[^A-Za-z0-9]/.test(p)) return 'A password needs at least one symbol, such as ! @ # or $.';
+  return null;
+}
+function resetHash(token) { return crypto.createHash('sha256').update(String(token || '')).digest('hex'); }
+function originOf(req) {
+  const proto = req.get('x-forwarded-proto') || req.protocol || 'https';
+  return proto.split(',')[0].trim() + '://' + req.get('host');
+}
 const noteUserLogin = usersDb.prepare("UPDATE users SET last_login_at = datetime('now'), issued_password = NULL WHERE id = ?");
 const deleteUserById = usersDb.prepare('DELETE FROM users WHERE id = ?');
 const setUserTwoFactor = usersDb.prepare('UPDATE users SET two_factor = ? WHERE id = ?');
@@ -122,7 +161,11 @@ function accountJson(u) {
   return {
     id: u.id, email: u.email, role: u.role, crmRole: u.crm_role || '', memberId: u.member_id || '',
     active: u.active === undefined ? 1 : u.active, createdAt: u.created_at, lastLoginAt: u.last_login_at || null,
-    issuedPassword: u.issued_password || null,
+    // Where the person is with their password — never the password itself.
+    mustChange: !!u.must_change, passwordSetAt: u.password_set_at || null,
+    resetRequestedAt: u.reset_requested_at || null,
+    resetPending: !!(u.reset_hash && u.reset_expires && u.reset_expires > Date.now()),
+    twoFactor: !!u.two_factor,
   };
 }
 
@@ -150,6 +193,9 @@ if (fs.existsSync(DB_FILE)) {
   try { store = JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); }
   catch (e) { console.error('Could not parse existing data.json — starting from an empty store. Original error:', e.message); }
 }
+/* Client links on file get their id (made from their token) once; nothing else
+   about them changes. See linkIds (19-11-2026). */
+try { const l = store.docLinks ? JSON.parse(store.docLinks) : null; if (Array.isArray(l) && linkIds(l)) store.docLinks = JSON.stringify(l); } catch (e) {}
 let writePending = false, writeAgain = false;
 /* ---------------------------------------------------------------------
    LIVE UPDATES — one stream for the whole system
@@ -180,7 +226,7 @@ const liveStreams = new Set();
    nothing to say so. This is what /api/changes answers from. */
 const changeLog = [];
 const CHANGE_LOG_MAX = 300;
-let pendingKeys = new Set(), pendingOrigin = '', pendingTimer = null;
+let pendingKeys = new Set(), pendingOrigin = null, pendingTimer = null;
 function liveSend(res, event, payload) {
   try { res.write('event: ' + event + '\ndata: ' + JSON.stringify(payload) + '\n\n'); }
   catch (e) { /* a stream that has gone away is cleaned up by its own close handler */ }
@@ -189,12 +235,18 @@ function liveSend(res, event, payload) {
    they are coalesced into a single event rather than three. */
 function publishChange(keys, origin) {
   (keys || []).forEach((k) => k && pendingKeys.add(k));
-  if (origin) pendingOrigin = origin;
+  /* Writes batched together carry one origin only if they all came from the
+     same tab. A batch that mixes a tab's own save with a colleague's used to
+     carry the last writer's tab, and that tab then ignored the colleague's
+     change as its own: it never reached the screen, and the next save from
+     that tab was a step behind. Mixed, or unknown, means "not yours". */
+  if (pendingOrigin === null) pendingOrigin = origin || '';
+  else if (pendingOrigin !== (origin || '')) pendingOrigin = '';
   if (pendingTimer) return;
   pendingTimer = setTimeout(() => {
     pendingTimer = null;
     const changed = Array.from(pendingKeys); pendingKeys = new Set();
-    const origin2 = pendingOrigin; pendingOrigin = '';
+    const origin2 = pendingOrigin || ''; pendingOrigin = null;
     if (!changed.length) return;
     // The version moves whether or not anybody is listening: it is what a
     // browser coming back compares against to know it missed something.
@@ -207,15 +259,81 @@ function publishChange(keys, origin) {
   }, 40);
 }
 
+const storeHashCache = new Map();   // fingerprints of whole stores, for /api/storage-batch
+/* person|store -> {key, src, st, h}: the fingerprint of what this person was last sent of a store, with
+   the store text and access stamp it came from (access.readStamp). Same text, same stamp: same answer,
+   so an unchanged store is answered "same" without filtering it again (04-12-2026). */
+const readCache = new Map();
+/* WRITING data.json RE-ENCODES ONLY WHAT CHANGED (01-12-2026). Every save
+   used to run JSON.stringify over the whole store — 16 MB on a firm-sized
+   one, about a quarter of a second with the server unable to answer anybody,
+   for each save (measured with tests/perf; a save took 0.2–0.4 s). Each
+   store's piece of the file is kept, and made again only when that store's
+   value is no longer the same; the file written is byte for byte what
+   JSON.stringify(store) wrote. */
+const diskFrag = new Map();
+function storeFileParts() {
+  const parts = [];
+  const keys = Object.keys(store);
+  const live = new Set(keys);
+  for (const k of keys) {
+    const v = store[k];
+    if (v === undefined || typeof v === 'function' || typeof v === 'symbol') continue;   // as JSON.stringify leaves them out
+    let f = diskFrag.get(k);
+    if (!f || f.v !== v) { f = { v, t: JSON.stringify(k) + ':' + JSON.stringify(v) }; diskFrag.set(k, f); }
+    parts.push(f.t);
+  }
+  if (diskFrag.size > live.size) diskFrag.forEach((_, k) => { if (!live.has(k)) diskFrag.delete(k); });
+  return parts;
+}
+function storeFileText() { return '{' + storeFileParts().join(',') + '}'; }
+/* WRITTEN IN PIECES (04-12-2026). The file is 126 MB on the live server; joined into one string and turned
+   into bytes in one go, each save held the server for a few hundred milliseconds. The same bytes now go
+   out store by store, and between pieces the server answers whoever is waiting. The pieces are taken
+   when the write starts, so the file is the store as it was at that moment, whatever changes meanwhile
+   (that change writes the file again). */
+function writeStoreFile(file, done) {
+  const parts = storeFileParts();
+  let out;
+  try { out = fs.createWriteStream(file); } catch (e) { return done(e); }
+  let i = 0, finished = false;
+  const end = (err) => { if (finished) return; finished = true; done(err || null); };
+  out.on('error', (err) => { try { out.destroy(); } catch (e) { /* already gone */ } end(err); });
+  out.on('finish', () => end(null));
+  const pump = () => {
+    while (i < parts.length) {
+      const chunk = (i === 0 ? '{' : ',') + parts[i]; i++;
+      if (!out.write(chunk)) { out.once('drain', pump); return; }
+    }
+    out.end(parts.length ? '}' : '{}');
+  };
+  pump();
+}
+/* Fingerprints kept against a store's text are dropped when that store's text changes — only those
+   (04-12-2026). Emptying them all on every save made the next load re-fingerprint all 126 MB. */
+function forgetStaleFingerprints() {
+  storeHashCache.forEach((c, k) => { if (store[k] !== c.t) storeHashCache.delete(k); });
+  readCache.forEach((c, k) => { if (store[c.key] !== c.src) readCache.delete(k); });
+}
 function writeToDisk() {
+  forgetStaleFingerprints();
   if (writePending) { writeAgain = true; return; } // coalesce rapid back-to-back writes into one
   writePending = true;
   const tmpFile = DB_FILE + '.tmp';
-  fs.writeFile(tmpFile, JSON.stringify(store), (err) => {
-    writePending = false;
-    if (err) { console.error('Failed writing data.json:', err); return; }
+  /* The write is finished only once the new file has replaced the old: a
+     save arriving while the swap is still under way waits its turn, instead
+     of starting to rewrite the very file being swapped in (17-11-2026). */
+  writeStoreFile(tmpFile, (err) => {
+    if (err) {
+      console.error('Failed writing data.json:', err);
+      writePending = false;
+      writeAgain = false;
+      setTimeout(writeToDisk, 1000);   // a failed write is tried again, not left to the next save
+      return;
+    }
     fs.rename(tmpFile, DB_FILE, (err2) => { // atomic-ish swap: never leaves a half-written data.json on disk
       if (err2) console.error('Failed finalizing data.json:', err2);
+      writePending = false;
       if (writeAgain) { writeAgain = false; writeToDisk(); }
     });
   });
@@ -533,8 +651,10 @@ function usersPage({ error = null, added = null, removed = null, meId = null } =
             ${u.role === 'admin' ? '<span class="tag">admin</span>' : ''}</td>
           <td class="pw">${u.active === 0
             ? '<span class="muted">deactivated</span>'
-            : u.issued_password
-              ? '<code>' + esc(u.issued_password) + '</code>'
+            : u.must_change
+              ? '<span class="muted">must set a password at next sign-in</span>'
+              : u.password_set_at
+              ? '<span class="muted">set by them ' + esc(u.password_set_at) + '</span>'
               : u.last_login_at
                 ? '<span class="muted">used ' + esc(u.last_login_at) + '</span>'
                 : '<span class="muted">set by hand</span>'}</td>
@@ -553,6 +673,7 @@ function usersPage({ error = null, added = null, removed = null, meId = null } =
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex">
 <title>Users — BOSS</title>
+<link rel="icon" type="image/png" href="${DEFAULT_LOGO}">
 <style>
   :root{ --navy:#0F1B2D; --navy-2:#152541; --gold:#B9863E; --line:#E4E7EC;
          --text:#1B2233; --muted:#6B7280; --ok:#1E7F5C; --danger:#B3432B;
@@ -697,14 +818,19 @@ function safeNext(value) {
 
 // The CRM keeps its own company branding in the "config" key; reuse whatever
 // logo and name have been set there so the door matches the building.
+// The firm's mark, used on the sign-in page until a logo is uploaded in Setup.
+const DEFAULT_LOGO = 'data:image/png;base64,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';
+const PREVIOUS_SHIPPED_LOGO_SIG = 'iVBORw0KGgoAAAANSUhEUgAAAlgAAAH7CAYAAAAQBuEBAAEAAElEQVR42ux9d6BlVXX+t/Y+5bb3pjN0UBBwBCwggm3ECoLdIZbYFY0tlp8aEw0h1RSNUWMS';
+
 function branding() {
-  const fallback = { name: 'BOSS', tagline: 'Wealth Management', logo: null };
+  const fallback = { name: 'BOSS', tagline: 'Wealth Management', logo: DEFAULT_LOGO };
   try {
     const company = (JSON.parse(store.config || '{}').company) || {};
     return {
       name: company.name || fallback.name,
       tagline: company.tagline || fallback.tagline,
-      logo: company.logoDataUrl || company.logoUrl || null,
+      logo: (company.logoDataUrl && !company.logoDataUrl.includes(PREVIOUS_SHIPPED_LOGO_SIG) ? company.logoDataUrl : null)
+        || company.logoUrl || DEFAULT_LOGO,
     };
   } catch (e) { return fallback; }
 }
@@ -730,6 +856,7 @@ function loginPage({ error = null, next = '/', email = '' } = {}) {
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex">
 <title>Sign in — ${esc(b.name)}</title>
+<link rel="icon" href="${esc(b.logo || DEFAULT_LOGO)}">
 <style>
   :root{
     --navy:#0F1B2D; --navy-2:#152541; --gold:#B9863E; --gold-light:#E8D3AE;
@@ -801,13 +928,145 @@ function loginPage({ error = null, next = '/', email = '' } = {}) {
     </form>
     <div class="foot">Authorised access only</div>
   </div>
+  <script>/* Signed out: the data BOSS kept in this browser to open quickly goes too. */
+    try { indexedDB.deleteDatabase('boss-cache'); localStorage.removeItem('boss-cache-who'); } catch (e) {}</script>
 </body>
 </html>`;
 }
 
 app.get('/login', (req, res) => {
   if (isSignedIn(req)) return res.redirect(safeNext(req.query.next));
-  res.type('html').set('Cache-Control', 'no-store').send(loginPage({ next: safeNext(req.query.next) }));
+  const page = loginPage({ next: safeNext(req.query.next) });
+  const done = req.query.done === 'reset'
+    ? page.replace('<div class="rule"></div>', '<div class="rule"></div><p class="error" style="color:var(--ok,#047857);background:rgba(4,120,87,.08);border-color:rgba(4,120,87,.25)">Your password is set. Sign in with it.</p>')
+    : page;
+  res.type('html').set('Cache-Control', 'no-store').send(done);
+});
+
+/* ---------------------------------------------------------------------
+   PASSWORDS — CHOSEN BY THE PERSON, NEVER READABLE BY ANYBODY
+
+   Stored as a salted scrypt hash (hashPassword), which is what bcrypt is
+   for and needs nothing compiled at install time. Nobody, admin included,
+   can read one: an issued password is emailed once and must be replaced at
+   the next sign-in; an admin who needs somebody back in sends a reset link.
+   --------------------------------------------------------------------- */
+function passwordFormPage({ title, intro, action, hidden = {}, error = null, withCurrent = false }) {
+  const page = loginPage({});
+  const hiddenHtml = Object.entries(hidden).map(([k, v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`).join('');
+  const form = `<form class="card" method="POST" action="${esc(action)}" autocomplete="off">
+      ${hiddenHtml}
+      <div class="rule"></div>
+      <h2 style="margin:0 0 6px;font-size:18px">${esc(title)}</h2>
+      <p style="margin:0 0 14px;font-size:13px;opacity:.85">${esc(intro)}</p>
+      ${error ? `<p class="error">${esc(error)}</p>` : ''}
+      ${withCurrent ? `<label for="current">Current password</label>
+      <input id="current" name="current" type="password" autocomplete="current-password" required>` : ''}
+      <label for="password">New password</label>
+      <input id="password" name="password" type="password" autocomplete="new-password" required minlength="8">
+      <label for="confirm">Confirm new password</label>
+      <input id="confirm" name="confirm" type="password" autocomplete="new-password" required minlength="8">
+      <p style="margin:8px 0 0;font-size:12px;opacity:.75">At least 8 characters, with capital and small letters, a number and a symbol.</p>
+      <button type="submit">Set password</button>
+    </form>`;
+  return page.replace(/<form class="card"[\s\S]*?<\/form>/, form);
+}
+function checkNewPassword(body) {
+  const p = String((body || {}).password || ''), c = String((body || {}).confirm || '');
+  if (p !== c) return 'The two passwords do not match.';
+  return passwordProblem(p);
+}
+
+// After signing in with an issued password: choose your own.
+app.get('/set-password', (req, res) => {
+  const u = signedInUser(req);
+  if (!u) return res.redirect('/login');
+  res.type('html').set('Cache-Control', 'no-store').send(passwordFormPage({ title: 'Choose your password',
+    intro: 'You signed in with a password that was issued to you. Choose your own now — nobody else, admins included, will be able to see it.',
+    action: '/set-password', hidden: { next: safeNext(req.query.next) } }));
+});
+app.post('/set-password', (req, res) => {
+  const u = signedInUser(req);
+  if (!u) return res.redirect('/login');
+  const next = safeNext((req.body || {}).next);
+  res.set('Cache-Control', 'no-store');
+  const wrong = checkNewPassword(req.body);
+  if (wrong) return res.status(400).type('html').send(passwordFormPage({ title: 'Choose your password', error: wrong,
+    intro: 'You signed in with a password that was issued to you. Choose your own now.', action: '/set-password', hidden: { next } }));
+  if (passwordMatches(String(req.body.password), u.password_hash))
+    return res.status(400).type('html').send(passwordFormPage({ title: 'Choose your password', error: 'Choose a password different from the one you were issued.',
+      intro: 'You signed in with a password that was issued to you. Choose your own now.', action: '/set-password', hidden: { next } }));
+  setOwnPassword.run(hashPassword(String(req.body.password)), u.id);
+  res.redirect(next);
+});
+
+// From the profile: change it, knowing the current one.
+app.post('/api/me/password', checkApiKey, (req, res) => {
+  const u = signedInUser(req);
+  res.set('Cache-Control', 'no-store');
+  if (!u) return res.status(401).json({ ok: false, message: 'Sign in again first.' });
+  const ip = req.ip || 'unknown';
+  if (tooManyAttempts(ip)) return res.status(429).json({ ok: false, message: 'Too many attempts. Wait a few minutes and try again.' });
+  const body = req.body || {};
+  if (!u.must_change && !passwordMatches(String(body.current || ''), u.password_hash)) {
+    noteFailure(ip);
+    return res.status(400).json({ ok: false, message: 'Your current password is not right.' });
+  }
+  const wrong = checkNewPassword(body);
+  if (wrong) return res.status(400).json({ ok: false, message: wrong });
+  if (passwordMatches(String(body.password), u.password_hash)) return res.status(400).json({ ok: false, message: 'The new password is the same as the current one.' });
+  setOwnPassword.run(hashPassword(String(body.password)), u.id);
+  attempts.delete(ip);
+  res.json({ ok: true, account: accountJson(findUserById.get(u.id)) });
+});
+
+// An admin sends somebody a link to choose a new password. Only the link's
+// hash is kept, it works once, and it stops working after a day.
+app.post('/api/users/:memberId/reset', checkApiKey, requireApiAdmin, (req, res) => {
+  const user = findUserByMember.get(String(req.params.memberId || ''));
+  res.set('Cache-Control', 'no-store');
+  if (!user) return res.status(404).json({ ok: false, message: 'That team member has no sign-in account yet.' });
+  if (user.active === 0) return res.status(409).json({ ok: false, message: 'That account is deactivated.' });
+  const token = crypto.randomBytes(32).toString('base64url');
+  const link = originOf(req) + '/reset-password?token=' + encodeURIComponent(token);
+  const firm = branding().name;
+  sendMail({
+    to: user.email,
+    subject: 'Set a new password for ' + firm,
+    body: 'Hello,\n\nAn administrator has asked for you to set a new password for your ' + firm + ' account (' + user.email + ').\n\n'
+      + 'Choose it here — the link works once, within 24 hours:\n\n    ' + link
+      + '\n\nUntil you do, the password you have now still works. If you did not expect this, tell an administrator.',
+  }, null, (status, json) => {
+    if (!(status === 200 && json && json.ok))
+      return res.status(503).json({ ok: false, message: 'The link could not be emailed (' + ((json && json.message) || 'the mail server refused it')
+        + '). Check the email connector, or issue a temporary password instead.' });
+    setResetToken.run(resetHash(token), Date.now() + RESET_TTL_MS, user.id);
+    res.json({ ok: true, emailed: user.email, account: accountJson(findUserById.get(user.id)) });
+  });
+});
+
+function resetUserFor(token) {
+  if (!token) return null;
+  const u = findUserByReset.get(resetHash(token));
+  return u && u.reset_expires > Date.now() && u.active !== 0 ? u : null;
+}
+app.get('/reset-password', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const token = String(req.query.token || '');
+  if (!resetUserFor(token)) return res.status(410).type('html').send(loginPage({ error: 'That reset link has expired or has already been used. Ask an administrator for a new one.' }));
+  res.type('html').send(passwordFormPage({ title: 'Choose a new password', action: '/reset-password', hidden: { token },
+    intro: 'Choose the password you will sign in with. Nobody else, admins included, will be able to see it.' }));
+});
+app.post('/reset-password', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const token = String((req.body || {}).token || '');
+  const u = resetUserFor(token);
+  if (!u) return res.status(410).type('html').send(loginPage({ error: 'That reset link has expired or has already been used. Ask an administrator for a new one.' }));
+  const wrong = checkNewPassword(req.body);
+  if (wrong) return res.status(400).type('html').send(passwordFormPage({ title: 'Choose a new password', action: '/reset-password', hidden: { token }, error: wrong,
+    intro: 'Choose the password you will sign in with.' }));
+  setOwnPassword.run(hashPassword(String(req.body.password)), u.id);
+  res.redirect('/login?done=reset');
 });
 
 app.post('/login', (req, res) => {
@@ -867,6 +1126,9 @@ function completeSignIn(req, res, user, next) {
     maxAge: SESSION_MAX_AGE_MS,
     path: '/',
   });
+  // A password somebody else issued is replaced before anything else.
+  const fresh = findUserById.get(user.id);
+  if (fresh && fresh.must_change) return res.redirect('/set-password?next=' + encodeURIComponent(next));
   res.redirect(next);
 }
 
@@ -1047,11 +1309,13 @@ app.get('/logout',  (req, res) => { res.clearCookie(COOKIE, { path: '/' }); res.
 // itself, and the three endpoints it uses, are open; every one of them checks
 // the token and serves nothing beyond what that token names. /config.js is
 // open too, and simply hands out nothing when nobody is signed in.
-function isStaticCode(req) {
-  if (req.method !== 'GET' || req.path.startsWith('/api/') || req.path === '/config.js') return false;
-  if (!/^\/[\w\-\/.]+\.(js|css)$/.test(req.path) || req.path.indexOf('..') >= 0) return false;
-  const file = path.join(__dirname, 'public', req.path);
-  return file.startsWith(path.join(__dirname, 'public') + path.sep) && fs.existsSync(file);
+const PUBLIC_DIR = path.join(__dirname, 'public');
+function isPublicCodeFile(req) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return false;
+  if (!/\.(js|css)$/.test(req.path) || req.path.startsWith('/api/')) return false;
+  const file = path.resolve(PUBLIC_DIR, '.' + decodeURIComponent(req.path));
+  if (!file.startsWith(PUBLIC_DIR + path.sep)) return false;
+  try { return fs.statSync(file).isFile(); } catch (e) { return false; }
 }
 function isClientLinkRequest(req) {
   if (req.path.startsWith('/api/public/')) return true;
@@ -1060,17 +1324,46 @@ function isClientLinkRequest(req) {
   const token = req.query.doc || req.query.support;
   return !!(token && publicScope(String(token)));
 }
+/* WHAT IS LIVE, readable without signing in: one line written by the
+   server's auto-deployer (deploy/boss-finowise/autodeploy.sh) — "LIVE
+   <commit>", or "ROLLED BACK to <commit> — <commit> failed". It names a
+   commit and nothing else, so whoever pushed a deploy can see whether it
+   took. Read before the sign-in gate on purpose. */
+const DEPLOY_STATUS_FILE = process.env.CRM_DEPLOY_STATUS
+  || path.join(path.dirname(path.dirname(path.resolve(DB_FILE))), 'deploy-status.txt');
+app.get('/deploy-status.txt', (req, res) => {
+  res.type('text/plain').set('Cache-Control', 'no-store');
+  fs.readFile(DEPLOY_STATUS_FILE, 'utf8', (err, txt) => {
+    if (err) return res.send('no auto-deploy has run on this server yet\n');
+    res.send(String(txt).split('\n')[0].slice(0, 300) + '\n');
+  });
+});
+
+/* SIGNED IN WITH A PASSWORD SOMEBODY ELSE ISSUED: choose your own first.
+   Only the page that does that, signing out, and the code files are open
+   until then; any other page goes there, and the data says why it refuses. */
+const MUST_CHANGE_OPEN = new Set(['/set-password', '/logout', '/api/health', '/api/me/password', '/config.js', '/sw.js', '/deploy-status.txt']);
 app.use((req, res, next) => {
-  if (isSignedIn(req) || req.path === '/api/health') return next();
+  const u = signedInUser(req);
+  if (!u || !u.must_change || MUST_CHANGE_OPEN.has(req.path) || isPublicCodeFile(req)) return next();
+  if (req.path.startsWith('/api/')) return res.status(403).json({ error: 'Choose your own password first.', mustChangePassword: true });
+  res.redirect('/set-password?next=' + encodeURIComponent(req.originalUrl));
+});
+app.use((req, res, next) => {
+  if (isSignedIn(req) || req.path === '/api/health' || req.path === '/api/load-stats') return next();
+  // A reset link is for somebody who cannot sign in.
+  if (req.path === '/reset-password') return next();
   // The service worker script carries no data; a browser fetches it without
   // being asked to sign in again, and it is what shows a push.
   if (req.path === '/sw.js') return next();
+  // The app's own code — multi-asset.js, client-merge.js, the review report's
+  // script and stylesheet, the PDF and zip readers — is code, not data. A
+  // client opening the form link they were sent is not signed in, and when
+  // these answered with the sign-in page instead, the page that needs them
+  // stopped dead ("maLoadRows is not defined"). Scripts and stylesheets only,
+  // and only files that are really in public/.
+  if (isPublicCodeFile(req)) return next();
   if (isClientLinkRequest(req)) return next();
-  // The page's own scripts and styles (multi-asset.js, the PDF reader, the
-  // review report's code) are code, not data, and a client's form page loads
-  // them like any other — refused, they came back as the sign-in page and the
-  // form stopped with "maLoadRows is not defined".
-  if (isStaticCode(req)) return next();
   if (req.path.startsWith('/api/')) return res.status(401).json({ error: 'not signed in' });
   res.redirect('/login?next=' + encodeURIComponent(req.originalUrl));
 });
@@ -1320,11 +1613,147 @@ app.put('/api/ria/value-matrix', checkApiKey, (req, res) => {
   res.json({ ok: true, meta: sheet.meta });
 });
 
+/* Who may read and write which records: access.js. Every read of a record
+   store is narrowed to the rows the signed-in person may see, and every
+   write to what they may change — the page's rules, enforced here. */
+const access = require('./access').make({ storeText: (k) => store[k] });
+
+/* ---------------------------------------------------------------------
+   OPENING BOSS QUICKLY (18-11-2026)
+
+   A refresh read every store one after another — 120-odd requests, each
+   waiting for the one before, every byte uncompressed (nginx compresses
+   pages, not JSON). On an office connection that was 13 of the 15 seconds
+   it took to open. Two fixes, neither of which changes what anybody may see:
+
+   · /api/storage-batch reads many stores in one request, each through the
+     same access.filterRead as a single read;
+   · JSON and the page's scripts go compressed when the browser accepts it
+     (Node's own zlib: no new dependency, nothing compiled at install). */
+const zlib = require('zlib');
+function acceptsGzip(req) { return /\bgzip\b/.test(req.get('Accept-Encoding') || ''); }
+function sendJsonFast(req, res, obj, status) {
+  const body = Buffer.from(JSON.stringify(obj));
+  res.status(status || 200);
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Vary', 'Accept-Encoding');
+  if (body.length < 2048 || !acceptsGzip(req)) { res.setHeader('Content-Length', body.length); return res.end(body); }
+  zlib.gzip(body, { level: 1 }, (err, gz) => {
+    if (err) { res.setHeader('Content-Length', body.length); return res.end(body); }
+    res.setHeader('Content-Encoding', 'gzip'); res.setHeader('Content-Length', gz.length); res.end(gz);
+  });
+}
+
 // GET /api/storage/:key -> { key, value } | 404
 app.get('/api/storage/:key', checkApiKey, (req, res) => {
   const value = store[req.params.key];
   if (value === undefined) return res.status(404).json({ error: 'not found' });
-  res.json({ key: req.params.key, value });
+  const u = signedInUser(req);
+  sendJsonFast(req, res, { key: req.params.key, value: sdcRead(req.params.key, access.filterRead(u, req.params.key, value), u) });
+});
+/* The course library: only the courses this person has been given
+   (skill-center-server.js). Every other store passes through untouched. */
+function sdcRead(key, text, user) {
+  return key === 'sdcCourses' && typeof sdcServer !== 'undefined' && sdcServer ? sdcServer.filterCourses(text, user) : text;
+}
+/* POST /api/storage-batch {keys:[...]} -> { values: {key: text | null} }.
+   null is "no such store", what a single read answers 404 for. */
+/* Only what changed (18-11-2026): the browser keeps each store it read, with
+   a fingerprint of exactly what it was sent, and names those fingerprints in
+   `have`. A store whose fingerprint still matches what this person would be
+   sent now is answered "same" and not sent again; anything else is sent whole
+   with its new fingerprint. The comparison is against what the server holds
+   this moment, through the same access filter, so nothing stale is ever kept. */
+/* A store's fingerprint is remembered against the store itself (no copy is
+   held); a copy narrowed for one person is fingerprinted afresh — a few
+   milliseconds — rather than kept, so memory does not grow with the team.
+   (storeHashCache is declared beside writeToDisk, which empties it.) */
+function textHash(key, text) {
+  const whole = store[key] === text;
+  const c = whole ? storeHashCache.get(key) : null;
+  if (c && c.t === text) return c.h;
+  const h = crypto.createHash('sha1').update(text).digest('base64').slice(0, 27);
+  if (whole) storeHashCache.set(key, { t: text, h });
+  return h;
+}
+/* ONLY THE NEW ROWS (04-12-2026). Most of what changes between two loads is rows added at the end of a
+   list — the audit log above all (10 MB on the live server, sent whole on nearly every load because
+   somebody had done something). A browser names the length of the copy it holds (haveLen); when the
+   list it would be sent now is that copy with rows added after it — the same text up to its closing
+   bracket, then a comma — only what follows is sent ("tails"), with the new fingerprint, which the
+   browser checks before keeping the result. Anything else (a row changed or gone) is sent whole. */
+function appendedTail(text, heldHash, heldLen) {
+  const L = Number(heldLen);
+  if (!heldHash || !(L > 2) || text.length <= L || text.charCodeAt(0) !== 91 || text.charAt(L - 1) !== ',') return null;
+  const h = crypto.createHash('sha1').update(text.slice(0, L - 1)).update(']').digest('base64').slice(0, 27);
+  return h === heldHash ? text.slice(L - 1) : null;
+}
+app.post('/api/storage-batch', checkApiKey, (req, res) => {
+  const t0 = Date.now();
+  /* every store the page asks for (1,170 on the live server): the limit was 1,000, and the rest were
+     then read one request at a time (04-12-2026) */
+  const keys = Array.isArray(req.body && req.body.keys) ? req.body.keys.filter((k) => typeof k === 'string').slice(0, 20000) : null;
+  if (!keys) return res.status(400).json({ error: 'keys must be a list' });
+  const have = req.body && req.body.have && typeof req.body.have === 'object' ? req.body.have : {};
+  const haveLen = req.body && req.body.haveLen && typeof req.body.haveLen === 'object' ? req.body.haveLen : {};
+  const user = signedInUser(req), values = {}, hashes = {}, same = [], tails = {};
+  /* Whose copy this is, as an opaque tag: a browser that finds a different
+     person's tag on its cache wipes it. */
+  const who = user ? crypto.createHash('sha1').update('boss-cache:' + user.id).digest('hex').slice(0, 16) : '';
+  const uk = user ? String(user.id) : '-';
+  keys.forEach((k) => {
+    const v = store[k];
+    if (v === undefined) { values[k] = null; return; }
+    const st = access.readStamp(user, k);
+    const ck = uk + '|' + k, c = st === 'full' || st === 'plain' ? null : readCache.get(ck);
+    if (c && c.src === v && c.st === st && have[k] && have[k] === c.h) { same.push(k); return; }
+    const text = sdcRead(k, access.filterRead(user, k, v), user);
+    const h = textHash(k, text);
+    if (st !== 'full' && st !== 'plain') readCache.set(ck, { key: k, src: v, st, h });
+    if (have[k] && have[k] === h) { same.push(k); return; }
+    hashes[k] = h;
+    const tail = appendedTail(text, have[k], haveLen[k]);
+    if (tail !== null) tails[k] = tail; else values[k] = text;
+  });
+  sendJsonFast(req, res, { values, hashes, same, tails, who, ms: Date.now() - t0 });
+});
+
+/* HOW LONG OPENING TOOK, AS IT HAPPENED (18-11-2026). Each browser reports
+   its own load once — timings in milliseconds, bytes, and which stores were
+   largest by name — and the last 40 are kept in memory (gone at a restart).
+   No record, no person and no value is in it: only numbers and store names,
+   so it can be read without signing in, by whoever is looking into speed. */
+const loadReports = [];
+app.post('/api/load-report', checkApiKey, (req, res) => {
+  const b = req.body || {};
+  const num = (x) => (typeof x === 'number' && isFinite(x) ? Math.round(x) : null);
+  const r = { at: new Date().toISOString(), total: num(b.total), html: num(b.html), script: num(b.script), data: num(b.data),
+    drawn: num(b.drawn), boot: num(b.boot), batchMs: num(b.batchMs), serverMs: num(b.serverMs), bytesDown: num(b.bytesDown),
+    stores: num(b.stores), fromCache: num(b.fromCache), sent: num(b.sent), writes: num(b.writes), conn: String(b.conn || '').slice(0, 20),
+    biggest: Array.isArray(b.biggest) ? b.biggest.slice(0, 15).map((x) => [String(x[0]).slice(0, 60), num(x[1])]) : [],
+    slowSteps: Array.isArray(b.slowSteps) ? b.slowSteps.slice(0, 15).map((x) => [String(x[0]).slice(0, 60), num(x[1])]) : [] };
+  loadReports.push(r); if (loadReports.length > 40) loadReports.shift();
+  res.json({ ok: true });
+});
+/* The same merge, on demand, for an administrator (it also runs at every start). */
+app.post('/api/admin/merge-duplicate-reviews', checkApiKey, requireApiAdmin, (req, res) => {
+  const n = mergeDuplicateReviews();
+  if (n) writeToDisk();
+  res.set('Cache-Control', 'no-store').json({ ok: true, merged: n });
+});
+app.post('/api/admin/merge-branches', checkApiKey, requireApiAdmin, (req, res) => {
+  const n = mergeBranches();
+  if (n) writeToDisk();
+  res.set('Cache-Control', 'no-store').json({ ok: true, changed: n });
+});
+app.get('/api/load-stats', (req, res) => {
+  let bytes = 0; Object.keys(store).forEach((k) => { bytes += (store[k] || '').length; });
+  const big = Object.keys(store).map((k) => [k.replace(/^assetRows\..*/, 'assetRows.*'), (store[k] || '').length])
+    .reduce((m, [k, n]) => { m[k] = (m[k] || 0) + n; return m; }, {});
+  res.set('Cache-Control', 'no-store').json({ storeMB: +(bytes / 1e6).toFixed(1), stores: Object.keys(store).length,
+    largestMB: Object.entries(big).sort((a, b) => b[1] - a[1]).slice(0, 15).map(([k, n]) => [k, +(n / 1e6).toFixed(2)]),
+    loads: loadReports.slice().reverse() });
 });
 
 /* AN ATTENDANCE ROW IS WRITTEN ONCE AND NOT EDITED.
@@ -1365,6 +1794,51 @@ function attendanceOutMoved(a, b) {
   if (JSON.stringify(newH.slice(0, oldH.length)) !== JSON.stringify(oldH)) return false;
   const kept = newH[newH.length - 1] || {};
   return ATT_OUT.every((k) => JSON.stringify(kept[k] === undefined ? null : kept[k]) === JSON.stringify(a[k] === undefined ? null : a[k]));
+}
+/* LEARNING & GROWTH, SHARED AT PUNCH-OUT (04-12-2026).
+
+   Before the day's first punch-out each person says where they learned something (Client, Management,
+   Team, Self, Other), how much it moved them on (1–5 stars) and, if they like, what it was. It feeds KPIs
+   and appraisals, so it is held like attendance: a row is written once, by the person whose day it is,
+   one per person per day, and never edited or dropped afterwards (an empty array — Reset System — aside). */
+const LEARNING_SOURCES = ['Client', 'Management', 'Team', 'Self', 'Other'];
+const LEARNING_FIXED = ['userId', 'date', 'source', 'impact', 'remark', 'at'];
+function learningGuard(before, after, member) {
+  let old, next;
+  try { old = JSON.parse(before || '[]'); } catch (e) { old = []; }
+  try { next = JSON.parse(after); } catch (e) { return 'that is not valid JSON'; }
+  if (!Array.isArray(next)) return 'the learning shares must be a list';
+  if (!next.length) return null;                       // a full wipe (Reset System)
+  if (!Array.isArray(old)) old = [];
+  const byId = new Map(old.filter((r) => r && r.id).map((r) => [r.id, r]));
+  const days = new Map();
+  old.forEach((r) => { if (r && r.userId && r.date) days.set(r.userId + '|' + r.date, r.id); });
+  const seen = new Set();
+  for (const r of next) {
+    if (!r || !r.id) return 'a learning share has no id';
+    seen.add(r.id);
+    const was = byId.get(r.id);
+    if (was) {
+      for (const k of LEARNING_FIXED) {
+        if (JSON.stringify(was[k] === undefined ? null : was[k]) !== JSON.stringify(r[k] === undefined ? null : r[k]))
+          return 'a learning share is not changed once it is shared (' + r.id + ' tried to change ' + k + ')';
+      }
+      continue;
+    }
+    if (member && r.userId !== member.id) return 'a learning share can only be written by the person it belongs to';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(r.date || ''))) return 'a learning share needs the date it is for';
+    if (LEARNING_SOURCES.indexOf(r.source) < 0) return 'Pick where the learning came from: ' + LEARNING_SOURCES.join(', ') + '.';
+    if (!(Number.isInteger(r.impact) && r.impact >= 1 && r.impact <= 5)) return 'Rate the growth impact from 1 to 5 stars.';
+    if (r.remark !== undefined && r.remark !== null && (typeof r.remark !== 'string' || r.remark.length > 2000))
+      return 'The remark can be up to 2000 characters.';
+    /* 05-12-2026: the remark is mandatory on a new share (shares made before stay as they are). */
+    if (typeof r.remark !== 'string' || !r.remark.trim()) return 'Write what you learned — the remark is required.';
+    const day = r.userId + '|' + r.date;
+    if (days.has(day)) return 'The learning share for ' + r.date + ' has already been submitted — it is shared once a day.';
+    days.set(day, r.id);
+  }
+  for (const r of old) if (r && r.id && !seen.has(r.id)) return 'a learning share cannot be removed (' + r.id + ')';
+  return null;
 }
 function attendanceGuard(before, after) {
   let old;
@@ -1523,51 +1997,14 @@ function attendanceRulesGuard(before, after) {
 /* A service task's Due Date cannot be earlier than its Assigned Date. Only a
    task this write adds, or whose dates it changes, is judged: an old row
    with odd dates does not block somebody else's edit. */
-// Depth in the reporting tree (parentUserId), the same measure the page uses
-// for "your level and below". A ring counts as top level.
-function teamDepths(team) {
-  const by = {};
-  team.forEach((t) => { if (t && t.id) by[t.id] = t; });
-  const depth = {};
-  Object.keys(by).forEach((start) => {
-    if (depth[start] !== undefined) return;
-    const path = []; const walked = new Set();
-    let cur = start;
-    while (cur && by[cur] && !walked.has(cur) && depth[cur] === undefined) { walked.add(cur); path.push(cur); cur = by[cur].parentUserId; }
-    if (cur && walked.has(cur)) { path.forEach((id) => { depth[id] = 0; }); return; }
-    let d = (cur && depth[cur] !== undefined) ? depth[cur] : -1;
-    for (let i = path.length - 1; i >= 0; i--) depth[path[i]] = ++d;
-  });
-  return depth;
-}
-// May this member give work to that one? Administrators and people who
-// administer users may give it to anybody; everyone else to their own level
-// of the reporting tree or below, never upwards.
-function mayAssignTask(member, toId, team) {
-  if (!member || !toId || toId === member.id) return true;
-  const f = member.adminFlags || {};
-  if (member.role === 'Admin' || f.manageUsers || f.managePermissions) return true;
-  const d = teamDepths(team);
-  return (d[toId] === undefined ? 0 : d[toId]) >= (d[member.id] === undefined ? 0 : d[member.id]);
-}
+/* WHO A TASK MAY BE GIVEN TO (04-12-2026): anybody, whatever their position in the reporting line —
+   the firm asked for it. The "your own level or below" check (01-12-2026) is no longer held here. */
 function tasksGuard(before, after, member, fromForm, formRecord) {
   let old, next;
   try { old = JSON.parse(before || '[]'); next = JSON.parse(after); } catch (e) { return null; }
   if (!Array.isArray(next)) return null;
   const byId = new Map((Array.isArray(old) ? old : []).filter((r) => r && r.id).map((r) => [r.id, r]));
-  const team = storeList('team');
-  const today = bizNow().date;
-  for (const t of next) {
-    if (!t || t.deletedAt) continue;
-    const was = byId.get(t.id);
-    const assigning = fromForm && (!formRecord || t.id === formRecord || t.parentTaskId === formRecord);
-    if (assigning && member && t.assignTo && (!was || was.assignTo !== t.assignTo) && !mayAssignTask(member, t.assignTo, team)) {
-      const to = team.find((x) => x && x.id === t.assignTo);
-      return 'You can assign or reassign a task only to people at your own level or below you in the reporting line. '
-        + ((to && to.name) || t.assignTo) + ' is above you' + (t.id ? ' (' + t.id + ')' : '') + '.';
-    }
-    /* An Assigned Date in the past is allowed (27-11-2026, asked for by the firm). */
-  }
+  /* An Assigned Date in the past is allowed (27-11-2026, asked for by the firm). */
   for (const t of next) {
     if (!t || t.deletedAt || !t.assignedDate || !t.dueDate) continue;
     const was = byId.get(t.id);
@@ -1625,6 +2062,21 @@ function leaveGuard(before, after) {
         return 'The kept dates must lie inside the original leave and not on a cancelled date.';
     }
   }
+  /* Work is not delegated to somebody who has applied for leave on any of the same dates — Pending,
+     Approved or Rejected (26-11-2026). Checked on a new request, so two people applying at once
+     cannot both get through; older requests are not looked at again. */
+  const CLASHES = ['Pending', 'Approved', 'Rejected'];
+  for (const r of next) {
+    if (!r || !r.id || byId.has(r.id) || r.delegated !== 'Yes' || !r.handoverTo || !r.from) continue;
+    const a1 = day(r.from), a2 = day(r.to || r.from);
+    for (const o of all.values()) {
+      if (!o || o.id === r.id || o.userId !== r.handoverTo || o.deletedAt || CLASHES.indexOf(o.status) < 0 || !o.from) continue;
+      const b1 = day(o.from), b2 = day(o.to || o.from);
+      if (a1 <= b2 && b1 <= a2)
+        return 'The person chosen for your delegated work has applied for leave on ' + b1 + (b2 !== b1 ? ' to ' + b2 : '')
+          + ' (' + o.status + '), which overlaps ' + a1 + (a2 !== a1 ? ' to ' + a2 : '') + '. Choose another colleague.';
+    }
+  }
   for (const r of next) {
     if (!r || !r.id || ACTIVE.indexOf(r.status) < 0 || !r.from) continue;
     const was = byId.get(r.id);
@@ -1665,14 +2117,707 @@ function compOffGuard(before, after) {
 }
 
 // PUT /api/storage/:key  body: { value: "..." } -> { key, value }
+/* A SAVE NEVER DROPS A RECORD IT DID NOT MEAN TO.
+
+   The browser saves a store by sending the whole list it holds. A tab a
+   moment behind — a colleague created a lead a minute ago and this tab has
+   not read it yet — sent a list without that lead, and replacing the store
+   with it deleted the lead. A read that failed was worse: the tab took the
+   store for empty, and its next save sent back almost nothing. That is how
+   records "deleted themselves".
+
+   So a list of records is merged, not replaced: a record the server holds
+   that is missing from what was sent is kept, unless the browser says it
+   removed it (body.removed — the ids it had read and has taken out: a
+   purge, a merge, a lead converted to a client). A reset or a restore,
+   which really do mean "this and nothing else", says so with
+   X-CRM-Replace. Edits to the same record are still the newest save's. */
+/* =====================================================================
+   SAVING WITHOUT OVERWRITING ANYBODY (changes 14-11-2026)
+
+   A browser used to send a whole store — every lead, every client — on
+   every save, and the server took its copy of every record. A tab that had
+   missed an update (asleep in the background, its live connection dropped)
+   then put its old copies back over newer ones the moment it saved
+   anything at all: a lead qualified a minute earlier went back to "Ready
+   for Qualification", an FQ result that had come in vanished.
+
+   Two rules now, on the side that cannot be bypassed:
+
+   1. A patch. A browser sends only what it changed — the records it added,
+      and for each record it edited only the fields it edited — and the
+      server applies those fields to the record as it holds it now. Fields
+      nobody touched stay as they are, whoever changed them last. Two people
+      editing different fields of one record both keep their change.
+
+   2. A stamp. Every record carries _mt, set here whenever the record
+      changes. A whole-store write (a tab still running the old page, a
+      reset) whose copy of a record is older than the stored one does not
+      replace it: the stored record is kept, and the tab is sent it.
+   ===================================================================== */
+/* ---- THE BUILD A PAGE WAS LOADED FROM (changes 16-11-2026) ----------
+   A tab opened before an update keeps running the code it was opened
+   with, and an old page saves the old way: whole lists, its own copies of
+   every record. Left alone, one such tab — on a desk nobody has touched
+   since last week — puts old stages and old values back over everybody's
+   newer work every time it saves anything. So every page says which build
+   it came from, and a save from any other build is refused: the page keeps
+   its work, says so, and asks to be reloaded. */
+const BUILD_ID = (() => {
+  const h = crypto.createHash('sha1');
+  ['server.js', 'public/index.html', 'public/client-import.js', 'public/multi-asset.js', 'public/client-merge.js', 'public/import-compare.js', 'public/book-aum.js', 'public/import-templates.js', 'public/import-management.js', 'public/marketing-creatives.js', 'public/systematic-plans.js', 'public/pagination.js', 'public/record-notes.js', 'public/skill-center.js', 'public/skill-center.css', 'public/sdc-video-library.js', 'skill-center-server.js', 'lms-videos.js', 'public/review/review-report.js',
+    /* this copy's own page scripts */ 'public/boss-calls.js', 'public/ria-quartiles.js', 'public/appraisal-engine.js', 'access.js', 'chat.js', 'calls.js']
+    .forEach((f) => { try { h.update(fs.readFileSync(path.join(__dirname, f))); } catch (e) { /* a file that is not there is not part of the build */ } });
+  return h.digest('hex').slice(0, 12);
+})();
+function buildRefusal(req) {
+  if (process.env.CRM_BUILD_GATE === 'off') return null;
+  const b = req.get('X-CRM-Build') || '';
+  /* A page that knows its build carries it stamped in (sendPage) and says so.
+     One that only asked the server is a copy from before 19-11-2026 that may
+     be running older code than its answer: refused as outdated, reloaded. */
+  if (b === BUILD_ID && req.get('X-CRM-Stamped') === '1') return null;
+  return { error: 'outdated', reload: true, build: BUILD_ID,
+    message: 'BOSS has been updated since this page was opened. Reload the page to keep saving — what you changed is kept and is sent once it has reloaded.' };
+}
+
+/* ---- EVERY CHANGE, KEPT (changes 16-11-2026) ---------------------------
+   Every record a save changes, adds or removes is written to a history file
+   next to the database — who, when, and for each field what it was and
+   what it became; a removed record in full. Nothing in it is ever
+   rewritten. It is what an administrator reads a record's earlier versions
+   from, undoes a change with, and brings a deleted record back from. One
+   file a month. */
+const HISTORY_DIR = path.join(path.dirname(DB_FILE), 'history');
+const HISTORY_SKIP = new Set(['auditLog', 'notifications', 'errorLog', 'apiReqLog', 'apiSyncRuns', 'settingsAudit',
+  'automationExecutionLog', 'exportHistory', 'hrAttendance', 'changeLog']);
+const HISTORY_SKIP_PREFIX = /^(assetRows|assetFile|importReport|importFailed|queryFile|reviewFile|creativeFile)\./;
+const HISTORY_QUIET_FIELDS = new Set(['_mt', 'updatedAt', 'updatedBy']);
+function historyFile(d) { return path.join(HISTORY_DIR, (d || new Date()).toISOString().slice(0, 7) + '.jsonl'); }
+function historyCap(v) { const t = JSON.stringify(v === undefined ? null : v); return t && t.length > 20000 ? '[' + t.length + ' characters — too large to keep in the history]' : v; }
+function writeHistory(key, beforeText, afterValue, by, onlyIds, beforeParsed) {
+  try {
+    if (HISTORY_SKIP.has(key) || HISTORY_SKIP_PREFIX.test(key)) return;
+    const before = beforeParsed !== undefined ? beforeParsed : parseOr(beforeText === undefined ? 'null' : beforeText, null);
+    const at = new Date().toISOString();
+    const lines = [];
+    const entry = (o) => lines.push(JSON.stringify(Object.assign({ hid: at.replace(/\D/g, '').slice(0, 17) + '-' + crypto.randomBytes(3).toString('hex'), at, key, by: by || '' }, o)));
+    if (Array.isArray(afterValue)) {
+      const was = new Map();
+      (Array.isArray(before) ? before : []).forEach((r) => { const k = rowKey(r); if (k !== null) was.set(k, r); });
+      const now = new Set();
+      afterValue.forEach((r) => {
+        const k = rowKey(r); if (k === null) return;
+        now.add(k);
+        if (onlyIds && !onlyIds.has(k) && !was.has(k)) return;   // the stored row itself: nothing changed in it
+        const old = was.get(k);
+        if (!old) { if (Array.isArray(before)) entry({ id: k, op: 'add' }); return; }
+        const fromV = {}, toV = {};
+        new Set(Object.keys(old).concat(Object.keys(r))).forEach((f) => {
+          if (HISTORY_QUIET_FIELDS.has(f)) return;
+          if (JSON.stringify(old[f]) === JSON.stringify(r[f])) return;
+          fromV[f] = historyCap(old[f] === undefined ? null : old[f]); toV[f] = historyCap(r[f] === undefined ? null : r[f]);
+        });
+        if (Object.keys(toV).length) entry({ id: k, op: 'update', before: fromV, after: toV });
+      });
+      was.forEach((old, k) => { if (!now.has(k)) entry({ id: k, op: 'remove', record: old }); });
+    } else if (afterValue && typeof afterValue === 'object' && before && typeof before === 'object' && !Array.isArray(before)) {
+      new Set(Object.keys(before).concat(Object.keys(afterValue))).forEach((f) => {
+        if (JSON.stringify(before[f]) === JSON.stringify(afterValue[f])) return;
+        entry({ id: f, op: 'update', before: { value: historyCap(before[f] === undefined ? null : before[f]) }, after: { value: historyCap(afterValue[f] === undefined ? null : afterValue[f]) } });
+      });
+    }
+    if (!lines.length) return;
+    fs.mkdirSync(HISTORY_DIR, { recursive: true });
+    fs.appendFile(historyFile(), lines.join('\n') + '\n', (err) => { if (err) console.error('history not written', err.message); });
+  } catch (e) { console.error('history', e && e.message); }
+}
+function readHistory(filter, limit) {
+  const out = [];
+  let files = [];
+  try { files = fs.readdirSync(HISTORY_DIR).filter((f) => /^\d{4}-\d{2}\.jsonl$/.test(f)).sort().reverse(); } catch (e) { return out; }
+  for (const f of files.slice(0, 6)) {
+    let text = '';
+    try { text = fs.readFileSync(path.join(HISTORY_DIR, f), 'utf8'); } catch (e) { continue; }
+    const lines = text.split('\n');
+    for (let i = lines.length - 1; i >= 0 && out.length < limit; i--) {
+      if (!lines[i]) continue;
+      let e; try { e = JSON.parse(lines[i]); } catch (x) { continue; }
+      if (filter(e)) out.push(e);
+    }
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+/* A save that would take out many records at once is the shape a bug takes,
+   not a person: refused unless the page says it means it (it asks first). */
+const BULK_REMOVE_LIMIT = 20;
+
+let mtLast = 0;
+function nextMt() { const n = Date.now(); mtLast = n > mtLast ? n : mtLast + 1; return mtLast; }
+function rowKey(r) { return r && typeof r === 'object' && r.id !== undefined && r.id !== null ? String(r.id) : null; }
+function sameRow(a, b) {
+  if (!a || !b) return false;
+  const strip = (r) => { const o = Object.assign({}, r); delete o._mt; return JSON.stringify(o); };
+  return strip(a) === strip(b);
+}
+/* Stamp the records that changed between two versions of a list. */
+/* onlyIds (a patch's touched rows): every other row is the stored row itself,
+   so it is not compared — comparing all of them, each turned into text twice,
+   was most of a save's time on a large list (01-12-2026). */
+function stampRows(beforeList, afterList, onlyIds) {
+  if (!Array.isArray(afterList)) return afterList;
+  const was = new Map();
+  (Array.isArray(beforeList) ? beforeList : []).forEach((r) => { const k = rowKey(r); if (k !== null && (!onlyIds || onlyIds.has(k))) was.set(k, r); });
+  const mt = nextMt();
+  return afterList.map((r) => {
+    const k = rowKey(r);
+    if (k === null) return r;
+    if (onlyIds && !onlyIds.has(k)) return r;
+    const old = was.get(k);
+    if (old && sameRow(old, r)) return old._mt !== undefined && r._mt !== old._mt ? Object.assign({}, r, { _mt: old._mt }) : r;
+    return Object.assign({}, r, { _mt: mt });
+  });
+}
+function parseOr(text, fallback) { try { const v = JSON.parse(text); return v === undefined ? fallback : v; } catch (e) { return fallback; } }
+/* The stores whose save guards read the saved text (the PUT handler below): a patch to any other store is
+   turned into text once, after stamping. */
+const SAVE_GUARDED_TEXT = new Set(['hrAttendance', 'hrLearning', 'hrLeave', 'hrCompOff', 'tasks', 'clients']);
+/* ONLY NEW ROWS, WRITTEN WITHOUT READING THE LIST (04-12-2026). On the live server every action adds an
+   audit line to a 10 MB list, and each save parsed it, rebuilt it and turned it into text twice — about
+   0.4 s with the server answering nobody, many times a minute. A save that only adds rows, none of whose
+   ids is anywhere in the stored text (so none can already be there), is the stored text with the new rows
+   stamped and put after it — byte for byte what the long way writes, and the same history lines. Anything
+   else (a change, a removal, an id that might be there, a store with its own rules on save) goes the long
+   way, as before. */
+function appendOnlySave(key, before, patch) {
+  if (SAVE_GUARDED_TEXT.has(key) || key === 'reviews' || key === 'docLinks' || key === 'config' || STAGE_FIELD[key]) return null;
+  if (!patch || patch.kind !== 'rows' || patch.force) return null;
+  if ((Array.isArray(patch.changes) && patch.changes.length) || (Array.isArray(patch.removed) && patch.removed.length)) return null;
+  const adds = Array.isArray(patch.adds) ? patch.adds : [];
+  if (!adds.length || typeof before !== 'string' || before.length < 2 || before.charCodeAt(0) !== 91 || before.charCodeAt(before.length - 1) !== 93) return null;
+  const ids = new Set();
+  for (const r of adds) {
+    const k = rowKey(r);
+    if (k === null || ids.has(k)) return null;
+    ids.add(k);
+    if (before.indexOf('"id":' + JSON.stringify(k)) >= 0) return null;
+    if (/^-?\d/.test(k) && before.indexOf('"id":' + k) >= 0) return null;   // stored as a number
+  }
+  const mt = nextMt();
+  const rows = adds.map((r) => { const a = Object.assign({}, r); delete a._mt; a._mt = mt; return a; });
+  const body = rows.map((r) => JSON.stringify(r)).join(',');
+  return { text: before.length === 2 ? '[' + body + ']' : before.slice(0, -1) + ',' + body + ']', rows, ids };
+}
+/* Apply a browser's patch to the store as the server holds it now. */
+function applyStorePatch(storedText, patch) {
+  let cur = storedText === undefined ? null : parseOr(storedText, undefined);
+  if (cur === undefined) return { error: 'the stored value could not be read' };
+  if (patch.kind === 'rows') {
+    if (cur === null) cur = [];
+    if (!Array.isArray(cur)) return { error: 'this store is not a list' };
+    cur = cur.slice();
+    const at = new Map();
+    cur.forEach((r, i) => { const k = rowKey(r); if (k !== null) at.set(k, i); });
+    const touched = new Set(), gone = [], conflicts = [];
+    /* each touched row as it was before this patch (01-12-2026): the save stamps and records only
+       these, so the stored list is not parsed a second time to find them */
+    const oldRows = new Map();
+    /* the same data in another field order is the same data (19-11-2026) */
+    const canon = (v) => (Array.isArray(v) ? v.map(canon) : v && typeof v === 'object' ? Object.keys(v).sort().reduce((o, k) => { if (v[k] !== undefined) o[k] = canon(v[k]); return o; }, {}) : v);
+    const j = (v) => (v === undefined ? '\u0000none' : JSON.stringify(canon(v)));
+    (Array.isArray(patch.changes) ? patch.changes : []).forEach((c) => {
+      if (!c || c.id === undefined || c.id === null) return;
+      const k = String(c.id), i = at.get(k);
+      if (i === undefined) { gone.push(k); return; }      // removed meanwhile; an edit cannot bring it back
+      /* A field somebody else changed after this browser read it, and that
+         this save changes too: the save goes through, and the browser is
+         told what the other person had, to review. */
+      if (c.base && typeof c.base === 'object') {
+        const has = new Set(Array.isArray(c.baseHas) ? c.baseHas : Object.keys(c.base));
+        const fields = Object.keys(c.set && typeof c.set === 'object' ? c.set : {}).concat(Array.isArray(c.unset) ? c.unset : []);
+        fields.forEach((f) => {
+          if (f === 'id' || f === '_mt' || HISTORY_QUIET_FIELDS.has(f) || /^(modifiedAt|modifiedBy|lastModified.*|lastActivity.*|lastSeen.*)$/.test(f)) return;
+          const was = has.has(f) ? c.base[f] : undefined, now = cur[i][f];
+          const mine = c.set && Object.prototype.hasOwnProperty.call(c.set, f) ? c.set[f] : undefined;
+          /* A history list both people added to is both of theirs: merged, never a clash. */
+          if (/(^history$|History$|^notes$|^skipDates$)/.test(f) && Array.isArray(now) && Array.isArray(mine)) {
+            const seen = new Set(mine.map((x) => JSON.stringify(x)));
+            const extra = now.filter((x) => !seen.has(JSON.stringify(x)) && !(Array.isArray(was) && was.some((w) => JSON.stringify(w) === JSON.stringify(x))));
+            if (extra.length) { c.set[f] = mine.concat(extra); if (f !== 'notes' && f !== 'skipDates') c.set[f].sort((a, b) => String((a && a.at) || '').localeCompare(String((b && b.at) || ''))); }
+            return;
+          }
+          if (j(now) !== j(was) && j(now) !== j(mine)) conflicts.push({ id: c.id, field: f, theirs: now, mine, base: was });
+        });
+      }
+      const row = Object.assign({}, cur[i]);
+      Object.entries(c.set && typeof c.set === 'object' ? c.set : {}).forEach(([f, v]) => { if (f !== 'id' && f !== '_mt') row[f] = v; });
+      (Array.isArray(c.unset) ? c.unset : []).forEach((f) => { if (f !== 'id' && f !== '_mt') delete row[f]; });
+      if (!oldRows.has(k)) oldRows.set(k, cur[i]);
+      cur[i] = row; touched.add(k);
+    });
+    (Array.isArray(patch.adds) ? patch.adds : []).forEach((r) => {
+      const k = rowKey(r); if (k === null) return;
+      const add = Object.assign({}, r); delete add._mt;
+      const i = at.get(k);
+      if (i !== undefined) { if (!oldRows.has(k)) oldRows.set(k, cur[i]); cur[i] = Object.assign({}, cur[i], add); }
+      else { at.set(k, cur.length); cur.push(add); }
+      touched.add(k);
+    });
+    const rm = new Set((Array.isArray(patch.removed) ? patch.removed : []).map(String));
+    if (rm.size) cur = cur.filter((r) => { const k = rowKey(r); if (k !== null && rm.has(k)) { if (!oldRows.has(k)) oldRows.set(k, r); return false; } return true; });
+    return { value: cur, touched, gone, conflicts, oldRows };
+  }
+  if (patch.kind === 'obj') {
+    if (cur === null) cur = {};
+    if (!cur || typeof cur !== 'object' || Array.isArray(cur)) return { error: 'this store is not a record' };
+    cur = Object.assign({}, cur);
+    Object.entries(patch.set && typeof patch.set === 'object' ? patch.set : {}).forEach(([f, v]) => { cur[f] = v; });
+    (Array.isArray(patch.unset) ? patch.unset : []).forEach((f) => { delete cur[f]; });
+    return { value: cur };
+  }
+  return { error: 'unknown patch' };
+}
+/* A whole-store write: a record whose copy is older than the stored one is
+   not taken; the stored record stays. */
+function keepNewerRows(storedText, incomingText) {
+  const old = parseOr(storedText || '[]', null), next = parseOr(incomingText, null);
+  if (!Array.isArray(old) || !Array.isArray(next)) return null;
+  const was = new Map();
+  old.forEach((r) => { const k = rowKey(r); if (k !== null) was.set(k, r); });
+  const kept = [];
+  const out = next.map((r) => {
+    const k = rowKey(r); if (k === null) return r;
+    const s = was.get(k);
+    /* Judged only when the copy carries a stamp: a copy read before stamps
+       existed (or built by hand) cannot be told old from new, and is taken
+       as a whole write always was. */
+    if (s && r._mt !== undefined && r._mt !== null && Number(s._mt || 0) > Number(r._mt) && !sameRow(s, r)) { kept.push(k); return s; }
+    return r;
+  });
+  return kept.length ? { value: JSON.stringify(out), kept } : null;
+}
+
+/* RECORDS NOBODY'S SAVE MAY TAKE AWAY, AND STAGES THAT DO NOT GO BACK BY
+   ACCIDENT (19-11-2026).
+
+   A client's link was found "not valid any more" — on submitting, then on
+   opening: a screen whose copy had drifted (an old copy of BOSS above all)
+   sent the link as removed with an ordinary save. A link is a promise made to
+   a client and a returned form is their answer: neither is removed by a save.
+   A link is ended by marking it (status, revokedAt), which stays possible.
+
+   And a client went back to "Awaiting for CIF" after it had reached Unit
+   Allotted: a save from a screen that still showed the old stage carried the
+   old stage. A stage moves only from the stage it is at now — a move made on
+   a screen that saw another stage keeps everything else and leaves the stage
+   where it is. */
+const KEEP_ROWS = new Set(['docLinks', 'docSubmissions', 'hrLearning']);
+/* A client link had no id — only its token — so every save of the list was
+   a whole write, and the rule that keeps rows a person cannot see (an RM sees
+   only their own clients' links) never applied to it: each RM sending a form
+   wrote back only their own links and every other RM's clients found theirs
+   "not valid any more". Every link now carries an id made from its token. */
+function linkIds(list) {
+  let n = 0;
+  /* From a one-way fingerprint of the token, never the token itself: an id is
+     shown and exported, and the token is the client's key to their form. */
+  (Array.isArray(list) ? list : []).forEach((l) => { if (l && typeof l === 'object' && (l.id === undefined || l.id === null || l.id === '') && l.token) {
+    l.id = 'DL-' + crypto.createHash('sha1').update('boss-link:' + l.token).digest('hex').slice(0, 16); n++; } });
+  return n;
+}
+const STAGE_FIELD = { leads: 'status', clients: 'cmsStage', reviews: 'rmsStatus' };
+function lastHistoryAt(row) {
+  const h = row && Array.isArray(row.blueprintHistory) ? row.blueprintHistory : [];
+  return h.reduce((m, e) => (e && e.at && String(e.at) > m ? String(e.at) : m), '');
+}
+/* A whole-list write (old code): a row's stage stands only if its own history
+   ends in that stage, newer than anything the server holds. */
+const FINAL_STAGE = { clients: 'convertedToRMS' };
+function holdStages(key, storedText, incomingText) {
+  const f = STAGE_FIELD[key];
+  if (!f) return null;
+  const old = parseOr(storedText || '[]', null), next = parseOr(incomingText, null);
+  if (!Array.isArray(old) || !Array.isArray(next)) return null;
+  const was = new Map(); old.forEach((r) => { const k = rowKey(r); if (k !== null) was.set(k, r); });
+  const held = [];
+  next.forEach((r) => {
+    const k = rowKey(r), s0 = k === null ? null : was.get(k);
+    if (!s0 || !r || r[f] === s0[f] || s0[f] === undefined) return;
+    if (FINAL_STAGE[key] && s0[f] === FINAL_STAGE[key]) { r[f] = s0[f]; held.push(k); return; }
+    const h = Array.isArray(r.blueprintHistory) ? r.blueprintHistory : [];
+    const last = h.reduce((m, e) => (e && e.at && (!m || String(e.at) > String(m.at)) ? e : m), null);
+    if (last && last.state === r[f] && String(last.at) > lastHistoryAt(s0)) return;
+    r[f] = s0[f]; held.push(k);
+  });
+  return held.length ? { value: JSON.stringify(next), held } : null;
+}
+/* ONE REVIEW PER CLIENT, REVIEW TYPE AND MEETING DATE (19-11-2026).
+
+   The same client's review was on file two and three times over — same type,
+   same meeting date — from separate screens or routes each making it. Any
+   such copies on file are folded into one when the server starts: the most
+   recently worked one stays, and takes any detail only a copy had; the copies
+   go to the Recycle Bin (marked as merged, so they can be restored), and
+   whatever named a copy (a task, a meeting, a link) names the one that stays.
+   From then on a review identical to one on file is not added again, from any
+   screen or route. */
+const REVIEW_REF_STORES = ['tasks', 'meetings', 'communications', 'docLinks', 'docSubmissions', 'moms', 'callEntries', 'queries', 'reviewEdits', 'reviewReports', 'recommendations'];
+function reviewKey(r) {
+  if (!r || typeof r !== 'object' || r.deletedAt || !r.clientId || !r.meetingDate) return null;
+  return r.clientId + '|' + String(r.reviewType || 'Portfolio Review').trim().toLowerCase() + '|' + String(r.meetingDate).slice(0, 10);
+}
+function blankValue(v) { return v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length) || (v && typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length); }
+/* DWT ITEMS REMOVED ON 02/03-12-2026 COME BACK (03-12-2026). Asked: "if any DWT is deleted yesterday due to
+   changes, recover it". The one change that deleted DWT items was "Remove the extra" (02-12-2026): it marked a
+   copy deleted with deleteReason "Copy of …". Every such item is put back, once (copyRestoredAt marks it, so an
+   item removed again later stays removed). As a net, any DWT row the version history shows was taken out of the
+   list outright on 2 or 3 December, and is not on file now, is added back from the copy the history kept. */
+function restoreDwtRemoved() {
+  const list = storeList('workActivities');
+  if (!Array.isArray(list)) return 0;
+  const now = new Date().toISOString();
+  let n = 0;
+  list.forEach((a) => {
+    if (a && a.deletedAt && /^Copy of /.test(String(a.deleteReason || '')) && !a.copyRestoredAt) {
+      a.restoredFrom = { deletedAt: a.deletedAt, deletedBy: a.deletedBy || '', deleteReason: a.deleteReason };
+      delete a.deletedAt; delete a.deletedBy; delete a.deleteReason;
+      a.copyRestoredAt = now; a.updatedAt = now; a.updatedBy = 'system';
+      n++;
+    }
+  });
+  /* the version history's copy of a row removed outright on 2–3 December */
+  const have = new Set(list.filter((a) => a && a.id).map((a) => String(a.id)));
+  const back = [];
+  try {
+    const file = path.join(HISTORY_DIR, '2026-12.jsonl');
+    if (fs.existsSync(file)) {
+      fs.readFileSync(file, 'utf8').split('\n').forEach((line) => {
+        if (!line) return;
+        let e; try { e = JSON.parse(line); } catch (x) { return; }
+        if (!e || e.key !== 'workActivities' || e.op !== 'remove' || !e.record || !e.id) return;
+        const day = String(e.at || '').slice(0, 10);
+        if (day !== '2026-12-02' && day !== '2026-12-03') return;
+        if (have.has(String(e.id))) return;
+        const r = Object.assign({}, e.record, { restoredAt: now, restoredFrom: { removedAt: e.at, by: e.by || '' } });
+        delete r.deletedAt;
+        back.push(r); have.add(String(e.id));
+      });
+    }
+  } catch (e) { console.error('DWT restore: history not read', e && e.message); }
+  if (!n && !back.length) return 0;
+  const before = store.workActivities;
+  const next = list.concat(back);
+  store.workActivities = JSON.stringify(next);
+  writeHistory('workActivities', before, next, 'server / DWT items removed on 2–3 Dec restored');
+  publishChange(['workActivities'], 'dwt-restore');
+  console.log('DWT: ' + n + ' item(s) removed by "Remove the extra" restored, ' + back.length + ' removed outright put back.');
+  return n + back.length;
+}
+function mergeDuplicateReviews() {
+  const list = storeList('reviews');
+  const groups = new Map();
+  list.forEach((r) => { if (r && r.mergedInto) return; const k = reviewKey(r); if (!k) return; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); });
+  /* The review's own record of work decides; the server's write stamp only breaks a tie. */
+  const at = (r) => Math.max(Date.parse(r.updatedAt || '') || 0, Date.parse(r.modifiedAt || '') || 0, Date.parse(lastHistoryAt(r)) || 0, Date.parse(r.createdAt || '') || 0);
+  const into = {}, now = new Date().toISOString();
+  groups.forEach((rows) => {
+    if (rows.length < 2) return;
+    rows.sort((a, b) => at(b) - at(a) || (Number(b._mt) || 0) - (Number(a._mt) || 0) || JSON.stringify(b).length - JSON.stringify(a).length);
+    const keep = rows[0];
+    rows.slice(1).forEach((o) => {
+      Object.keys(o).forEach((f) => { if (['id', '_mt', 'deletedAt', 'deletedBy', 'createdAt'].indexOf(f) < 0 && blankValue(keep[f]) && !blankValue(o[f])) keep[f] = o[f]; });
+      o.deletedAt = now; o.deletedBy = 'system'; o.mergedInto = keep.id;
+      o.deleteReason = 'Duplicate of ' + keep.id + ' (same client, review type and meeting date) — merged into it';
+      into[o.id] = keep.id;
+    });
+  });
+  const n = Object.keys(into).length;
+  if (!n) return 0;
+  putList('reviews', list);
+  REVIEW_REF_STORES.forEach((key) => {
+    if (store[key] === undefined) return;
+    const rows = storeList(key);
+    let hit = 0;
+    rows.forEach((r) => {
+      if (!r || typeof r !== 'object') return;
+      if (r.reviewId && into[r.reviewId]) { r.reviewId = into[r.reviewId]; hit++; }
+      if (r.recordModule === 'RMS' && r.recordId && into[r.recordId]) { r.recordId = into[r.recordId]; hit++; }
+    });
+    if (hit) putList(key, rows);
+  });
+  console.log('Reviews: ' + n + ' duplicate(s) merged into the review that stays (in the Recycle Bin, restorable).');
+  return n;
+}
+/* ONE NAME PER BRANCH (19-11-2026).
+
+   "Varanasi" and "Varanasi Branch" were two branches on every dashboard,
+   filter and report though they are one office; so were Pune / Pune Branch
+   and others. A branch is known by its name with the word "Branch" (or
+   "Office"), capitals, spaces and punctuation set aside; the standard name is
+   that one, without "Branch". At start the branch list keeps one name per
+   branch and every record's branch is put to it (logs excepted — they say
+   what was true when written); every save is put to it as well, so a
+   variation cannot come back in. Nothing is removed: a record keeps every
+   field and only its branch's spelling changes, each change in the history. */
+function branchKey(n) { return String(n || '').toLowerCase().replace(/\b(branch|office)\b/g, ' ').replace(/[^a-z0-9]/g, ''); }
+function branchTidy(n) {
+  let t = String(n || '').replace(/\b(branch|office)\b/ig, ' ').replace(/\s+/g, ' ').trim();
+  if (t && t === t.toLowerCase()) t = t.replace(/\b[a-z]/g, (c) => c.toUpperCase());
+  return t;
+}
+const branchCache = { text: null, map: null };
+function branchMap() {
+  if (branchCache.text === store.config && branchCache.map) return branchCache.map;
+  const cfg = parseOr(store.config || '{}', {}) || {};
+  const m = new Map();
+  (Array.isArray(cfg.branches) ? cfg.branches : []).forEach((b) => { const k = branchKey(b); if (k && !m.has(k)) m.set(k, branchTidy(b)); });
+  branchCache.text = store.config; branchCache.map = m;
+  return m;
+}
+function canonBranch(v) {
+  if (typeof v !== 'string' || !v.trim()) return v;
+  const k = branchKey(v);
+  if (!k) return v;
+  return branchMap().get(k) || branchTidy(v);
+}
+function canonBranchList(list) {
+  const seen = new Set(), out = [];
+  (Array.isArray(list) ? list : []).forEach((b) => { if (typeof b !== 'string') { out.push(b); return; } const k = branchKey(b); if (!k || seen.has(k)) return; seen.add(k); out.push(branchTidy(b)); });
+  return out;
+}
+const BRANCH_SKIP = /(Log|History|Runs|Queue|Audit)$|^notifications$|^errorLog$/;
+function canonRowBranches(rows) {
+  let n = 0;
+  (Array.isArray(rows) ? rows : []).forEach((r) => { if (r && typeof r === 'object' && typeof r.branch === 'string') { const c = canonBranch(r.branch); if (c !== r.branch) { r.branch = c; n++; } } });
+  return n;
+}
+function mergeBranches() {
+  let total = 0;
+  const cfg = parseOr(store.config || '{}', null);
+  if (cfg && Array.isArray(cfg.branches)) {
+    const next = canonBranchList(cfg.branches);
+    if (JSON.stringify(next) !== JSON.stringify(cfg.branches)) {
+      const before = store.config;
+      cfg.branches = next;
+      store.config = JSON.stringify(cfg);
+      writeHistory('config', before, cfg, 'server / one name per branch');
+      publishChange(['config'], 'branch-merge');
+      total++;
+    }
+  }
+  Object.keys(store).forEach((key) => {
+    if (BRANCH_SKIP.test(key) || key === 'config') return;
+    const t = store[key];
+    if (typeof t !== 'string' || t.charAt(0) !== '[' || t.indexOf('"branch"') < 0) return;
+    const rows = parseOr(t, null);
+    if (!Array.isArray(rows)) return;
+    const n = canonRowBranches(rows);
+    if (n) { putList(key, rows); total += n; }
+  });
+  if (total) console.log('Branches: ' + total + ' name(s) put to one standard name per branch.');
+  return total;
+}
+/* What a save would add that is a review already on file. */
+function duplicateReviewAdds(storedText, adds) {
+  const live = new Map();
+  parseOr(storedText || '[]', []).forEach((r) => { const k = reviewKey(r); if (k && !live.has(k)) live.set(k, r.id); });
+  const out = [];
+  (adds || []).forEach((r) => { const k = reviewKey(r); if (!k) return; if (live.has(k) && live.get(k) !== r.id) out.push({ id: r.id, dupOf: live.get(k) }); else live.set(k, r.id); });
+  return out;
+}
+function mergeRecordList(before, after, removed) {
+  let old, next;
+  try { old = JSON.parse(before || '[]'); next = JSON.parse(after); } catch (e) { return null; }
+  if (!Array.isArray(old) || !Array.isArray(next)) return null;
+  const sent = new Set(next.filter((r) => r && typeof r === 'object' && r.id !== undefined && r.id !== null).map((r) => String(r.id)));
+  const gone = new Set((Array.isArray(removed) ? removed : []).map(String));
+  const keep = old.filter((r) => r && typeof r === 'object' && r.id !== undefined && r.id !== null
+    && !sent.has(String(r.id)) && !gone.has(String(r.id)));
+  if (!keep.length) return null;
+  return { value: JSON.stringify(next.concat(keep)), kept: keep.length };
+}
+app.get('/api/build', checkApiKey, (req, res) => { res.set('Cache-Control', 'no-store').json({ build: BUILD_ID }); });
 app.put('/api/storage/:key', checkApiKey, (req, res) => {
+  const stale = buildRefusal(req);
+  if (stale) return res.status(409).json(stale);
+  /* SKILL DEVELOPMENT CENTER (01-12-2026, from the FreedomLifex build).
+     The video library is written by its own endpoints (lms-videos.js) and
+     nothing else — only an admin restoring a backup may write it whole. */
+  if (req.params.key === 'lmsVideos' && !(((signedInUser(req) || {}).role === 'admin') && req.get('X-CRM-Replace') === '1')) {
+    console.warn('refused: ' + ((signedInUser(req) || {}).email || '?') + ' wrote lmsVideos directly');
+    return res.status(403).json({ error: 'Videos are added and removed in Setup › Skill Development Center › Video Library.', refused: true });
+  }
+  /* Lesson progress: each person writes their own rows only (userId); an admin may write any. */
+  if (req.params.key === 'sdcProgress' && (signedInUser(req) || {}).role !== 'admin') {
+    const m = sdcServer.memberOf(signedInUser(req));
+    const mineId = m ? m.id : null;
+    const cur = storeList('sdcProgress');
+    const ownerOf = (id) => { const r = cur.find((x) => x && String(x.id) === String(id)); return r ? r.userId : undefined; };
+    const p = (req.body || {}).patch;
+    let foreign = false;
+    if (p && p.kind === 'rows') {
+      (p.adds || []).forEach((r) => { if (!r || r.userId !== mineId || (ownerOf(r.id) !== undefined && ownerOf(r.id) !== mineId)) foreign = true; });
+      (p.changes || []).forEach((c) => { const o = ownerOf(c && c.id); if (o !== undefined && o !== mineId) foreign = true; if (c && c.set && 'userId' in c.set && c.set.userId !== mineId) foreign = true; });
+      (p.removed || []).forEach((id) => { const o = ownerOf(id); if (o !== undefined && o !== mineId) foreign = true; });
+    } else if (typeof (req.body || {}).value === 'string') {
+      // A whole-list save keeps everybody else's rows as they are and takes only this person's.
+      let incoming = []; try { incoming = JSON.parse(req.body.value); } catch (e) { incoming = []; }
+      if (!Array.isArray(incoming)) incoming = [];
+      req.body.value = JSON.stringify(cur.filter((r) => r && r.userId !== mineId).concat(incoming.filter((r) => r && r.userId === mineId)));
+    }
+    if (foreign) return res.status(403).json({ error: 'You can only record your own progress.', refused: true });
+  }
+  // Assignment results are written by the server when an assignment is graded
+  // (skill-center-server.js), never by a page — only an admin may correct one.
+  if (req.params.key === 'sdcResults' && !((signedInUser(req) || {}).role === 'admin'))
+    return res.status(403).json({ error: 'Assignment results are recorded by BOSS when an assignment is submitted.', refused: true });
+  // The course library is written by admins and course managers only (skill-center-server.js).
+  if (req.params.key === 'sdcCourses' && !sdcServer.mayManage(signedInUser(req)))
+    return res.status(403).json({ error: 'Only an admin or a course manager can change the course library.', refused: true });
   let { value } = req.body || {};
-  if (typeof value !== 'string') return res.status(400).json({ error: 'body.value must be a string (the CRM already JSON.stringifies before sending)' });
+  let patch = (req.body || {}).patch;
+  /* every save keeps to one name per branch */
+  if (req.params.key === 'config') {
+    if (patch && patch.kind === 'obj' && patch.set && Array.isArray(patch.set.branches)) patch.set.branches = canonBranchList(patch.set.branches);
+    if (typeof value === 'string') { const c = parseOr(value, null); if (c && Array.isArray(c.branches)) { c.branches = canonBranchList(c.branches); value = JSON.stringify(c); } }
+  } else if (!BRANCH_SKIP.test(req.params.key)) {
+    if (patch && patch.kind === 'rows') {
+      canonRowBranches(patch.adds);
+      (Array.isArray(patch.changes) ? patch.changes : []).forEach((c) => { if (c && c.set && typeof c.set.branch === 'string') c.set.branch = canonBranch(c.set.branch); });
+    }
+    if (typeof value === 'string' && value.indexOf('"branch"') >= 0) { const inc = parseOr(value, null); if (Array.isArray(inc) && canonRowBranches(inc)) value = JSON.stringify(inc); }
+  }
+  if (req.params.key === 'docLinks') {
+    if (typeof value === 'string') { const inc = parseOr(value, null); if (Array.isArray(inc) && linkIds(inc)) value = JSON.stringify(inc); }
+    if (patch && typeof patch === 'object' && Array.isArray(patch.adds)) linkIds(patch.adds);
+  }
+  const before = store[req.params.key];
+  let merged = 0, touched = null, gone = [], keptStale = [], conflicts = [];
+  /* the list a patch produced, while nothing after it has changed it: read once, not parsed again */
+  let patchedList = null, patchedText = null, patchedOld = null;
+  /* Only what this person may change goes through; the rest is left as it
+     is and said back, so the page can put its copy right. */
+  const guard = access.guardWrite(signedInUser(req), req.params.key, before, patch && typeof patch === 'object' ? patch : null,
+    value, Array.isArray((req.body || {}).removed) ? req.body.removed.slice() : null);
+  const denied = guard.denied || [];
+  if (patch && typeof patch === 'object') patch = guard.patch;
+  else { value = guard.value; if (guard.removed) req.body.removed = guard.removed; }
+  if (denied.length) console.warn('access: ' + ((signedInUser(req) || {}).email || '?') + ' — ' + denied.length + ' change(s) to ' + req.params.key + ' refused: ' + denied.slice(0, 3).map((d) => d.id + ' (' + d.why + ')').join('; '));
+  /* Logs and histories drop their oldest entries by design; the guard is for
+     records people work on. */
+  const bulkOk = req.get('X-CRM-Bulk-Remove') === '1' || req.get('X-CRM-Replace') === '1'
+    || HISTORY_SKIP.has(req.params.key) || HISTORY_SKIP_PREFIX.test(req.params.key) || /(Log|History|Runs|Queue)$/.test(req.params.key);
+  if (patch && typeof patch === 'object') {
+    if (!bulkOk && patch.kind === 'rows' && Array.isArray(patch.removed) && patch.removed.length > BULK_REMOVE_LIMIT) {
+      return res.status(409).json({ error: 'bulk-remove', count: patch.removed.length,
+        message: 'This save would permanently remove ' + patch.removed.length + ' records from ' + req.params.key + ' at once.' });
+    }
+    if (KEEP_ROWS.has(req.params.key) && req.get('X-CRM-Replace') !== '1' && Array.isArray(patch.removed) && patch.removed.length) {
+      patch.removed.forEach((id) => denied.push({ id, why: 'a client link or a returned form is not removed by a save', quiet: true }));
+      patch.removed = [];
+    }
+    if (req.params.key === 'reviews' && Array.isArray(patch.adds) && patch.adds.length) {
+      const dup = duplicateReviewAdds(before, patch.adds);
+      if (dup.length) {
+        const ids = new Set(dup.map((d) => String(d.id)));
+        patch.adds = patch.adds.filter((r) => !ids.has(String(r && r.id)));
+        dup.forEach((d) => denied.push({ id: d.id, why: 'the same review (client, type and meeting date) is already on file as ' + d.dupOf, quiet: true, dupOf: d.dupOf }));
+      }
+    }
+    const sf = STAGE_FIELD[req.params.key];
+    if (sf && Array.isArray(patch.changes)) {
+      const nowRows = new Map(parseOr(before || '[]', []).filter((x) => x && x.id !== undefined).map((x) => [String(x.id), x]));
+      patch.changes.forEach((c) => {
+        /* A stage is moved, never blanked: a record without one reads as the
+           first step of the journey (19-11-2026). */
+        if (c && Array.isArray(c.unset) && c.unset.indexOf(sf) >= 0) {
+          const now0 = nowRows.get(String(c.id));
+          if (now0 && now0[sf]) { c.unset = c.unset.filter((f) => f !== sf); denied.push({ id: c.id, why: 'a stage is not cleared by a save', quiet: true }); }
+        }
+        if (c && c.set && Object.prototype.hasOwnProperty.call(c.set, sf) && (c.set[sf] === '' || c.set[sf] === null)) {
+          const now1 = nowRows.get(String(c.id));
+          if (now1 && now1[sf]) { delete c.set[sf]; denied.push({ id: c.id, why: 'a stage is not cleared by a save', quiet: true }); }
+        }
+        if (!c || !c.set || !Object.prototype.hasOwnProperty.call(c.set, sf)) return;
+        const now = nowRows.get(String(c.id));
+        /* A finished journey is not reopened by a save (26-11-2026): a client converted to RMS stays converted. */
+        const fin = FINAL_STAGE[req.params.key];
+        if (fin && now && now[sf] === fin && c.set[sf] !== fin) {
+          delete c.set[sf]; if (c.base) delete c.base[sf];
+          denied.push({ id: c.id, why: 'the client is already converted to RMS', quiet: true });
+          return;
+        }
+        if (!now || now[sf] === undefined || now[sf] === c.set[sf]) return;
+        const knew = c.base && (Array.isArray(c.baseHas) ? c.baseHas.indexOf(sf) >= 0 : Object.prototype.hasOwnProperty.call(c.base, sf)) ? c.base[sf] : undefined;
+        if (knew === now[sf]) return;                          // moved from the stage it is at: a real move
+        delete c.set[sf];
+        if (c.base) delete c.base[sf];
+        denied.push({ id: c.id, why: 'the stage had already moved on to ' + now[sf], quiet: true });
+      });
+    }
+    /* A save that only adds new rows at the end — every audit line, notification, communication —
+       is written without reading the stored list (04-12-2026; see appendOnlySave). */
+    const fast = appendOnlySave(req.params.key, before, patch);
+    if (fast) {
+      store[req.params.key] = fast.text;
+      writeToDisk();
+      writeHistory(req.params.key, before, fast.rows, (signedInUser(req) || {}).email || 'browser', fast.ids, []);
+      publishChange([req.params.key], req.get('X-Client-Id') || '');
+      return res.json({ key: req.params.key, ok: true, rows: fast.rows, gone: [], kept: [], merged: 0, conflicts: [], denied });
+    }
+    /* Only what the browser changed, applied to the store as it is now. */
+    const r = applyStorePatch(before, patch);
+    if (r.error) return res.status(409).json({ error: r.error });
+    /* Somebody else changed a field this save changes too: nothing is written
+       until the person saving has seen both and chosen. */
+    if (r.conflicts && r.conflicts.length && !patch.force) {
+      const ids = new Set(r.conflicts.map((c) => String(c.id)));
+      const current = parseOr(before || '[]', []).filter((x) => x && ids.has(String(x.id)));
+      return res.status(409).json({ error: 'conflict', conflicts: r.conflicts, rows: current });
+    }
+    /* turned into text once, at the end — unless a guard below reads the text (04-12-2026: it was done twice) */
+    value = SAVE_GUARDED_TEXT.has(req.params.key) ? JSON.stringify(r.value) : r.value;
+    patchedList = r.value; patchedText = value; patchedOld = r.oldRows || null;
+    touched = r.touched || null; gone = r.gone || []; conflicts = r.conflicts || [];
+  } else {
+    if (typeof value !== 'string') return res.status(400).json({ error: 'body.value must be a string (the CRM already JSON.stringifies before sending)' });
+    if (req.get('X-CRM-Replace') !== '1' && before !== undefined) {
+      const k = keepNewerRows(before, value);
+      if (k) { value = k.value; keptStale = k.kept; }
+      if (req.params.key === 'reviews') {
+        const inc = parseOr(value, null);
+        if (Array.isArray(inc)) {
+          const had = new Set(parseOr(before || '[]', []).map((r) => r && String(r.id)));
+          const dup = duplicateReviewAdds(before, inc.filter((r) => r && !had.has(String(r.id))));
+          if (dup.length) {
+            const ids = new Set(dup.map((d) => String(d.id)));
+            value = JSON.stringify(inc.filter((r) => !(r && ids.has(String(r.id)))));
+            dup.forEach((d) => denied.push({ id: d.id, why: 'the same review is already on file as ' + d.dupOf, quiet: true, dupOf: d.dupOf }));
+          }
+        }
+      }
+      const hs = holdStages(req.params.key, before, value);
+      if (hs) { value = hs.value; hs.held.forEach((id) => denied.push({ id, why: 'the stage had already moved on', quiet: true })); }
+      if (KEEP_ROWS.has(req.params.key) && Array.isArray((req.body || {}).removed)) req.body.removed = [];
+      const removing = Array.isArray((req.body || {}).removed) ? req.body.removed.length : 0;
+      if (!bulkOk && removing > BULK_REMOVE_LIMIT) {
+        return res.status(409).json({ error: 'bulk-remove', count: removing,
+          message: 'This save would permanently remove ' + removing + ' records from ' + req.params.key + ' at once.' });
+      }
+      const m = mergeRecordList(before, value, (req.body || {}).removed);
+      if (m) { value = m.value; merged = m.kept; }
+    }
+  }
   if (req.params.key === 'hrAttendance') {
     const wrong = attendanceGuard(store.hrAttendance, value);
     if (wrong) return res.status(409).json({ error: 'attendance is append-only: ' + wrong });
     const refused = attendanceRulesGuard(store.hrAttendance, value);
     if (refused) return res.status(409).json({ error: refused });
+  }
+  if (req.params.key === 'hrLearning') {
+    const wrong = learningGuard(store.hrLearning, value, memberOfUser(signedInUser(req)));
+    if (wrong) return res.status(422).json({ error: wrong });
   }
   if (req.params.key === 'hrLeave') {
     const wrong = leaveGuard(store.hrLeave, value);
@@ -1683,9 +2828,6 @@ app.put('/api/storage/:key', checkApiKey, (req, res) => {
     if (wrong) return res.status(422).json({ error: wrong });
   }
   if (req.params.key === 'tasks') {
-    /* 'dst' (a bulk Assign: every row it changed) or 'dst:<task id>' (the DST form or the
-       Edit Task dialog: that task and its sub-tasks only). A task BOSS raises by itself is
-       not a person giving a task, so it is never refused for being upward. */
     const form = String(req.get('X-CRM-Form') || '');
     const wrong = tasksGuard(store.tasks, value, memberOfUser(signedInUser(req)), form === 'dst' || form.startsWith('dst:'), form.startsWith('dst:') ? form.slice(4) : '');
     if (wrong) return res.status(422).json({ error: wrong });
@@ -1698,10 +2840,51 @@ app.put('/api/storage/:key', checkApiKey, (req, res) => {
     }
     if (checked) value = checked.value;
   }
+  /* Every record that changed is stamped. */
+  /* A task that reached Completed without saying who completed it gets it
+     here, once, from the save that completed it — not from whichever
+     colleague's screen next saved the list (19-11-2026). */
+  if (req.params.key === 'tasks') {
+    const tl = parseOr(value, null);
+    if (Array.isArray(tl)) {
+      const who = (memberOfUser(signedInUser(req)) || {}).id || '';
+      let hit = 0;
+      tl.forEach((t) => { if (t && t.overallStatus === 'Completed' && !t.completedBy && !t.deletedAt) { t.completedBy = t.assignTo || who; if (!t.completedMarkedBy) t.completedMarkedBy = who; if (!t.completedAt) t.completedAt = new Date().toISOString(); hit++; } });
+      if (hit) value = JSON.stringify(tl);
+    }
+  }
+  const untouchedSincePatch = patchedList && value === patchedText;
+  const finalList = untouchedSincePatch ? patchedList : parseOr(value, null);
+  if (Array.isArray(finalList)) {
+    /* Only a patch nothing changed afterwards (no guard rewrote other rows) may skip the untouched rows. */
+    const onlyIds = untouchedSincePatch && touched && patchedOld ? touched : null;
+    /* with onlyIds, the rows that changed as they were is all stamping and the history need */
+    const beforeList = onlyIds ? Array.from(patchedOld.values()) : parseOr(before || '[]', []);
+    const stamped = stampRows(beforeList, finalList, onlyIds);
+    value = JSON.stringify(stamped);
+    store[req.params.key] = value;
+    writeToDisk();
+    writeHistory(req.params.key, before, stamped, (signedInUser(req) || {}).email || 'browser', onlyIds, before !== undefined && Array.isArray(beforeList) ? beforeList : undefined);
+    /* What the tab needs back: the records it touched as they now stand,
+       and any it does not hold the server's version of. */
+    let sent = null;
+    if (!patch) { const inc = parseOr((req.body || {}).value, null); if (Array.isArray(inc)) { sent = new Map(); inc.forEach((r) => { const k = rowKey(r); if (k !== null) sent.set(k, r); }); } }
+    const rows = stamped.filter((r) => {
+      const k = rowKey(r); if (k === null) return false;
+      if (touched) return touched.has(k);
+      if (!sent) return false;
+      const mine = sent.get(k);
+      return !mine || mine._mt !== r._mt || !sameRow(mine, r);
+    });
+    publishChange([req.params.key], (merged || keptStale.length) ? '' : (req.get('X-Client-Id') || ''));
+    return res.json({ key: req.params.key, ok: true, rows, gone, kept: keptStale, merged, conflicts, denied });
+  }
+  if (typeof value !== 'string') value = JSON.stringify(value);    // a record patched (see SAVE_GUARDED_TEXT)
   store[req.params.key] = value;
   writeToDisk();
-  publishChange([req.params.key], req.get('X-Client-Id') || '');
-  res.json({ key: req.params.key, value });
+  writeHistory(req.params.key, before, parseOr(value, null), (signedInUser(req) || {}).email || 'browser');
+  publishChange([req.params.key], merged ? '' : (req.get('X-Client-Id') || ''));
+  res.json({ key: req.params.key, ok: true, value: patch ? value : undefined, merged, denied });
 });
 
 // DELETE /api/storage/:key -> { key, deleted } | 404
@@ -1709,6 +2892,15 @@ app.put('/api/storage/:key', checkApiKey, (req, res) => {
 // and Appraisal modules, the old partner/level hierarchy), so their rows don't linger in
 // data.json or reappear in a full-system export.
 app.delete('/api/storage/:key', checkApiKey, (req, res) => {
+  const stale = buildRefusal(req);
+  if (stale) return res.status(409).json(stale);
+  if (req.params.key === 'sdcCourses' && !sdcServer.mayManage(signedInUser(req)))
+    return res.status(403).json({ error: 'Only an admin or a course manager can remove the course library.' });
+  if (req.params.key === 'sdcResults' && !((signedInUser(req) || {}).role === 'admin'))
+    return res.status(403).json({ error: 'Only an admin can remove assignment results.' });
+  if (req.params.key === 'lmsVideos' && !((signedInUser(req) || {}).role === 'admin'))
+    return res.status(403).json({ error: 'Only an admin can remove the video library.' });
+  if (!access.mayDeleteStore(signedInUser(req), req.params.key)) return res.status(403).json({ error: 'forbidden', message: 'Only an administrator can remove that whole list.' });
   if (store[req.params.key] === undefined) return res.status(404).json({ error: 'not found' });
   delete store[req.params.key];
   writeToDisk();
@@ -2140,7 +3332,7 @@ app.get('/api/public/pincode/:pin', (req, res) => {
   if (!publicScope(String(req.query.token || ''))) return res.status(404).json({ ok: false, message: 'This link is not valid any more.' });
   pinLookup(req, res);
 });
-app.get('/api/lookup/ifsc/:code', checkApiKey, (req, res) => {
+function ifscLookup(req, res) {
   const code = String(req.params.code || '').toUpperCase();
   if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(code)) return res.status(400).json({ ok: false, message: 'An IFSC is 11 characters, like SBIN0001234.' });
   cachedLookup('ifsc:' + code, async () => {
@@ -2148,8 +3340,15 @@ app.get('/api/lookup/ifsc/:code', checkApiKey, (req, res) => {
     if (status === 404) return { ok: false, notFound: true };
     if (status !== 200 || !json || !json.BANK) return { ok: false, message: 'the IFSC directory gave no usable answer' };
     return { ok: true, ifsc: code, bank: json.BANK, branch: json.BRANCH || '', city: json.CITY || '',
-      state: json.STATE || '', address: json.ADDRESS || '' };
+      state: json.STATE || '', address: json.ADDRESS || '', micr: json.MICR || '' };
   }, res);
+}
+app.get('/api/lookup/ifsc/:code', checkApiKey, ifscLookup);
+/* A client filling their own CIF types the IFSC too: the same lookup,
+   behind the same rule as the PIN one — a live link is the permission. */
+app.get('/api/public/ifsc/:code', (req, res) => {
+  if (!publicScope(String(req.query.token || ''))) return res.status(404).json({ ok: false, message: 'This link is not valid any more.' });
+  ifscLookup(req, res);
 });
 
 /* ---------------------------------------------------------------------
@@ -3132,6 +4331,13 @@ app.post('/api/connections/:id/test', checkApiKey, (req, res) => {
      - act on anything. It returns text. Every change to a BOSS record is
        made by BOSS, by a user who pressed something.
    --------------------------------------------------------------------- */
+/* A request that times out is destroyed, and destroying it also raises
+   'error' — so without this guard the caller's callback runs twice. The AI
+   provider call answers once (brought in with RIA AI, 23-11-2026). */
+function callOnce(cb) {
+  let called = false;
+  return function () { if (called) return; called = true; return cb.apply(this, arguments); };
+}
 const AI_MAX_CHARS = 120000;      // a request larger than this is a mistake, not a prompt
 const AI_TIMEOUT_MS = 60000;
 let aiCallSeq = 0;
@@ -3937,7 +5143,9 @@ function aumScopeFor(user, s) {
     return { kind: 'firm', label: 'Firm-wide: every client in this BOSS (administrator account)', clients: all };
   const m = s.team.find(t => t && t.id === user.member_id);
   if (!m) return { refuse: 'no_member', message: 'This sign-in is not linked to a team member, so BOSS cannot tell which clients are in its scope. Nothing was calculated.' };
-  if (aumMemberRole(m, s.config) === AUM_ADMIN_ROLE || m.scope === 'all')
+  /* several scopes at once (01-12-2026): "team,branch" adds up; "all" is the firm */
+  const parts = String(m.scope || 'own').split(',').map(x => x.trim());
+  if (aumMemberRole(m, s.config) === AUM_ADMIN_ROLE || parts.includes('all'))
     return { refuse: 'firm_wide_admin_only', message: 'Firm-wide AUM is available to administrator accounts only. This account’s scope covers the whole firm, so no total was given; an administrator can provide it.' };
   /* The Dashboard's Live AUM card needs CMS view: the page's can('CMS','view')
      — the module open to this role (config.moduleRoles.CMS; empty = open) and
@@ -3946,9 +5154,15 @@ function aumScopeFor(user, s) {
   const cmsOpen = !Array.isArray(cmsRoles) || !cmsRoles.length || cmsRoles.includes(aumMemberRole(m, s.config));
   if (!cmsOpen || !(m.perms && m.perms.CMS && m.perms.CMS.view))
     return { refuse: 'no_cms_view', message: 'Your account cannot see client AUM (it needs CMS view), so no AUM total was calculated.' };
-  if (m.scope === 'branch')
+  const hasTeam = parts.includes('team'), hasBranch = parts.includes('branch');
+  if (hasTeam && hasBranch) {
+    const ids = new Set([m.id].concat(aumDescendants(s.team, m.id).map(t => t.id)));
+    return { kind: 'team+branch', label: 'Your branch (' + (m.branch || 'none set') + ') and the ' + (ids.size - 1) + ' people who report to you',
+      clients: all.filter(c => c.branch === m.branch || ids.has(c.rmName)) };
+  }
+  if (hasBranch)
     return { kind: 'branch', label: 'Your branch: ' + (m.branch || '(no branch set on your profile)'), clients: all.filter(c => c.branch === m.branch) };
-  if (m.scope === 'team') {
+  if (hasTeam) {
     const ids = new Set([m.id].concat(aumDescendants(s.team, m.id).map(t => t.id)));
     return { kind: 'team', label: 'You and the ' + (ids.size - 1) + ' people who report to you', clients: all.filter(c => ids.has(c.rmName)) };
   }
@@ -4087,7 +5301,7 @@ function currentBuild() {
 const buildStamp = currentBuild();
 app.get('/api/health', (req, res) => res.set('Cache-Control', 'no-store').json({
   ok: true, keys: Object.keys(store).length, version: storeVersion,
-  build: currentBuild(), startedBuild: buildStamp,
+  build: currentBuild(), startedBuild: buildStamp, gate: BUILD_ID,
 }));
 
 // Hands the browser the shared API key from the environment, so the secret
@@ -4193,7 +5407,9 @@ app.post('/api/users/sync', checkApiKey, requireApiAdmin, (req, res) => {
 
   const password = String(body.password || '') || generatePassword();
   if (password.length < 8) return res.status(400).json({ ok: false, message: 'A password needs at least 8 characters.' });
-  insertMemberUser.run(email, hashPassword(password), role, memberId, crmRole, active, password);
+  insertMemberUser.run(email, hashPassword(password), role, memberId, crmRole, active, null);
+  // Returned once, below, to be emailed; never kept readable. They choose their own at first sign-in.
+  usersDb.prepare('UPDATE users SET must_change = 1 WHERE email = ?').run(email);
   const made = findUserByEmail.get(email);
   res.json({ ok: true, created: true, password, account: accountJson(made) });
 });
@@ -4204,8 +5420,131 @@ app.post('/api/users/:memberId/password', checkApiKey, requireApiAdmin, (req, re
   res.set('Cache-Control', 'no-store');
   if (!user) return res.status(404).json({ ok: false, message: 'That team member has no sign-in account yet.' });
   const password = generatePassword();
-  updateUserPassword.run(hashPassword(password), password, user.id);
+  setIssuedPassword.run(hashPassword(password), user.id);
   res.json({ ok: true, password, account: accountJson(findUserById.get(user.id)) });
+});
+
+/* Two-step sign-in for somebody else, from Setup (changes 15-11-2026).
+   An admin can switch it on — every sign-in then needs a code emailed to
+   that person's own address — or off, for somebody who has lost their
+   mailbox. No code is asked of the admin: the switch is theirs to make,
+   and the CRM writes it into the audit trail under their name. */
+app.post('/api/users/:memberId/2fa', checkApiKey, requireApiAdmin, (req, res) => {
+  const user = findUserByMember.get(String(req.params.memberId || ''));
+  res.set('Cache-Control', 'no-store');
+  if (!user) return res.status(404).json({ ok: false, message: 'That team member has no sign-in account yet.' });
+  const on = !!(req.body || {}).enabled;
+  if (on && !ADDRESS_RE.test(String(user.email || ''))) return res.status(400).json({ ok: false, message: 'Their sign-in address cannot receive a code.' });
+  setUserTwoFactor.run(on ? 1 : 0, user.id);
+  meOtp.delete(user.id);
+  res.json({ ok: true, enabled: on, account: accountJson(findUserById.get(user.id)) });
+});
+
+/* ---- READING THE HISTORY, AND PUTTING THINGS BACK (admin only) ------- */
+app.get('/api/history', checkApiKey, requireApiAdmin, (req, res) => {
+  const key = String(req.query.key || ''), id = String(req.query.id || '');
+  const limit = Math.min(500, Number(req.query.limit) || 200);
+  res.set('Cache-Control', 'no-store');
+  if (!key) return res.status(400).json({ ok: false, message: 'Which store?' });
+  res.json({ ok: true, entries: readHistory((e) => e.key === key && (!id || String(e.id) === id), limit) });
+});
+/* Records that were removed and are not back: what can be restored. */
+app.get('/api/history/deleted', checkApiKey, requireApiAdmin, (req, res) => {
+  const key = String(req.query.key || '');
+  res.set('Cache-Control', 'no-store');
+  const present = {};
+  const seen = new Set();
+  const list = readHistory((e) => e.op === 'remove' && (!key || e.key === key), 1000).filter((e) => {
+    const k = e.key + ':' + e.id;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    if (!present[e.key]) present[e.key] = new Set(storeList(e.key).map((r) => r && String(r.id)));
+    return !present[e.key].has(String(e.id));
+  });
+  res.json({ ok: true, entries: list.slice(0, 300) });
+});
+/* Undo one change (its fields go back to what they were, where nobody has
+   changed them again since), or bring a removed record back whole. Written
+   the way any save is: stamped, in the history itself, and live to every tab. */
+app.post('/api/history/undo', checkApiKey, requireApiAdmin, (req, res) => {
+  const hid = String((req.body || {}).hid || '');
+  res.set('Cache-Control', 'no-store');
+  const e = readHistory((x) => x.hid === hid, 1)[0];
+  if (!e) return res.status(404).json({ ok: false, message: 'That change is no longer in the history.' });
+  const before = store[e.key];
+  const cur = parseOr(before || 'null', null);
+  const by = ((signedInUser(req) || {}).email || 'admin') + ' (restored)';
+  let next, restored = [], kept = [];
+  if (Array.isArray(cur) || (cur === null && e.op !== 'update')) {
+    const list = Array.isArray(cur) ? cur.slice() : [];
+    const i = list.findIndex((r) => r && String(r.id) === String(e.id));
+    if (e.op === 'remove') {
+      if (i >= 0) return res.status(409).json({ ok: false, message: 'That record is already back.' });
+      if (e.record && e.record.key && list.some((r) => r && r.key && String(r.key) === String(e.record.key)))
+        return res.status(409).json({ ok: false, message: 'That line has been written again since — it is back already, and a second copy would count twice.' });
+      const rec = Object.assign({}, e.record); delete rec._mt;
+      list.push(rec); restored = ['the whole record'];
+    } else if (e.op === 'update') {
+      if (i < 0) return res.status(409).json({ ok: false, message: 'That record is not there any more — restore it first.' });
+      const row = Object.assign({}, list[i]);
+      Object.keys(e.before || {}).forEach((f) => {
+        if (JSON.stringify(row[f] === undefined ? null : row[f]) !== JSON.stringify((e.after || {})[f] === undefined ? null : e.after[f])) { kept.push(f); return; }
+        const v = e.before[f];
+        if (v === null) delete row[f]; else row[f] = v;
+        restored.push(f);
+      });
+      list[i] = row;
+    } else return res.status(400).json({ ok: false, message: 'An added record is removed from its own screen, not from here.' });
+    next = stampRows(Array.isArray(cur) ? cur : [], list);
+  } else if (cur && typeof cur === 'object' && e.op === 'update') {
+    next = Object.assign({}, cur);
+    const f = e.id;
+    if (JSON.stringify(next[f] === undefined ? null : next[f]) !== JSON.stringify((e.after || {}).value === undefined ? null : e.after.value)) kept.push(f);
+    else { const v = (e.before || {}).value; if (v === null || v === undefined) delete next[f]; else next[f] = v; restored.push(f); }
+  } else return res.status(409).json({ ok: false, message: 'That store has changed shape; nothing was restored.' });
+  if (!restored.length) return res.status(409).json({ ok: false, kept, message: 'Nothing was put back: ' + kept.join(', ') + ' changed again since, and the newer value stands.' });
+  store[e.key] = JSON.stringify(next);
+  writeToDisk();
+  writeHistory(e.key, before, next, by);
+  publishChange([e.key], '');
+  res.json({ ok: true, key: e.key, id: e.id, restored, kept });
+});
+
+/* Several removed records back at once (26-11-2026): one write per list, each record exactly as it
+   was kept; one already back is left alone and counted. Written the way any save is. */
+app.post('/api/history/restore', checkApiKey, requireApiAdmin, (req, res) => {
+  const hids = Array.isArray((req.body || {}).hids) ? req.body.hids.map(String).slice(0, 2000) : [];
+  res.set('Cache-Control', 'no-store');
+  if (!hids.length) return res.status(400).json({ ok: false, message: 'Choose what to restore.' });
+  const want = new Set(hids);
+  const entries = readHistory((x) => want.has(x.hid) && x.op === 'remove', hids.length);
+  const by = ((signedInUser(req) || {}).email || 'admin') + ' (restored)';
+  const byKey = new Map();
+  entries.forEach((e) => { if (!byKey.has(e.key)) byKey.set(e.key, []); byKey.get(e.key).push(e); });
+  const restored = [], already = [], keys = [];
+  for (const [key, list] of byKey) {
+    const before = store[key];
+    const cur = parseOr(before || 'null', null);
+    if (cur !== null && !Array.isArray(cur)) continue;
+    const rows = Array.isArray(cur) ? cur.slice() : [];
+    const have = new Set(rows.map((r) => r && String(r.id)));
+    /* A line BOSS works out (a client's imported platform line carries its own key) may have been
+       written again since under a new id: it is back already, and a second copy would count twice. */
+    const haveKey = new Set(rows.map((r) => r && r.key && String(r.key)).filter(Boolean));
+    list.forEach((e) => {
+      if (have.has(String(e.id)) || (e.record && e.record.key && haveKey.has(String(e.record.key)))) { already.push({ key, id: e.id }); return; }
+      if (e.record && e.record.key) haveKey.add(String(e.record.key));
+      const rec = Object.assign({}, e.record); delete rec._mt;
+      rows.push(rec); have.add(String(e.id)); restored.push({ key, id: e.id });
+    });
+    if (rows.length === (Array.isArray(cur) ? cur.length : 0)) continue;
+    const next = stampRows(Array.isArray(cur) ? cur : [], rows);
+    store[key] = JSON.stringify(next);
+    writeHistory(key, before, next, by);
+    keys.push(key);
+  }
+  if (keys.length) { writeToDisk(); publishChange(keys, ''); }
+  res.json({ ok: true, restored, already, missing: hids.length - entries.length, keys });
 });
 
 // Removing a team member removes the account with them.
@@ -4236,6 +5575,14 @@ function storeList(key) {
   if (raw === undefined) return [];
   try { const v = JSON.parse(raw); return Array.isArray(v) ? v : []; } catch (e) { return []; }
 }
+/* Setup › Automations can switch off the task the website raises; a missing
+   or unset value keeps the default (on), so nothing changes until someone does. */
+function automationTaskOn(id) {
+  const settings = storeValue('settings', {}) || {};
+  const rec = settings['automation.task.' + id];
+  if (rec && rec.value === false) return false;
+  return true;
+}
 function storeValue(key, fallback) {
   const raw = store[key];
   if (raw === undefined) return fallback;
@@ -4245,7 +5592,13 @@ function storeValue(key, fallback) {
    their submissions join the stream. The origin says it came from a client
    link rather than from a CRM tab, which is exactly the case no open browser
    should ignore. */
-function putList(key, list) { store[key] = JSON.stringify(list); publishChange([key], 'client-link'); }
+function putList(key, list) {
+  const before = store[key];
+  const next = stampRows(storeList(key), list);
+  store[key] = JSON.stringify(next);
+  writeHistory(key, before, next, 'server / client link');
+  publishChange([key], 'client-link');
+}
 
 /* ---------------------------------------------------------------------
    FIELD VALIDATION, on the side that cannot be bypassed.
@@ -4362,6 +5715,23 @@ function planOwnerFor(leadId) {
    A score already on the record is left alone: a later ISEQ replaces an
    earlier one only because it is the later submission, which is the row the
    page sends. */
+/* A CIF coming back marks the client's CIF received, here (changes
+   17-11-2026, item 5): the client's own page may not change their record,
+   so it used to stay on "Waiting for the client's CIF" though the form was
+   in. The staff page moves the stage on (cifHealStage in index.html). */
+function applyCifSubmissionToOwner(link, sub) {
+  if (!link || !sub) return false;
+  if (!/CIF/i.test(String(link.type || '')) && !/CIF/i.test(String(sub.type || ''))) return false;
+  if (link.recordModule !== 'CMS' || !link.recordId) return false;
+  const list = storeList('clients');
+  const rec = list.find((c) => c && c.id === link.recordId);
+  if (!rec || rec.cifSubmittedAt) return false;
+  rec.cifSubmittedAt = sub.submittedAt || new Date().toISOString();
+  rec.cifReceivedDate = String(rec.cifSubmittedAt).slice(0, 10);
+  rec.cifSubmissionId = sub.id || '';
+  putList('clients', list);
+  return true;
+}
 function applyIseqSubmissionToOwner(link, sub) {
   if (!link || !sub) return false;
   if (!/^ISEQ/.test(String(sub.type || ''))) return false;
@@ -4386,6 +5756,57 @@ function applyIseqSubmissionToOwner(link, sub) {
   putList(owner.key, owner.list);
   return true;
 }
+/* AN FQ RESULT IS WRITTEN ONTO THE LEAD HERE, as the ISEQ is: the page used
+   to be the only writer, and a stale save from any tab could then wipe it —
+   the adviser saw "Sent — not back yet" over a result that had come in.
+   Only a newer answer moves it, so nothing newer is ever walked back. */
+function applyFqSubmissionToLead(link, sub) {
+  if (!sub || !/^FQ/.test(String(sub.type || ''))) return false;
+  if (sub.score === undefined || sub.score === null) return false;
+  const leadId = (link && link.leadId) || sub.leadId;
+  if (!leadId) return false;
+  const list = storeList('leads');
+  const lead = list.find((l) => l && l.id === leadId);
+  if (!lead) return false;
+  const when = sub.submittedAt || new Date().toISOString();
+  if (lead.fqAnsweredAt && String(lead.fqAnsweredAt) >= String(when) && lead.fqScore !== undefined && lead.fqScore !== null) return false;
+  lead.fqScore = sub.score;
+  if (sub.maxScore !== undefined) lead.fqMaxScore = sub.maxScore;
+  if (sub.category) lead.fqCategory = sub.category;
+  lead.fqPercent = Number(sub.maxScore) > 0 ? Math.round(Number(sub.score) / Number(sub.maxScore) * 100) : (lead.fqPercent || 0);
+  if (sub.sections) lead.fqSections = sub.sections;
+  lead.fqFormType = sub.type;
+  lead.fqTestDate = String(when).slice(0, 10);
+  lead.fqAnsweredAt = when;
+  if (link && link.token && !lead.fqDocToken) { lead.fqDocToken = link.token; lead.fqSentAt = lead.fqSentAt || link.createdAt || when; }
+  putList('leads', list);
+  return true;
+}
+/* Once, at start: an FQ result, or the "sent" mark of an FQ link, that a
+   stale save took off a lead is put back from what is on file — the
+   submission and the link themselves were never touched. Blanks and older
+   answers only. */
+function repairFqOnLeads() {
+  try {
+    const links = storeList('docLinks');
+    let fixed = 0;
+    storeList('docSubmissions').filter((s) => s && /^FQ/.test(String(s.type || '')) && s.score !== undefined && s.score !== null)
+      .sort((a, b) => String(a.submittedAt || '').localeCompare(String(b.submittedAt || '')))
+      .forEach((s) => { const link = links.find((l) => l && l.token === s.token); if (applyFqSubmissionToLead(link || { leadId: s.leadId }, s)) fixed++; });
+    const list = storeList('leads');
+    let sent = 0;
+    links.filter((l) => l && l.leadId && /^FQ/.test(String(l.type || '')))
+      .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')))
+      .forEach((l) => {
+        const lead = list.find((x) => x && x.id === l.leadId);
+        if (!lead || lead.fqDocToken) return;
+        lead.fqDocToken = l.token; lead.fqSentAt = l.createdAt || ''; sent++;
+      });
+    if (sent) putList('leads', list);
+    if (fixed || sent) { writeToDisk(); console.log('FQ repair: ' + fixed + ' result(s) and ' + sent + ' sent mark(s) put back on leads'); }
+  } catch (e) { console.error('FQ repair failed', e); }
+}
+
 /* An input sheet coming back IS the answer of record, so the server writes it
    onto the lead or client itself rather than trusting the page to. The page
    still does its own half — the stage it moves, the notification it raises —
@@ -4442,6 +5863,8 @@ function publicScope(token) {
   const team = storeList('team');
 
   const link = links.find((l) => l && l.token === token);
+  /* A copy deleted in the Forms module no longer opens (19-11-2026). */
+  if (link && link.deletedAt) return null;
   if (link) {
     const lead = link.leadId ? leads.find((l) => l.id === link.leadId) : null;
     // A lead that converted while its link was out with the client is no longer
@@ -4744,7 +6167,9 @@ app.post('/api/public/patch', (req, res) => {
         // …and an ISEQ, whichever link it came back on. A submission whose
         // link has gone still names its lead, so it is applied from the row.
         if (link) applyIseqSubmissionToOwner(link, row);
+        if (link) applyCifSubmissionToOwner(link, row);
         else if (row.leadId) applyIseqSubmissionToOwner({ leadId: row.leadId }, row);
+        applyFqSubmissionToLead(link || { leadId: row.leadId }, row);
       });
       // …and whoever owns that record is told, so a submission that lands
       // while nobody is looking at the right screen is still waiting for
@@ -4765,8 +6190,15 @@ app.post('/api/public/patch', (req, res) => {
       if (idx < 0) { refused.push(key + '/' + id); continue; }
       if (!scope.ids.has(id) && !rowInScope(list[idx], scope)) { refused.push(key + '/' + id); continue; }
       // Merge rather than replace: the page only ever held part of the store,
-      // and must not be able to blank a field it never saw.
-      list[idx] = mergeFromClient(list[idx], row);
+      // and must not be able to blank a field it never saw. A page sends only
+      // the fields it changed (__set / __unset); an older page sent its whole
+      // copy, which is still merged as it always was.
+      if (row && row.__set && typeof row.__set === 'object') {
+        const set = Object.assign({}, row.__set); delete set.id; delete set._mt;
+        const next = mergeFromClient(list[idx], set);
+        (Array.isArray(row.__unset) ? row.__unset : []).forEach((f) => { if (f !== 'id' && f !== '_mt' && f !== 'formData') delete next[f]; });
+        list[idx] = next;
+      } else list[idx] = mergeFromClient(list[idx], row);
       touched = true;
     }
     if (touched) putList(key, list);
@@ -4885,11 +6317,18 @@ app.post('/api/public/mail', (req, res) => {
    WEBSITE FQ LEADS — the public "Know Your FQ Score" test on the
    Finowise website.
 
-   The client takes the test on the website and is asked, after seeing
-   their score, whether they want to talk to the team. Only on "Yes"
-   does the website post here. One lead per client: the mobile number is
-   the key, so a client who takes the test twice updates the lead they
-   already have instead of making a second one.
+   The website posts twice for one test, both with the test's attemptId:
+     step "details"  when the client gives name + mobile to see the result:
+                     the lead is stored at once, "no call time chosen yet";
+     step "call"     when they fill "When suits you?" (Select Preferred Time
+                     with 1-3 times, or Any Time): the same lead (found by the
+                     attemptId) gets the call request, the RM's task and a
+                     notification. If the details post never arrived, this
+                     one creates the lead.
+   A post with no step (older cached pages) is a "call" post. Same mobile and
+   same name: the client's existing lead is updated with the new test. Same
+   mobile, different name: a new lead that names the earlier one(s). A repeat
+   post of the same step (the website retries on a network error) adds nothing.
 
    Where it lands:
      branch  the client's city, matched (ignoring case) against the
@@ -4928,7 +6367,7 @@ function websiteLeadThrottled(req) {
   // A call from this machine itself is not a stranger: nginx hands every
   // visitor's own address on (trust proxy), so only the server, its health
   // checks and the test suites ever arrive as loopback.
-  if (ip === '127.0.0.1' || ip === '::1') return false;
+  if (ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1') return false;
   const hits = (websiteLeadHits.get(ip) || []).filter((t) => now - t < 60 * 1000);
   hits.push(now);
   websiteLeadHits.set(ip, hits);
@@ -4975,7 +6414,8 @@ app.post('/api/public/website-lead', (req, res) => {
   if (!websiteLeadCors(req, res)) return res.status(403).json({ ok: false, message: 'This website is not allowed to send leads.' });
   if (websiteLeadThrottled(req)) return res.status(429).json({ ok: false, message: 'Too many requests. Please try again in a minute.' });
   const b = req.body || {};
-  if (b.consent !== true) return res.status(400).json({ ok: false, message: 'Consent to connect is required.' });
+  const step = String(b.step || '') === 'details' ? 'details' : 'call';
+  if (step === 'call' && b.consent !== true) return res.status(400).json({ ok: false, message: 'Consent to connect is required.' });
 
   const name = wlText(b.name, 80);
   const digits = String(b.mobile || '').replace(/\D/g, '');
@@ -5011,6 +6451,16 @@ app.post('/api/public/website-lead', (req, res) => {
     const t = String(v || '').trim();
     if (t && !slots.includes(t)) slots.push(t);
   });
+  /* The client chooses "Select Preferred Time" (1-3 times) or "Any Time".
+     The choice is kept on the lead as said, never left blank, and no time is
+     made up for an Any Time request. (Older pages send no choice: times
+     given = Preferred Time, none = Any Time.) */
+  const prefRaw = String(b.timePreference || '').toLowerCase();
+  const timePreference = step === 'details' ? 'Not chosen yet'
+    : prefRaw === 'any' ? 'Any Time' : prefRaw === 'preferred' ? 'Preferred Time' : (slots.length ? 'Preferred Time' : 'Any Time');
+  if (timePreference !== 'Preferred Time') slots.length = 0;
+  else if (!slots.length) wrong.push('Please give at least one preferred time, or choose Any Time.');
+  const note = wlText(b.note, 500);
   if (slots.length > 3) wrong.push('Please give at most 3 times.');
   if (slots.some((t) => !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(t) || isNaN(new Date(t + ':00+05:30'))))
     wrong.push('One of the times is not a complete date and time.');
@@ -5019,8 +6469,9 @@ app.post('/api/public/website-lead', (req, res) => {
   if (wrong.length) return res.status(400).json({ ok: false, message: wrong.join(' ') });
   const slotText = (t) => new Date(t + ':00+05:30').toLocaleString('en-IN', { timeZone: 'Asia/Kolkata',
     weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
-  const timesLine = slots.length ? 'Times they offered: ' + slots.map(slotText).join(' · ')
-    : 'They gave no times — they would like you to offer one.';
+  const timesLine = timePreference === 'Preferred Time' ? 'Preferred time' + (slots.length > 1 ? 's' : '') + ': ' + slots.map(slotText).join(' · ')
+    : timePreference === 'Any Time' ? 'Call time: Any Time — call them whenever it suits.'
+    : 'No call time chosen yet.';
 
   // The website asks the BOSS assessment itself (one bank per age group), so
   // the result is stored in the same fields an FQ link fills: points of the
@@ -5043,14 +6494,15 @@ app.post('/api/public/website-lead', (req, res) => {
     stage: stageKey, stageLabel: wlText(fq.stageLabel, 40),
     points: hasPoints ? points : null, maxPoints: hasPoints ? maxPoints : null, sections,
     completedAt: isNaN(completed) ? now : completed.toISOString(),
-    receivedAt: now, consentToConnect: true, consentAt: now,
-    referralName, occupation, city,
+    receivedAt: now, consentToConnect: step === 'call', consentAt: step === 'call' ? now : null,
+    referralName, occupation, city, timePreference,
+    callSlots: step === 'call' ? slots.slice() : [], callNote: step === 'call' ? note : '',
   };
   const when = new Date(fqTest.completedAt).toLocaleString('en-IN', { timeZone: BUSINESS_TZ });
   const summary = 'Website FQ Test — score ' + score + '/100' + (hasPoints ? ' · ' + points + ' of ' + maxPoints + ' points' : '')
     + (fqTest.band ? ' (' + fqTest.band + ')' : '') + (fqTest.stageLabel ? ' · ' + fqTest.stageLabel : '')
     + ', completed ' + when + '.\nReferral: ' + (referralName || '—') + ' · Occupation: ' + (occupation || '—')
-    + ' · City: ' + city + '\nClient consented to connect with the team. ' + timesLine + '\n'
+    + ' · City: ' + city + '\n' + (step === 'call' ? 'Client consented to connect with the team. ' : 'Client gave their details to see the FQ result. ') + timesLine + '\n'
     + answers.map((a) => a.no + '. [' + a.pillar + '] ' + a.question + ' → ' + (a.option ? a.option + ') ' : '') + a.answer).join('\n');
 
   const fqFields = {
@@ -5065,8 +6517,70 @@ app.post('/api/public/website-lead', (req, res) => {
   if (sections.length) fqFields.fqSections = sections;
   if (stageKey) fqFields.fqFormType = stageKey;
   const leads = storeList('leads');
-  const existing = leads.find((l) => l && !l.deletedAt
-    && String(l.mobile || '').replace(/\D/g, '').slice(-10) === mobile);
+  const sameMobile = (l) => l && !l.deletedAt && String(l.mobile || '').replace(/\D/g, '').slice(-10) === mobile;
+
+  /* One test, one lead. The website gives each test an attemptId and posts
+     again when the network fails, so a second post of the same test is the
+     same lead, answered "ok" with nothing added. (Pages cached from before
+     attemptId existed are matched on mobile + the moment the test finished.) */
+  const attemptId = /^[A-Za-z0-9_-]{8,64}$/.test(String(fq.attemptId || '')) ? String(fq.attemptId) : '';
+  if (attemptId) fqTest.attemptId = attemptId;
+  const repeat = leads.find((l) => sameMobile(l) && l.fqTest && (attemptId
+    ? l.fqTest.attemptId === attemptId
+    : !isNaN(completed) && !l.fqTest.attemptId && l.fqTest.completedAt === fqTest.completedAt));
+  const thanks = 'Thank you! Our team will get in touch with you shortly.';
+  if (repeat) {
+    const callDone = repeat.meetingRequest && attemptId && repeat.meetingRequest.attemptId === attemptId;
+    if (step === 'details' || !attemptId || callDone) return res.json({ ok: true, created: false, repeat: true, leadId: repeat.id, message: thanks });
+    // "When suits you?" for a test whose details are already on this lead
+    const lead = repeat;
+    lead.meetingRequest = { at: now, slots, note, preference: timePreference, status: 'Open', source: 'Website FQ Test', timesOffered: slots.length, attemptId };
+    lead.callTimePreference = timePreference;
+    lead.consentToConnect = true;
+    /* The call request belongs to this attempt: written on the latest copy and on the same attempt in
+       the history, so a later test does not lose it (26-11-2026). */
+    const callOn = (t) => { if (!t || (attemptId && t.attemptId !== attemptId)) return;
+      t.timePreference = timePreference; t.consentToConnect = true; t.consentAt = now; t.callSlots = slots.slice(); t.callNote = note; };
+    callOn(lead.fqTest);
+    (Array.isArray(lead.fqHistory) ? lead.fqHistory : []).forEach(callOn);
+    lead.description = (lead.description ? lead.description + '\n\n' : '') + 'Call time chosen on the website (' + new Date(now).toLocaleString('en-IN', { timeZone: BUSINESS_TZ })
+      + '): ' + timesLine + (note ? '\nWhat they would like to cover: ' + note : '');
+    lead.updatedAt = now;
+    putList('leads', leads);
+    if (lead.assignedTo && automationTaskOn('webMeetingRequest')) {
+      const tasks = storeList('tasks');
+      tasks.push({ id: 'DST-' + Math.random().toString(36).slice(2, 7).toUpperCase() + Date.now().toString().slice(-4),
+        taskType: 'Client Meeting Request', leadId: lead.id, assignTo: lead.assignedTo,
+        assignedDate: now.slice(0, 10), dueDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
+        urgencyLevel: 'High', overallStatus: 'Not Started',
+        description: 'Wants to meet (website FQ test, score ' + score + '/100). ' + timesLine });
+      putList('tasks', tasks);
+      const list = storeList('notifications');
+      list.push({ id: 'NTF-' + Math.random().toString(36).slice(2, 7).toUpperCase() + Date.now().toString().slice(-4),
+        at: now, userId: lead.assignedTo, title: 'Website lead chose a call time: ' + name,
+        body: 'FQ score ' + score + '/100 · ' + city + (lead.branch ? ' · ' + lead.branch + ' branch' : '') + '. ' + timesLine,
+        view: 'lms', arg: lead.id, kind: 'submission', by: 'Website' });
+      putList('notifications', list);
+    }
+    const audit = storeList('auditLog');
+    audit.push({ id: 'AUD-' + Math.random().toString(36).slice(2, 7).toUpperCase() + Date.now().toString().slice(-4),
+      at: now, by: 'Website', module: 'LMS', recordId: lead.id, action: 'Edit',
+      details: [{ field: 'Call time (website)', oldValue: 'Not chosen yet', newValue: timePreference + (slots.length ? ': ' + slots.join(', ') : '') }] });
+    putList('auditLog', audit);
+    writeToDisk();
+    return res.json({ ok: true, created: false, updated: true, leadId: lead.id, message: thanks });
+  }
+
+  /* Same mobile AND same name: the same person taking the test again, so
+     their lead is updated (new score, new call request, history kept).
+     Same mobile with a different name (a family member on one phone) is a
+     new lead: it names the earlier lead(s) and keeps their branch and RM
+     while that RM is still active. */
+  const normName = (v) => String(v || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const leadName = (l) => normName(l.name || [l.firstName, l.lastName].filter(Boolean).join(' '));
+  const earlier = leads.filter(sameMobile)
+    .sort((x, y) => String(y.updatedAt || y.createdAt || '').localeCompare(String(x.updatedAt || x.createdAt || '')));
+  const existing = earlier.find((l) => leadName(l) === normName(name));
   let lead, created = false;
   if (existing) {
     lead = existing;
@@ -5078,36 +6592,49 @@ app.post('/api/public/website-lead', (req, res) => {
     if (!lead.assignedTo) lead.assignedTo = websiteLeadRm(lead.branch, leads);
     Object.assign(lead, fqFields);
     lead.fqTest = fqTest;
-    lead.fqHistory = (Array.isArray(lead.fqHistory) ? lead.fqHistory : []).concat([fqTest]).slice(-10);
-    lead.consentToConnect = true;
+    lead.fqHistory = (Array.isArray(lead.fqHistory) ? lead.fqHistory : []).concat([fqTest]).slice(-50);
+    if (step === 'call') lead.consentToConnect = true;
     lead.description = (lead.description ? lead.description + '\n\n' : '') + summary;
     lead.updatedAt = now;
   } else {
     created = true;
+    const prev = earlier[0];
+    const prevRmActive = prev && prev.assignedTo && storeList('team').some((t) => t && t.id === prev.assignedTo && !t.deletedAt
+      && !/inactive|left|disabled|deactivated/i.test(String(t.status || 'Active')));
     const parts = name.split(' ');
-    const branch = websiteLeadBranch(city);
+    const branch = (prev && prev.branch) || websiteLeadBranch(city);
+    const earlierLine = earlier.length
+      ? 'Earlier lead' + (earlier.length > 1 ? 's' : '') + ' with this mobile (a different name): '
+        + earlier.slice(0, 5).map((l) => l.id).join(', ') + '.\n'
+      : '';
     lead = {
       id: websiteLeadId(),
       firstName: parts[0], lastName: parts.slice(1).join(' '),
       mobile, email, city, branch,
       source: 'Website', callType: 'Inbound',
       referralName, occupation,
-      assignedTo: websiteLeadRm(branch, leads),
+      assignedTo: prevRmActive ? prev.assignedTo : websiteLeadRm(branch, leads),
       fqTest, fqHistory: [fqTest],
-      consentToConnect: true,
-      description: summary,
+      consentToConnect: step === 'call',
+      description: earlierLine + summary,
       status: 'created',
       blueprintHistory: [{ state: 'created', at: now, by: 'Website' }],
       createdAt: now, createdBy: 'Website',
     };
+    if (earlier.length) lead.earlierLeadIds = earlier.slice(0, 10).map((l) => l.id);
     Object.assign(lead, fqFields);
     leads.push(lead);
   }
-  lead.meetingRequest = { at: now, slots, note: '', status: 'Open', source: 'Website FQ Test', timesOffered: slots.length };
+  if (step === 'call') {
+    lead.meetingRequest = { at: now, slots, note, preference: timePreference, status: 'Open', source: 'Website FQ Test', timesOffered: slots.length, attemptId };
+    lead.callTimePreference = timePreference;
+  } else if (created || !lead.callTimePreference) {
+    lead.callTimePreference = timePreference;
+  }
   putList('leads', leads);
 
   // The same task the LMS raises when a client asks to meet from their FQ page.
-  if (lead.assignedTo) {
+  if (lead.assignedTo && step === 'call' && automationTaskOn('webMeetingRequest')) {
     const tasks = storeList('tasks');
     tasks.push({ id: 'DST-' + Math.random().toString(36).slice(2, 7).toUpperCase() + Date.now().toString().slice(-4),
       taskType: 'Client Meeting Request', leadId: lead.id, assignTo: lead.assignedTo,
@@ -5128,15 +6655,19 @@ app.post('/api/public/website-lead', (req, res) => {
     list.push({
       id: 'NTF-' + Math.random().toString(36).slice(2, 7).toUpperCase() + Date.now().toString().slice(-4),
       at: now, userId: lead.assignedTo,
-      title: (created ? 'New website lead: ' : 'Website lead took the FQ test again: ') + name,
-      body: 'FQ score ' + score + '/100 · ' + city + (lead.branch ? ' · ' + lead.branch + ' branch' : '') + '. They asked to talk to the team. ' + timesLine,
+      title: (created ? (earlier.length ? 'New website lead (same mobile as ' + earlier[0].id + '): ' : 'New website lead: ')
+        : 'Website lead took the FQ test again: ') + name,
+      body: 'FQ score ' + score + '/100 · ' + city + (lead.branch ? ' · ' + lead.branch + ' branch' : '') + '. '
+        + (step === 'call' ? 'They asked to talk to the team. ' : '') + timesLine,
       view: 'lms', arg: lead.id, kind: 'submission', by: 'Website',
     });
     putList('notifications', list);
   }
   writeToDisk();
-  res.json({ ok: true, created, message: 'Thank you! Our team will get in touch with you shortly.' });
+  res.json({ ok: true, created, leadId: lead.id, message: thanks });
 });
+
+
 
 /* =====================================================================
    WEBSITE BLUEPRINT FORMS — the five goal cards on the Finowise website.
@@ -5450,7 +6981,9 @@ app.get('/config.js', (req, res) => {
          // Who is signed in, so the CRM can work as them rather than as
          // whichever team member happens to be first in the list.
          + 'window.CRM_USER_EMAIL = ' + JSON.stringify((user && user.email) || '') + ';'
-         + 'window.CRM_MEMBER_ID = ' + JSON.stringify((user && user.member_id) || '') + ';');
+         // The member this sign-in is (its own link, else its official or personal address —
+         // which the page may not be shown, access.js keeping personal details private).
+         + 'window.CRM_MEMBER_ID = ' + JSON.stringify((user && user.member_id) || ((memberOfUser(user) || {}).id) || '') + ';');
 });
 
 /* ---------------------------------------------------------------------
@@ -5569,8 +7102,12 @@ function memberEmail(m) {
 function memberOfUser(user) {
   if (!user) return null;
   const team = storeList('team');
+  const want = String(user.email || '').trim().toLowerCase();
+  const live = team.filter((t) => t && !t.deletedAt);
+  const personal = want ? live.filter((t) => String(t.personalEmail || '').trim().toLowerCase() === want) : [];
   return team.find((t) => t && t.id === user.member_id)
-    || team.find((t) => t && t.email && String(t.email).toLowerCase() === String(user.email || '').toLowerCase()) || null;
+    || (want && live.find((t) => String(t.email || '').trim().toLowerCase() === want))
+    || (personal.length === 1 ? personal[0] : null) || null;
 }
 
 /* ---- the ledger: what went out, so nothing goes twice ---- */
@@ -5707,6 +7244,15 @@ function weekStartOfDate(date, startsMonday) {
   d.setUTCDate(d.getUTCDate() - (startsMonday ? (dow + 6) % 7 : dow));
   return d.toISOString().slice(0, 10);
 }
+/* Was this activity done on this day? A recurring slot records each day it
+   was completed in doneOn[date]; one saved before that, or a slot on a
+   single day, carries status Completed and the day it was done. The same
+   rule as dwtDoneEntry() in the browser. */
+function activityDoneOn(a, date) {
+  if (a.doneOn && a.doneOn[date]) return true;
+  const recurring = (a.days && a.days.length > 1) || a.repeatWeekly;
+  return a.status === 'Completed' && (!recurring || (a.completedOn || a.date) === date);
+}
 function activityOccursOn(a, day, startsMonday) {
   if ((a.skipDates || []).includes(day)) return false;
   if (day < a.date && !(a.days && a.days.length)) return false;
@@ -5749,7 +7295,7 @@ function scheduledToday(memberId, date, startsMonday) {
   storeList('workActivities').forEach((a) => {
     if (!a || a.deletedAt || a.userId !== memberId || !activityOccursOn(a, date, startsMonday)) return;
     if (a.status === 'Cancelled') return;
-    if (a.status === 'Completed' && (a.completedOn === date || !(a.days && a.days.length > 1) && !a.repeatWeekly)) return;
+    if (activityDoneOn(a, date)) return;
     if ((a.startedOn || {})[date]) return;
     const start = clockMins(a.plannedStart);
     if (start === null) return;
@@ -5913,7 +7459,8 @@ function djtDayWork(memberId, date, startsMonday) {
   const who = (r) => (r.clientId ? nameOfClient(r.clientId) : (r.leadId ? nameOfLead(r.leadId) : (r.withName || '')));
   storeList('tasks').forEach((t) => {
     if (!t || t.deletedAt || t.parentTaskId || t.assignTo !== memberId || t.dueDate !== date) return;
-    out.push({ src: 'DST', title: t.description || t.taskType || t.id, detail: [t.taskType, who(t)].filter(Boolean).join(' · '),
+    const tt = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(t.taskTime || '')) ? t.taskTime : '';
+    out.push({ src: 'DST', title: t.description || t.taskType || t.id, detail: [t.taskType, who(t)].filter(Boolean).join(' · '), time: tt,
       status: t.overallStatus || 'Not Started', done: t.overallStatus === 'Completed', cancelled: t.overallStatus === 'Cancelled' });
   });
   storeList('meetings').forEach((m) => {
@@ -5937,7 +7484,7 @@ function djtDayWork(memberId, date, startsMonday) {
   storeList('workActivities').forEach((a) => {
     if (!a || a.deletedAt || a.userId !== memberId || !activityOccursOn(a, date, startsMonday)) return;
     const at = clockMins(a.plannedStart);
-    const done = a.status === 'Completed' && (a.completedOn === date || !(a.days && a.days.length > 1) && !a.repeatWeekly);
+    const done = activityDoneOn(a, date);
     out.push({ src: 'DWT', title: a.title || a.activityType || 'Activity', detail: [a.activityType, who(a)].filter(Boolean).join(' · '),
       time: at === null ? '' : clockText(at), status: done ? 'Completed' : (a.status === 'Cancelled' ? 'Cancelled' : 'Planned'), done, cancelled: a.status === 'Cancelled' });
   });
@@ -6055,12 +7602,112 @@ app.get('/api/attendance/today', checkApiKey, (req, res) => {
 });
 
 // Serve the CRM itself — one process, one command, no separate static host needed.
-app.use(express.static(path.join(__dirname, 'public')));
-app.get('/*splat', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+/* The page and its scripts, compressed once per version of each file and
+   kept: the page alone is 6 MB, about a sixth of that compressed. Revalidated
+   on every load as before (max-age=0 + ETag), so a deploy is picked up at once. */
+/* THE PAGE KNOWS WHICH BUILD IT IS (19-11-2026).
+
+   A page used to ask the server which build it was (/api/build) after it
+   opened. A copy of an older page — restored by the browser from its cache,
+   or one whose first ask failed — asked, got today's answer, and its saves
+   went through as current: old code, including the clash question an older
+   build still asked ("yours: blank"), writing over today's. Now the build is
+   written into the page as it is sent. An old copy carries its old build,
+   its saves are refused as outdated, and what it changed is sent after a
+   reload. The page is never used from cache without asking (no-cache). */
+const pageCache = { key: '', raw: null, gz: null };
+function stampedPage(cb) {
+  const file = path.join(PUBLIC_DIR, 'index.html');
+  fs.stat(file, (err, st) => {
+    if (err) return cb(err);
+    const key = BUILD_ID + '-' + st.size + '-' + Math.round(st.mtimeMs);
+    if (pageCache.key === key) return cb(null, pageCache);
+    fs.readFile(file, 'utf8', (e2, html) => {
+      if (e2) return cb(e2);
+      const stamp = '<script>window.CRM_BUILD=' + JSON.stringify(BUILD_ID) + ';window.CRM_BUILD_STAMPED=true;</script>';
+      const out = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (m) => m + stamp) : stamp + html;
+      const raw = Buffer.from(out, 'utf8');
+      zlib.gzip(raw, { level: 9 }, (e3, gz) => {
+        if (e3) return cb(e3);
+        Object.assign(pageCache, { key, raw, gz, tag: 'W/"p-' + key.replace(/[^\w-]/g, '') + '"' });
+        cb(null, pageCache);
+      });
+    });
+  });
+}
+function sendPage(req, res, next) {
+  stampedPage((err, pg) => {
+    if (err) return next(err);
+    res.setHeader('Vary', 'Accept-Encoding');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('ETag', pg.tag);
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    if (req.get('If-None-Match') === pg.tag) { res.status(304); return res.end(); }
+    const gz = acceptsGzip(req), body = gz ? pg.gz : pg.raw;
+    if (gz) res.setHeader('Content-Encoding', 'gzip');
+    res.setHeader('Content-Length', body.length);
+    res.status(200);
+    return req.method === 'HEAD' ? res.end() : res.end(body);
+  });
+}
+/* SKILL DEVELOPMENT CENTER (01-12-2026, taken from the FreedomLifex build):
+   courses with per-course access, thumbnails and covers, the graded course
+   assignment (skill-center-server.js), and its training-video library
+   (lms-videos.js). No S3 here: videos and images are kept on the server's
+   disk and streamed with byte ranges. They are kept in MEDIA_ROOT, NOT in the
+   data folder: every deploy copies the data folder whole and keeps twenty
+   copies (deploy/boss-finowise/autodeploy.sh), which training videos of a GB
+   each would fill the disk with. On the server the data folder is
+   /home/finowise-b2c/data, so the videos go to /home/finowise-b2c/media.
+   CRM_MEDIA_DIR sets the place outright. */
+const MEDIA_ROOT = process.env.CRM_MEDIA_DIR
+  || (path.basename(path.dirname(DB_FILE)) === 'data' ? path.join(path.dirname(path.dirname(DB_FILE)), 'media') : path.join(path.dirname(DB_FILE), 'media'));
+var sdcServer = require('./skill-center-server').install({ app, checkApiKey, signedInUser, storeList, storeValue,
+  dataDir: MEDIA_ROOT, s3: null, cluster: null, preload: null, putList, writeToDisk });
+require('./lms-videos').install({ app, express, checkApiKey, signedInUser, storeList, store, writeToDisk, writeHistory, publishChange,
+  isPartnerSide: () => false, s3: null, dataDir: MEDIA_ROOT }).useSkillCenter(sdcServer);
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  const p = req.path;
+  if (p === '/' || p === '/index.html' || (!/\.[a-z0-9]+$/i.test(p) && !/^\/api\//.test(p))) return sendPage(req, res, next);
+  next();
 });
+const gzFiles = new Map();
+app.use((req, res, next) => {
+  if ((req.method !== 'GET' && req.method !== 'HEAD') || !acceptsGzip(req)) return next();
+  const p = req.path;
+  if (!/\.(js|css)$/i.test(p)) return next();
+  let file;
+  try { file = path.join(PUBLIC_DIR, decodeURIComponent(p)); } catch (e) { return next(); }
+  if (file.indexOf(PUBLIC_DIR + path.sep) !== 0) return next();
+  fs.stat(file, (err, st) => {
+    if (err || !st.isFile()) return next();
+    const tag = 'W/"gz-' + st.size.toString(16) + '-' + Math.round(st.mtimeMs).toString(16) + '"';
+    const type = /\.html$/i.test(file) ? 'text/html; charset=utf-8' : /\.css$/i.test(file) ? 'text/css; charset=utf-8' : 'application/javascript; charset=utf-8';
+    res.setHeader('Vary', 'Accept-Encoding');
+    res.setHeader('Cache-Control', 'public, max-age=0');
+    res.setHeader('ETag', tag);
+    if (req.get('If-None-Match') === tag) { res.status(304); return res.end(); }
+    const send = (gz) => {
+      res.setHeader('Content-Type', type); res.setHeader('Content-Encoding', 'gzip'); res.setHeader('Content-Length', gz.length);
+      res.status(200); return req.method === 'HEAD' ? res.end() : res.end(gz);
+    };
+    const hit = gzFiles.get(file);
+    if (hit && hit.tag === tag) return send(hit.gz);
+    fs.readFile(file, (e2, buf) => {
+      if (e2) return next();
+      zlib.gzip(buf, { level: 9 }, (e3, gz) => { if (e3) return next(); gzFiles.set(file, { tag, gz }); send(gz); });
+    });
+  });
+});
+app.use(express.static(PUBLIC_DIR));
+app.get('/*splat', (req, res, next) => sendPage(req, res, next));
 
 const HOST = process.env.HOST || '0.0.0.0'; // in production bind to 127.0.0.1 so only nginx can reach it
+repairFqOnLeads();
+try { if (mergeDuplicateReviews()) writeToDisk(); } catch (e) { console.error('Merging duplicate reviews failed:', e && e.message); }
+try { if (restoreDwtRemoved()) writeToDisk(); } catch (e) { console.error('Restoring DWT items failed:', e && e.message); }
+try { if (mergeBranches()) writeToDisk(); } catch (e) { console.error('Merging branch names failed:', e && e.message); }
 app.listen(PORT, HOST, () => {
   console.log(`BOSS server running on http://localhost:${PORT}`);
   console.log(`Database file: ${DB_FILE}`);

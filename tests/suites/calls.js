@@ -21,6 +21,7 @@
      · an administrator configures calls; nobody else can, and secrets never
        come back out. */
 const {suite} = require('../lib/harness');
+const login = require('../lib/login');
 const ready = require('../lib/ready');
 const {spawn, execFileSync} = require('child_process');
 const fs = require('fs'), path = require('path'), os = require('os');
@@ -45,9 +46,7 @@ suite({media: true}, async t => {
     const ctx = await t.page.context().browser().newContext({permissions: ['camera', 'microphone']});
     const page = await ctx.newPage();
     page.on('dialog', d => d.accept().catch(() => {}));
-    await page.goto(t.base + '/login', {waitUntil: 'domcontentloaded'});
-    await page.fill('#email', email); await page.fill('#password', PW);
-    await Promise.all([page.waitForNavigation({waitUntil: 'domcontentloaded'}), page.click('button[type=submit]')]);
+    await login(page, t.base, email, PW);
     await ready(page); await page.waitForTimeout(800);
     return {ctx, page};
   };

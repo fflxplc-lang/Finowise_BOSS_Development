@@ -170,25 +170,27 @@ suite(async t => {
   await t.step('a module exports its own rows, through the same writer and history', async () => {
     const r = await t.eval(async ()=>{
       const before = (DB.exportHistory || []).length;
-      ['ZZ Export One','ZZ Export Two'].forEach(n=>DB.clients.push(
-        {id: uid('CMS'), cmsName:n, cmsStage:'clientCreated', rmName: currentUser}));
-      await save('clients');
+      /* CMS now exports each client's complete data (client-export-complete
+         covers it); the one-sheet module export is checked on LMS. */
+      ['ZZ Export One','ZZ Export Two'].forEach(n=>DB.leads.push(
+        {id: uid('LMS'), firstName:n, lastName:'Lead', mobile:'9000022222', assignedTo: currentUser, createdAt: new Date().toISOString(), createdBy: currentUser}));
+      await save('leads');
       let name = '', bytes = 0;
       const realCreate = URL.createObjectURL;
       URL.createObjectURL = b => { bytes = b.size; return 'blob:zz'; };
       const realClick = HTMLAnchorElement.prototype.click;
       HTMLAnchorElement.prototype.click = function(){ name = this.download; };
-      try { await exportModuleNow('CMS'); }
+      try { await exportModuleNow('LMS'); }
       finally { URL.createObjectURL = realCreate; HTMLAnchorElement.prototype.click = realClick; }
       const h = (DB.exportHistory || [])[DB.exportHistory.length - 1] || {};
       return {name, bytes, before, after: (DB.exportHistory || []).length,
         format: h.format, modules: (h.modules || []).join(','), rows: h.rows,
         audited: DB.auditLog.some(x=>x.action === 'Data exported')};
     });
-    if(!/^BOSS_clients_\d+\.xlsx$/.test(r.name)) throw new Error('it wrote "' + r.name + '"');
+    if(!/^BOSS_leads_\d+\.xlsx$/.test(r.name)) throw new Error('it wrote "' + r.name + '"');
     if(r.bytes < 500) throw new Error('the workbook is ' + r.bytes + ' bytes');
     if(r.after !== r.before + 1) throw new Error('it is not on the export history');
-    if(r.modules !== 'clients' || r.format !== 'Excel')
+    if(r.modules !== 'leads' || r.format !== 'Excel')
       throw new Error('the history says ' + r.format + ' / ' + r.modules);
     if(!r.audited) throw new Error('it is not on the audit trail');
     return r.name + ', ' + r.rows + ' rows, on the same export history and audit trail as Setup’s';
