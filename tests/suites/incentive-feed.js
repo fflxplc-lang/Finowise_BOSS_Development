@@ -136,14 +136,14 @@ suite(async t => {
       const banner = /does not settle/.test(root.innerText);
       row.click(); await new Promise(r => setTimeout(r, 200));
       return {head, banner, cards: root.querySelectorAll('.inc-stream').length, total: !!root.querySelector('.inc-total'),
-        matrix: !!root.querySelector('.inc-matrix'), back: /All employees/.test(root.innerText),
+        matrix: root.querySelectorAll('.inc-hero-split').length === 3 && !root.querySelector('.inc-matrix'), back: /All employees/.test(root.innerText),
         nets: /Net Sales/.test(root.innerText)};
     }, U);
     const want = ['Person','Method','Designation','Department','Incentive Amount','Total Incentive'];
     if(r.head.join('|') !== want.join('|')) throw new Error('columns: ' + r.head.join('|'));
     if(r.banner) throw new Error('the open questions are still on the dashboard');
     if(r.cards !== 6 || !r.total || !r.matrix || !r.back || !r.nets) throw new Error(JSON.stringify(r));
-    return want.join(' · ') + '; a click → 5 stream cards and the Total EP card, the total, the multiplier and the business tables';
+    return want.join(' · ') + '; a click → 5 stream cards and the Total EP card, the total, the Monthly / Quarterly / Annual split in the header and the business tables';
   });
 
   await t.step('sales or not is set on the account in Users & Access', async () => {
