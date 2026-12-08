@@ -10,7 +10,8 @@
 
    The two rules that do exist and must hold: a record counts once —
    two task rows over the same source must not pay twice for one piece
-   of work — and a person is on one method, never both. */
+   of work — and a person is on one method, never both, decided by the
+   departments they are in (08-12-2026: no account override, no role rule). */
 const {suite} = require('../lib/harness');
 
 const SEED = async ()=>{
@@ -50,30 +51,41 @@ suite(async t => {
 
   t.section('who is paid which way');
 
-  await t.step('the central rule decides, and the account overrules it', async () => {
+  await t.step('the department decides; an old account flag or role rule does not', async () => {
     await t.eval(SEED);
     const r = await t.eval(async ()=>{
       const say = id => incCategoryOf(id) + ' (' + incCategoryWhy(id) + ')';
-      const byDept = say('USR-INC0'), none = say('USR-INC1');
-      /* A role rule as well as a department one. */
+      const byDept = say('USR-INC0'), other = say('USR-INC1');
+      /* What used to overrule the department no longer does. */
       DB.config.incentive = Object.assign({}, DB.config.incentive,
         {salesRoles:[roleOf(DB.team.find(x=>x.id === 'USR-INC2'))]});
-      const byRole = say('USR-INC2');
-      /* And the account beats both. */
       DB.team.find(x=>x.id === 'USR-INC0').incentiveCategory = 'nonSales';
-      const pinned = say('USR-INC0');
+      DB.team.find(x=>x.id === 'USR-INC1').incentiveCategory = 'sales';
+      const ignored = [say('USR-INC0'), say('USR-INC1'), say('USR-INC2')];
       DB.config.incentive = Object.assign({}, DB.config.incentive, {salesRoles:[]});
       delete DB.team.find(x=>x.id === 'USR-INC0').incentiveCategory;
-      return {byDept, none, byRole, pinned};
+      delete DB.team.find(x=>x.id === 'USR-INC1').incentiveCategory;
+      /* Choosing a model for a department in Setup moves everybody in it. */
+      await incSetDeptModel('DEP-ZOPS', 'sales');
+      const moved = say('USR-INC1');
+      await incSetDeptModel('DEP-ZOPS', 'nonSales');
+      await incSetDeptModel('DEP-ZSALES', 'nonSales');
+      const off = say('USR-INC0');
+      await incSetDeptModel('DEP-ZSALES', 'sales');
+      /* Nobody chose yet: a department called Sales defaults to the grid. */
+      const named = incDeptModelInfo({id:'DEP-ZNEW', name:'Sales'});
+      const plain = incDeptModelInfo({id:'DEP-ZNEW2', name:'Accounts'});
+      return {byDept, other, ignored, moved, off, named, plain};
     });
-    if(!/^sales \(their department, ZZ Sales Floor\)/.test(r.byDept))
-      throw new Error('the department rule gave: ' + r.byDept);
-    if(!/^nonSales \(no sales rule matches them\)/.test(r.none))
-      throw new Error('somebody matching nothing gave: ' + r.none);
-    if(!/^sales \(their role, /.test(r.byRole)) throw new Error('the role rule gave: ' + r.byRole);
-    if(!/^nonSales \(set on this account\)/.test(r.pinned))
-      throw new Error('the account did not overrule the department: ' + r.pinned);
-    return 'department → sales, role → sales, neither → non-sales, and the account wins';
+    if(!/^sales \(their department, ZZ Sales Floor\)/.test(r.byDept)) throw new Error('the department gave: ' + r.byDept);
+    if(!/^nonSales \(department ZZ Back Office\)/.test(r.other)) throw new Error('the back office gave: ' + r.other);
+    if(!/^sales/.test(r.ignored[0]) || !/^nonSales/.test(r.ignored[1]) || !/^nonSales/.test(r.ignored[2]))
+      throw new Error('an account flag or role rule still decides: ' + r.ignored.join(' | '));
+    if(!/^sales \(their department, ZZ Back Office\)/.test(r.moved)) throw new Error('mapping the department gave: ' + r.moved);
+    if(!/^nonSales/.test(r.off)) throw new Error('unmapping the department gave: ' + r.off);
+    if(r.named.model !== 'sales' || r.named.chosen || r.plain.model !== 'nonSales')
+      throw new Error('defaults: ' + JSON.stringify([r.named, r.plain]));
+    return 'department → model; the old account flag and role rule ignored; a department set in Setup moves its people';
   });
 
   await t.step('nobody is on both methods at once', async () => {

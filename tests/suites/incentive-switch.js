@@ -15,14 +15,16 @@ suite(async t => {
       const id = 'USR-INCSW';
       DB.team = DB.team.filter(x => x.id !== id).concat([{id, name: 'ZZ Switch', email: 'sw@example.com', role: defaultRole(),
         status: 'Active', branch: 'Varanasi', incentiveCtc: 480000, documents: [], notes: [], perms: {}, adminFlags: {}}]);
-      DB.config.incentive = Object.assign({}, DB.config.incentive, {salesRoles: [], salesDepartments: []});
+      DB.config.departments = (DB.config.departments || []).filter(d => d.id !== 'DEP-ZSW').concat([{id: 'DEP-ZSW', name: 'ZZ Switch Desk', active: true}]);
+      DB.config.incentive = Object.assign({}, DB.config.incentive, {salesRoles: [], salesDepartments: [],
+        deptModels: Object.assign({}, (DB.config.incentive || {}).deptModels, {'DEP-ZSW': 'sales'})});
       await save('team'); await save('config');
       const month = incMonthKey();
       DB.hrIncentives = (DB.hrIncentives || []).filter(x => x.userId !== id);
       await incOpenSheet(id, month);
       const sheet = incSheetFor(id, month);
       const before = sheet.kind;
-      DB.team.find(x => x.id === id).incentiveCategory = 'sales';
+      setUserDepartments(DB.team.find(x => x.id === id), ['DEP-ZSW']);   /* moved into a department on the grid */
       await save('team');
       window._incWho = id;
       let html = '', err = '';
@@ -41,7 +43,7 @@ suite(async t => {
   await t.step('an empty "equals" on a task means no filter', async () => {
     const r = await t.eval(async () => {
       const id = 'USR-INCSW';
-      DB.team.find(x => x.id === id).incentiveCategory = 'nonSales';
+      setUserDepartments(DB.team.find(x => x.id === id), []);
       DB.config.incentive = Object.assign({}, DB.config.incentive, {pointValue: 50,
         tasks: [{id: 'IT-SW', name: 'ZZ leads', source: 'leads', matchField: 'rmName', matchValue: '', points: 2, cap: 0, active: true, roles: [], departments: []}]});
       const pts = incTaskPoints(id, incMonthKey());

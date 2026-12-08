@@ -89580,8 +89580,8 @@ function renderSettingsUserManagement(){
                  ? [pages? pages + ' page(s)' : '', stages? stages + ' workflow(s) by stage' : '']
                      .filter(Boolean).join(', ')
                  : '<span class="small-note">nothing narrower</span>'}</td>
-            <td>${incMethodPickHtml(t)}</td>
             <td>${memberTwoFactorCell(t)}</td>
+            <td>${incMethodCellHtml(t)}</td>
             <td><div class="row" style="gap:6px;justify-content:flex-end">
               <button class="btn sm ghost" title="Give this account’s access to somebody else"
                 onclick="openAccessCopy('${jsq(t.id)}')">Copy access</button>
@@ -102544,36 +102544,55 @@ function incCalculate(sheet, cfgIn){
 }
 
 /* ---- who is paid which way -----------------------------------------
-   Two methods, one person, never both. Which one applies is decided
-   centrally — by role or by department, in Setup — and can be settled
-   on a particular account where the central rule gets it wrong. The
-   account always wins, and the screens say which decided it so nobody
-   has to guess why somebody is on the grid. */
-function incSalesRoles(){ return (incentiveConfig().salesRoles) || []; }
-function incSalesDepartments(){ return (incentiveConfig().salesDepartments) || []; }
+   Two methods, one person, never both: the firm's grid (RE Incentive
+   Model, for sales) or the task bank (non-sales). Which one is decided
+   by department only. Every department in Setup › Departments is given
+   a model in Setup › Incentive Grid, and a person is on the grid when
+   any department they are in is on it. There is no per-account
+   override and no role rule any more (08-12-2026): move somebody into
+   or out of a department and their incentive follows.
+
+   A department nobody has given a model yet reads the old list of
+   sales departments if the firm kept one, and otherwise the grid when
+   its name says Sales. The Setup screen marks those as defaults. */
+const INC_MODELS = [
+  {key:'sales',    label:'RE Incentive Model (Sales)'},
+  {key:'nonSales', label:'Task bank (Non-sales)'},
+];
+function incDeptModelInfo(d, cfgIn){
+  const cfg = cfgIn || incentiveConfig();
+  const set = (cfg.deptModels || {})[d && d.id];
+  if(set === 'sales' || set === 'nonSales') return {model: set, chosen: true};
+  const legacy = (cfg.salesDepartments || []).map(incKey);
+  if(d && legacy.indexOf(incKey(d.name)) >= 0) return {model: 'sales', chosen: false};
+  return {model: d && /\bsales\b/i.test(String(d.name || '')) ? 'sales' : 'nonSales', chosen: false};
+}
+function incDeptModel(d, cfg){ return incDeptModelInfo(d, cfg).model; }
 function incCategoryOf(user){
   const u = (typeof user === 'string') ? recById((DB.team||[]), user) : user;
   if(!u) return 'nonSales';
-  if(u.incentiveCategory === 'sales' || u.incentiveCategory === 'nonSales') return u.incentiveCategory;
   const cfg = incentiveConfig();
-  const roles = (cfg.salesRoles || []).map(incKey);
-  if(roles.length && roles.indexOf(incKey(roleOf(u))) >= 0) return 'sales';
-  const depts = (cfg.salesDepartments || []).map(incKey);
-  if(depts.length && (userDepartmentNames(u) || []).some(n=>depts.indexOf(incKey(n)) >= 0)) return 'sales';
-  return 'nonSales';
+  return userDepartments(u).some(id=>incDeptModel(deptById(id), cfg) === 'sales') ? 'sales' : 'nonSales';
 }
 function incCategoryWhy(user){
   const u = (typeof user === 'string') ? recById((DB.team||[]), user) : user;
   if(!u) return '';
-  if(u.incentiveCategory === 'sales' || u.incentiveCategory === 'nonSales')
-    return 'set on this account';
   const cfg = incentiveConfig();
-  const roles = (cfg.salesRoles || []).map(incKey);
-  if(roles.length && roles.indexOf(incKey(roleOf(u))) >= 0) return 'their role, ' + roleOf(u);
-  const depts = (cfg.salesDepartments || []).map(incKey);
-  const hit = (userDepartmentNames(u) || []).find(n=>depts.indexOf(incKey(n)) >= 0);
-  if(hit) return 'their department, ' + hit;
-  return 'no sales rule matches them';
+  const ids = userDepartments(u);
+  if(!ids.length) return 'in no department';
+  const hit = ids.find(id=>incDeptModel(deptById(id), cfg) === 'sales');
+  if(hit) return 'their department, ' + deptName(hit);
+  return 'department' + (ids.length > 1 ? 's ' : ' ') + ids.map(deptName).join(', ');
+}
+async function incSetDeptModel(deptId, model){
+  if(!incMayAdminister()){ alert('The incentive grid is HR’s to set.'); return; }
+  const d = deptById(deptId); if(!d) return;
+  const map = Object.assign({}, incentiveConfig().deptModels || {});
+  const before = incDeptModel(d);
+  map[deptId] = model === 'sales' ? 'sales' : 'nonSales';
+  await incCfgSet('deptModels', map);
+  await logAudit('Settings', 'incentive', 'Incentive model set for a department', [
+    {field: d.name, oldValue: incCategoryLabel(before), newValue: incCategoryLabel(map[deptId])}]);
 }
 function incCategoryLabel(cat){ return cat === 'sales' ? 'Sales' : 'Non-sales'; }
 
@@ -103477,7 +103496,7 @@ function incDashboardHtml(month){
         </tr>`).join('') || `<tr><td colspan="6" class="empty">Nobody to show.</td></tr>`}
       </tbody></table></div>
     </div>
-    <div class="small-note">Sales or non-sales is set on each person in Setup › Users &amp; Access. A month not yet
+    <div class="small-note">Sales or non-sales follows each person’s departments: every department is given a model in Setup › Incentive Grid. A month not yet
       opened shows what the records come to; opening it saves the sheet and lets HR finalise it. Sales people
       are paid on the firm’s grid, ${esc(INCENTIVE_WORKBOOK)}; everybody else on the task bank.</div>`;
 }
@@ -103676,27 +103695,13 @@ async function incCfgPartSet(key, sub, value){
   } else cur[sub] = incNum(value);
   await incCfgSet(key, cur);
 }
-/* Sales or not, set on the account in Setup › Users & Access. */
-function incMethodPickHtml(t){
-  const may = incMayAdminister() || maySetSalary();
-  const v = t.incentiveCategory || '';
-  const ruled = incCategoryLabel(incCategoryOf(Object.assign({}, t, {incentiveCategory: ''})));
-  return `<select class="inc-method-pick" ${may ? '' : 'disabled'} title="${esc('Now: ' + incCategoryLabel(incCategoryOf(t)) + ' — ' + incCategoryWhy(t))}"
-      onchange="incSetPersonCategory('${esc(t.id)}', this.value)">
-    <option value="sales" ${v === 'sales' ? 'selected' : ''}>Sales</option>
-    <option value="nonSales" ${v === 'nonSales' ? 'selected' : ''}>Non-sales</option>
-    <option value="" ${!v ? 'selected' : ''}>By rule (${esc(ruled)})</option>
-  </select>`;
-}
-async function incSetPersonCategory(userId, value){
-  if(!incMayAdminister() && !maySetSalary()){ alert('The incentive grid is HR’s to set.'); return; }
-  const u = (DB.team || []).find(t=>t.id === userId); if(!u) return;
-  const before = u.incentiveCategory || '(central rule)';
-  if(value) u.incentiveCategory = value; else delete u.incentiveCategory;
-  await save('team');
-  await logAudit('Team', userId, 'Incentive method set', [
-    {field:'Method', oldValue: before, newValue: value || '(central rule)'}]);
-  render();
+/* Sales or not, shown on the account in Setup › Users & Access. It is
+   decided by the person's departments, so there is nothing to pick here. */
+function incMethodCellHtml(t){
+  const cat = incCategoryOf(t);
+  return `<span class="inc-method inc-method-cell ${cat === 'sales' ? 'sales' : ''}"
+    title="${esc('Decided by ' + incCategoryWhy(t) + ' — set per department in Setup › Incentive Grid')}">${incCategoryLabel(cat)}</span>
+    <div class="small-note" style="margin:2px 0 0">${esc(incCategoryWhy(t))}</div>`;
 }
 async function incSetPersonCtc(userId, value){
   if(!incMayAdminister()){ alert('The incentive grid is HR’s to set.'); return; }
@@ -103786,22 +103791,23 @@ function renderSettingsIncentiveGrid(){
     ${incQueryBannerHtml()}
     ${may ? '' : '<div class="small-note">You need Administer HR to change any of this.</div>'}
 
-    <div class="card">
-      <div class="section-title" style="margin-top:0">Who is paid which way</div>
-      <div class="field-grid">
-        <div class="field"><label>Roles that are Sales-Related</label>
-          <input type="text" value="${esc((cfg.salesRoles || []).join(', '))}" ${may ? '' : 'disabled'}
-            onchange="incCfgSet('salesRoles', this.value.split(',').map(x=>x.trim()).filter(Boolean))">
-          <div class="small-note" style="margin-top:4px">Comma separated. Anybody on one of these roles is on the
-            workbook grid.</div></div>
-        <div class="field"><label>Departments that are Sales-Related</label>
-          <input type="text" value="${esc((cfg.salesDepartments || []).join(', '))}" ${may ? '' : 'disabled'}
-            onchange="incCfgSet('salesDepartments', this.value.split(',').map(x=>x.trim()).filter(Boolean))">
-          <div class="small-note" style="margin-top:4px">Comma separated, matched against the departments on the
-            account.</div></div>
-      </div>
-      <div class="small-note">A person is on one method or the other, never both. An account set explicitly below
-        beats both of these rules.</div>
+    <div class="card inc-dept-models">
+      <div class="section-title" style="margin-top:0">Incentive model by department</div>
+      <div class="table-wrap"><table><thead><tr><th>Department</th><th class="se-r">People</th>
+        <th>Incentive model</th></tr></thead><tbody>
+        ${deptAll().filter(Boolean).map(d=>{
+          const info = incDeptModelInfo(d, cfg);
+          const n = (DB.team || []).filter(isMemberActive).filter(p=>userDepartments(p).indexOf(d.id) >= 0).length;
+          return `<tr><td><b>${esc(d.name)}</b>${d.active === false ? ' <span class="badge muted">inactive</span>' : ''}</td>
+            <td class="se-r">${n}</td>
+            <td><select style="max-width:280px" ${may ? '' : 'disabled'} data-dept="${esc(d.id)}" onchange="incSetDeptModel('${jsq(d.id)}', this.value)">
+              ${INC_MODELS.map(m=>`<option value="${m.key}" ${info.model === m.key ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}
+            </select>${info.chosen ? '' : '<div class="small-note" style="margin:2px 0 0">Default — not chosen yet</div>'}</td></tr>`;
+        }).join('') || `<tr><td colspan="3" class="empty">No departments yet. Add them in Setup › Departments.</td></tr>`}
+      </tbody></table></div>
+      <div class="small-note">A person’s incentive model comes from their departments, chosen on their account under
+        Setup › Users &amp; Access. In any department on the RE Incentive Model, they are paid on the grid; otherwise
+        on the task bank. A month already finalised keeps the model it was finalised on.</div>
     </div>
 
     <div class="card" style="margin-top:14px">
@@ -103899,16 +103905,11 @@ function renderSettingsIncentiveGrid(){
     <div class="card" style="margin-top:14px">
       <div class="section-title" style="margin-top:0">People</div>
       <div class="table-wrap"><table><thead><tr><th>Person</th><th>Role</th><th>Departments</th>
-        <th>Method</th><th>Decided by</th><th class="se-r">Salary (Monthly)</th>
+        <th>Model</th><th class="se-r">Salary (Monthly)</th>
         <th class="se-r">Annual CTC</th></tr></thead><tbody>
         ${(DB.team || []).filter(isMemberActive).map(p=>`<tr>
           <td><b>${esc(p.name || p.id)}</b></td><td>${esc(roleOf(p))}</td>
           <td class="small-note" style="margin:0">${esc((userDepartmentNames(p) || []).join(', ') || '—')}</td>
-          <td><select ${may ? '' : 'disabled'} onchange="incSetPersonCategory('${jsq(p.id)}', this.value)">
-            <option value="" ${!p.incentiveCategory ? 'selected' : ''}>Whatever the rules say</option>
-            <option value="sales" ${p.incentiveCategory === 'sales' ? 'selected' : ''}>Sales</option>
-            <option value="nonSales" ${p.incentiveCategory === 'nonSales' ? 'selected' : ''}>Non-sales</option>
-          </select></td>
           <td><span class="badge ${incCategoryOf(p) === 'sales' ? 'info' : 'muted'}">${incCategoryLabel(incCategoryOf(p))}</span>
             <div class="small-note" style="margin:0">${esc(incCategoryWhy(p))}</div></td>
           <td class="se-r">${num(memberMonthlySalary(p) || '',
