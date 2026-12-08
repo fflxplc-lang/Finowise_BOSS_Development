@@ -67564,7 +67564,7 @@ async function aiSend(){
     /* a plain stock / fund / market question ("Reliance ka price, RSI, 50/200 DMA aur valuation") goes to research first —
        ahead of SOP words like "valuation" and of any client on screen; when the engine finds no stock or fund in it, every
        other route answers as before. A question about the firm's process or policy keeps the SOP route first. */
-    const resEarly = vmQ || glossQ || dashQ || macroEarly || eng || upQ || diagC || awaiting || onboarding || !RIA_MKT_SIGNAL.test(q) || RIA_PROCESS_WORDS.test(q) ? null : await riaResIntent(q);
+    const resEarly = vmQ || glossQ || dashQ || macroEarly || eng || upQ || diagC || awaiting || onboarding || !(RIA_MKT_SIGNAL.test(q) || riaFundNameQ(q)) || RIA_PROCESS_WORDS.test(q) ? null : await riaResIntent(q);
     const early = vmQ ? await riaVmAnswer(vmQ) : glossQ ? riaGlossaryAnswer(glossQ) : dashQ ? riaDashAnswer(dashQ, q) : macroEarly || (resEarly ? await riaResRun(resEarly, q, true) : null);
     if(early){ out = early; }
     else {
@@ -70196,9 +70196,12 @@ const RIA_MODULE_WORDS = {
 };
 const RIA_COMPLETE = /\b(complete|full|comprehensive|360|entire|whole|detailed|poora|pura|sab kuch|everything)\b.*\b(analysis|report|review|picture)\b|\ball (?:seven|7|modules)\b/;
 const RIA_PDF_RE = /\b(pdf|download\s*pdf|pdf\s*banao|pdf\s*de|report\s*pdf)\b/i;
+const RIA_PLAN_GROWTH = /\b(?:fund|direct|regular|plan|reg|dir)\b[\s\-–(]*growth\b|\bgrowth\b[\s\-–)]*(?:option|plan|direct|regular)\b/g;
 function riaIntelModules(q){
   /* As typed, and with doubled letters collapsed ("buckket"): either matches. */
-  const raw = ' ' + String(q||'').toLowerCase() + ' ', t = raw.replace(/(.)\1+/g, '$1');
+  /* A scheme's own plan / option words ("… Fund Direct Plan Growth", "Growth
+     Option") name a fund; they do not ask for a growth projection. */
+  const raw = ' ' + String(q||'').toLowerCase().replace(RIA_PLAN_GROWTH, ' ') + ' ', t = raw.replace(/(.)\1+/g, '$1');
   const mods = Object.keys(RIA_MODULE_WORDS).filter(k=>RIA_MODULE_WORDS[k].test(raw) || RIA_MODULE_WORDS[k].test(t));
   if((RIA_COMPLETE.test(raw) || RIA_COMPLETE.test(t)) && (!mods.length || (mods.length===1 && mods[0]==='portfolio'))) return Object.keys(RIA_MODULE_WORDS);
   /* "Buy sell hold" alone goes to the existing signals answer, unless it
@@ -74945,9 +74948,14 @@ function riaMacroPdf(ti){
 }
 const RIA_RES_ASK = /\b(analy[sz]e|analysis|deep[- ]?dive|(?:kaisa|kaisi|kaise|kesa|kesi|kese)\s+(?:hai|hain|hein|h|he|hei|rahega|rahegi|lagta|lag\s+raha)|outlook|fundamentals?|valuation|vs\.?|versus|v\/s|compare|comparison|screen(?:er)?|low debt|debt[- ]?free|high (?:roe|roce)|top quartile|quartile record|overvalued|undervalued|weak|kamzor|mehenge|stocks?\s+(?:with|having|jinke|jinka)|market\s+(?:update|pulse|summary|brief|mood|cues|today|aaj|kaisa|kaise|ka haal)|pre[- ]?market|aaj\s+(?:ka\s+)?market|markets?\s+today|fii|dii|fpi|institutional flows?|sectors?\s+(?:performance|today|aaj|wise|update)|sectoral|(?:nifty|sensex|bank nifty)\s+(?:aaj|today|kaisa|kaise|update|level)|nav|cagr|drawdown|returns?\s+of|rsi|macd|adx|[0-9]+\s*(?:\/\s*[0-9]+\s*)?(?:dma|ema|sma)|dma|technicals?|support|resistance|intraday|vwap|pivots?|atr|breakout|breakdown|stop[- ]?loss|(?:trade|technical)\s+setup|setup\s+(?:batao|bataiye|dikhao|kya))\b/i;
 const RIA_RES_NOT = /\b(portfolio analysis|portfolio ka|branch|allocation|drift|current vs target|target allocation|sips?|mandate|nominee|kyc|report|pms|aif|rebalanc\w*|financial plan|goal plan|risk analysis|sharpe|beta|harvest\w*|ltcg|hold\s*\/\s*reduce|iska|iski|inka|clutter|micro)\b/i;
+/* A fund's name typed on its own ("ICICI Prudential Large Cap Fund Direct Plan Growth",
+   "HDFC Flexi Cap Fund"): the fund's research — only for a scheme the firm's quartile
+   sheet knows, so "best large cap fund" or "mutual fund" still go where they went. */
+const riaFundNameQ = q => { const t = String(q || '').trim();
+  return t.length <= 140 && /\bfund\b/i.test(t) && /\b(?:fund|plan|growth|idcw|option|direct|regular)\W*$/i.test(t) && !!riaQFind(t); };
 async function riaResIntent(q){
   const t = String(q || '');
-  if(t.length > 300 || !RIA_RES_ASK.test(t) || RIA_RES_NOT.test(t)) return null;
+  if(t.length > 300 || !(RIA_RES_ASK.test(t) || riaFundNameQ(t)) || RIA_RES_NOT.test(t)) return null;
   /* a question about a named client stays with the client flows — unless it asks which of their stocks are weak / overvalued */
   const named = typeof bossClientsNamedIn === 'function' ? bossClientsNamedIn(t) : [];
   if(named.length && !/\b(weak|overvalued|kamzor|mehenge|expensive)\b/i.test(t)) return null;

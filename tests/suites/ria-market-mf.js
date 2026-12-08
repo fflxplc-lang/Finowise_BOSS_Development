@@ -155,6 +155,20 @@ suite(async t => {
       return 'returns rows beside the quartile record; no second history fetch (12-hour cache)';
     });
 
+    await t.step('5b. a fund\'s full name ("… Fund Direct Plan Growth") is fund research, not the book\'s growth projection', async () => {
+      for(const q of ['Parag Parikh Flexi Cap Fund Direct Plan Growth', 'Parag Parikh Flexi Cap Fund - Regular Plan - Growth', 'quant Flexi Cap Fund Growth Option']){
+        let a = await ask(q);
+        for(let i = 0; i < 60 && (await t.eval(() => (ai.turns[ai.turns.length - 1] || {}).role)) === 'user'; i++) await t.wait(250);
+        a = await t.eval(() => { const x = ai.turns[ai.turns.length - 1] || {}; return {content: x.content || '', engine: x.engine || null}; });
+        if(a.engine !== 'research' || !/^\*\*🔎 (Parag Parikh|Quant) Flexi Cap/.test(a.content) || /Future projection|Visible book/.test(a.content))
+          throw new Error(q + ' → ' + await t.eval(() => JSON.stringify(ai.turns.slice(-3).map(x => ({role: x.role, engine: x.engine, kind: x.kind, c: String(x.content||'').slice(0, 300), keys: Object.keys(x)})))));
+      }
+      /* a generic phrase is not taken for a fund's name */
+      const g = await t.eval(() => ['best large cap fund', 'mutual fund', 'ICICI Prudential Large Cap Fund Direct Plan Growth', 'HDFC Flexi Cap Fund'].map(x => x + '=' + riaFundNameQ(x)).join(', '));
+      if(g !== 'best large cap fund=false, mutual fund=false, ICICI Prudential Large Cap Fund Direct Plan Growth=true, HDFC Flexi Cap Fund=true') throw new Error(g);
+      return 'plan / option words ("Direct Plan Growth", "Growth Option") no longer read as a projection question';
+    });
+
     await t.step('6. /api/ria/research/feeds: every feed reachable', async () => {
       const r = await t.eval(async () => (await fetch('/api/ria/research/feeds', {headers: apiHeaders()})).json());
       if(!r.ok || r.feeds.length !== 4 || r.feeds.some(f => !f.ok)) throw new Error(JSON.stringify(r));
