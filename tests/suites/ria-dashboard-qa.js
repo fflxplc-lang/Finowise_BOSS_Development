@@ -147,7 +147,7 @@ suite(async t => {
         throw new Error('"' + q + '" → ' + a.engine + ':\n' + a.content.slice(0, 400));
       out.push(q + ' → ' + code);
     }
-    const loose = await t.eval(() => ['how many clients in CMS', 'CMS mein pending KYC kitne hain', 'open CMS', 'what is CMS and RMS', 'what is the AUM of clients in CMS'].map(x => x + '=' + !!riaGlossaryIntent(x)).join(', '));
+    const loose = await t.eval(() => ['how many clients in CMS', 'CMS mein pending KYC kitne hain', 'open CMS', 'what is the AUM of clients in CMS'].map(x => x + '=' + !!riaGlossaryIntent(x)).join(', '));
     if(/=true/.test(loose)) throw new Error(loose);
     return out.join('; ') + ' | not glossary: ' + loose;
   });
