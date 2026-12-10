@@ -136,6 +136,21 @@ suite(async t => {
     if(b.engine !== 'glossary' || b.content.indexOf('**DWT — Daily Working Tracker**') < 0) throw new Error('DWT: ' + b.content.slice(0, 200));
     return a.content.split('\n').join(' · ');
   });
+  await t.step('Q9b "What is CMS usess of CMS?" with a client on screen: the module and its uses, not that client', async () => {
+    await fresh();
+    await t.eval(() => { const c = (DB.clients || []).find(x => !x.deletedAt); if(c) riaSetActiveClient(c); ai.forceClient = c || null; });
+    const out = [];
+    for(const [q, code, full] of [['What is CMS usess of CMS?', 'CMS', 'Client Management System'], ['What is RMS and Whats the usess of RMS?', 'RMS', 'Review Management System'],
+      ['CMS kya hai aur iska use kya hai', 'CMS', 'Client Management System'], ['uses of LMS', 'LMS', 'Lead Management System']]){
+      const a = await ask(q);
+      if(a.engine !== 'glossary' || a.content.indexOf('**' + code + ' — ' + full + '**') < 0 || a.content.indexOf('**Uses:**') < 0 || /KYC — do a fresh eKYC|blocker/.test(a.content))
+        throw new Error('"' + q + '" → ' + a.engine + ':\n' + a.content.slice(0, 400));
+      out.push(q + ' → ' + code);
+    }
+    const loose = await t.eval(() => ['how many clients in CMS', 'CMS mein pending KYC kitne hain', 'open CMS', 'what is CMS and RMS', 'what is the AUM of clients in CMS'].map(x => x + '=' + !!riaGlossaryIntent(x)).join(', '));
+    if(/=true/.test(loose)) throw new Error(loose);
+    return out.join('; ') + ' | not glossary: ' + loose;
+  });
   await t.step('Q10 overall Compliance %, and across how many clients', async () => {
     const a = await ask('What is the overall Compliance percentage on the dashboard, and across how many clients is it measured?');
     dash(a);

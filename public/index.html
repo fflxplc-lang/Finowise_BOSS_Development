@@ -67429,16 +67429,36 @@ const RIA_GLOSS_EXTRA = {
   djt: 'It collects yesterday’s and today’s work from the modules that own it — service tasks, calls, meetings, reviews — into one list for each person.',
   dwt: 'Each person plans the week in time slots and records what actually happened in each one.',
   business: 'Business generated — lumpsum, SIP, insurance — is logged there; entries not yet completed are the Dashboard’s Business in Pipeline (DBT).',
+  cms: '**Uses:** every client’s record in one place — profile and family, KYC and compliance status, portfolio and holdings (from the platform imports), goals, transactions, risk profile, engagement, mails and communications, and documents. A lead converted in LMS becomes a client here, and RIA AI, RMS and DST read their client details from it.',
+  rms: '**Uses:** plans and tracks client reviews — Portfolio, Goal, Risk Profile, Asset Allocation, Insurance, SIP and the Annual ISEQ review — each with its client, owner and date, so no client goes without a scheduled review. A review due shows on its owner’s DJT.',
+  lms: '**Uses:** every lead from first contact to conversion — New → Qualified → Converted — with its owner, source and follow-ups. A converted lead becomes a client in CMS; a lead marked Not Qualified moves to LNG.',
+  lng: '**Uses:** leads marked Not Qualified are kept here and followed up until they are ready, instead of being lost; one that warms up goes back to LMS.',
 };
 function riaGlossaryIntent(q){
   const t = String(q || '').trim();
   if(!t || t.length > 60 || typeof NAV_SHORT === 'undefined') return null;
   const m = t.match(/^(?:what\s+is|what's|whats|what\s+does|define|meaning\s+of|full\s+form\s+of|explain)\s+(?:the\s+|a\s+)?([a-z&]{2,6})(?:\s+(?:module|tracker|stand\s+for|mean|in\s+boss))?\s*\??$/i)
          || t.match(/^([a-z&]{2,6})\s+(?:kya\s+(?:hai|hain|h|he|hota\s+hai)|ka\s+(?:matlab|full\s+form)(?:\s+kya\s+(?:hai|h))?|means?|stands?\s+for)\s*\??$/i);
-  if(!m) return null;
-  const code = m[1].toUpperCase();
-  const view = Object.keys(NAV_SHORT).find(v=>NAV_SHORT[v] === code);
-  return view ? {view, code} : null;
+  if(m){
+    const code = m[1].toUpperCase();
+    const view = Object.keys(NAV_SHORT).find(v=>NAV_SHORT[v] === code);
+    if(view) return {view, code};
+  }
+  return riaGlossaryLoose(t);
+}
+/* "What is CMS usess of CMS?", "What is RMS and whats the use of RMS?", "CMS kya hai aur
+   iska use kya hai": a definition / use question naming one module and nothing else.
+   A question about the module's data ("how many clients in CMS", "CMS mein pending
+   KYC") is not one, and goes where it went before. */
+const RIA_GLOSS_ASK = /\b(?:what\s+is|what'?s|whats|what\s+are|what\s+does|define|definition|meaning|full\s+form|stands?\s+for|explain|uses?|usess|usage|useful|purpose|kya\s+(?:hai|hain|h|he|hota)|matlab|kis\s+liye|kaam\s+kya|fayda|benefits?)\b/i;
+const RIA_GLOSS_FILL = new Set('what is whats what\'s are does do the a an of and in on for its it is this that boss module modules system tracker define definition meaning full form stand stands explain use uses usess usage useful purpose kya hai hain h he hota matlab kis liye kaam fayda benefit benefits aur iska iski uska ka ki ke me mein tell about please batao bataiye samjhao why we'.split(' '));
+function riaGlossaryLoose(t){
+  if(t.length > 120 || !RIA_GLOSS_ASK.test(t)) return null;
+  const codes = Object.keys(NAV_SHORT).filter(v=>/^[A-Z&]{2,5}$/.test(NAV_SHORT[v]) && new RegExp('(^|[^A-Za-z&])' + NAV_SHORT[v].replace('&', '\\&') + '(?![A-Za-z&])', 'i').test(t));
+  if(codes.length !== 1) return null;
+  const code = NAV_SHORT[codes[0]];
+  const rest = t.toLowerCase().replace(new RegExp(code.replace('&', '\\&'), 'gi'), ' ').split(/[^a-z']+/).filter(w=>w && !RIA_GLOSS_FILL.has(w));
+  return rest.length <= 1 ? {view: codes[0], code} : null;
 }
 function riaGlossaryAnswer(g){
   const t = (typeof pageTitlesMap === 'function' ? pageTitlesMap()[g.view] : null) || [];
@@ -67549,7 +67569,8 @@ async function aiSend(){
     /* a question about the file just read stays on the file */
     const upQ = !awaiting && riaUpFollowUp(q);
     /* "What is DST?" — BOSS's own name for a module; a question that names a Dashboard card is read off that card */
-    const glossQ = upQ || awaiting || ai.forceClient ? null : riaGlossaryIntent(q);
+    /* (asked even with a client on screen or picked: "what is CMS" is about BOSS, not about them) */
+    const glossQ = upQ || awaiting ? null : riaGlossaryIntent(q);
     const dashQ = upQ || awaiting || glossQ || ai.forceClient ? null : riaDashIntent(q);
     /* "value matrix report Ramesh": the client's Value Matrix review, from their holdings and the firm's monthly workbook */
     const vmQ = upQ || awaiting || glossQ || dashQ ? null : riaVmIntent(q);
