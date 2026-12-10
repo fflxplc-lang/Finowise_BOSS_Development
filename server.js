@@ -4350,7 +4350,28 @@ function aiPrivacyHeaders(id) {
 }
 /* Tests only: point the public providers at a local stand-in. Never set on a server. */
 const AI_TEST_BASE = String(process.env.CRM_AI_PROVIDER_TEST_BASE || '').replace(/\/+$/, '');
-function aiProviderCall({ id, kind, config, secrets, system, messages, maxTokens, temperature, timeoutMs, model: modelOverride }, cb) {
+/* Client PII never reaches an AI provider, whatever path built the prompt — the
+   records sent with a question, the chat history (which holds answers such as the
+   Personal & KYC profile card), a planner or report round. PAN and Aadhaar keep
+   their last 4, an email its first letter and domain, a mobile number its last 4.
+   Mobile and Aadhaar are masked only where a label says what they are, so an
+   amount is never taken for a phone number. */
+function aiScrubPii(text) {
+  if (typeof text !== 'string' || !text) return text;
+  return text
+    .replace(/\b[A-Z]{5}\d{4}[A-Z]\b/g, (m) => '******' + m.slice(-4))
+    .replace(/\b([A-Za-z0-9])[A-Za-z0-9._%+-]*@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})\b/g, '$1***@$2')
+    .replace(/((?:mobile|phone|whats\s?app|contact|cell|mob)[^:\n"]{0,24}(?:\\?")?\s*[:=]\s*(?:\*\*)?\s*(?:\\?")?\s*)(?:\+?91[\s-]?)?[6-9]\d{5}(\d{4})(?!\d)/gi, '$1******$2')
+    .replace(/(aadha+r[^:\n"]{0,24}(?:\\?")?\s*[:=]\s*(?:\*\*)?\s*(?:\\?")?\s*)\d{4}[\s-]?\d{4}[\s-]?(\d{4})(?!\d)/gi, '$1********$2');
+}
+function aiProviderCall(params, cb) {
+  const scrubbed = Object.assign({}, params, {
+    system: aiScrubPii(params.system),
+    messages: (params.messages || []).map((m) => (m && typeof m.content === 'string' ? Object.assign({}, m, { content: aiScrubPii(m.content) }) : m)),
+  });
+  return aiProviderCallRaw(scrubbed, cb);
+}
+function aiProviderCallRaw({ id, kind, config, secrets, system, messages, maxTokens, temperature, timeoutMs, model: modelOverride }, cb) {
   const cap = Math.min(Number(maxTokens) || 1500, 4000);
   const temp = temperature === undefined ? 0.2 : Math.max(0, Math.min(1, Number(temperature) || 0));
   if (id === 'claude') {
