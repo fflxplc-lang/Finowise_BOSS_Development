@@ -67444,7 +67444,26 @@ function riaGlossaryIntent(q){
     const view = Object.keys(NAV_SHORT).find(v=>NAV_SHORT[v] === code);
     if(view) return {view, code};
   }
-  return riaGlossaryLoose(t);
+  return riaGlossaryLoose(t) || riaGlossaryTerm(t);
+}
+/* "what is insights", "Operations kya hai", "what is AI Insights": a left-menu section, a
+   page by its full name, or one of BOSS's named features — from the menu's own labels. */
+const RIA_GLOSS_TERMS = {
+  'ai insights': {title:'AI Insights', text:'A tab on an RMS review (next to SOP, Task and Action Points): it runs the firm’s connected AI model over that review’s client — portfolio, goals and risk — and writes the observations for the adviser. The AI connector is set in Setup › Integrations.', view:'rms'},
+  'lexi insights': {title:'LEXI Insights', text:'The box on a client’s page that lists what needs doing on that account — KYC, nominee, mandate, risk profile, goals — each row opening to the SOP that does it.', view:'cms'},
+  'action needed': {title:'Action Needed', text:'The list of open items that need someone’s attention, each a short label that opens to the record and what to do about it.'},
+};
+function riaGlossaryTerm(t){
+  if(t.length > 80 || !RIA_GLOSS_ASK.test(t) || typeof NAV_GROUPS === 'undefined') return null;
+  const words = t.toLowerCase().split(/[^a-z&']+/).filter(w=>w && !RIA_GLOSS_FILL.has(w));
+  const said = words.join(' ').trim();
+  if(!said) return null;
+  if(RIA_GLOSS_TERMS[said]) return {term: said};
+  const g = NAV_GROUPS.find(x=>String(x.label || '').toLowerCase() === said && Array.isArray(x.items) && x.items.length);
+  if(g) return {group: g.id};
+  const titles = typeof pageTitlesMap === 'function' ? pageTitlesMap() : {};
+  const v = Object.keys(titles).find(k=>{ const n = String(titles[k][0] || '').toLowerCase().replace(/^[a-z&]+\s*[·—-]\s*/, ''); return n === said || String(titles[k][0] || '').toLowerCase() === said; });
+  return v && (typeof bossPages !== 'function' || bossPages().indexOf(v) >= 0) ? {view: v, code: (typeof NAV_SHORT !== 'undefined' && NAV_SHORT[v]) || titles[v][0]} : null;
 }
 /* "What is CMS usess of CMS?", "What is RMS and whats the use of RMS?", "CMS kya hai aur
    iska use kya hai": a definition / use question naming one module and nothing else.
@@ -67465,12 +67484,28 @@ function riaGlossaryLoose(t){
   return {view: codes[0], code: NAV_SHORT[codes[0]], also: codes.slice(1).map(v=>({view: v, code: NAV_SHORT[v]}))};
 }
 function riaGlossaryAnswer(g){
+  if(g.term){
+    const x = RIA_GLOSS_TERMS[g.term];
+    ai.turns.push({role:'assistant', content: '**' + x.title + '**\n' + x.text, engine:'glossary',
+      actions: (x.view && typeof bossPages === 'function' && bossPages().indexOf(x.view) >= 0 ? [{label:'↗ Open ' + (NAV_SHORT[x.view] || x.view.toUpperCase()), act:{t:'screen', view:x.view}}] : []).concat([{label:'☰ Main Menu', act:{t:'menu'}}])});
+    return {};
+  }
+  if(g.group){
+    const grp = NAV_GROUPS.find(x=>x.id===g.group), titles = typeof pageTitlesMap === 'function' ? pageTitlesMap() : {};
+    const pages = grp.items.filter(v=>typeof bossPages !== 'function' || bossPages().indexOf(v) >= 0);
+    const lines = ['**' + grp.label + '** — a section of the left menu.', grp.about || '', '', '**Inside it:**']
+      .concat(pages.map(v=>{ const t = titles[v] || []; return '- **' + (t[0] || NAV_LABELS[v] || v) + '**' + (t[1] ? ' — ' + String(t[1]).replace(/&amp;/g, '&') : ''); }));
+    if(g.group === 'insights') lines.push('', '_Not to be confused with **AI Insights** (a tab on an RMS review) or **LEXI Insights** (the to-do box on a client’s page)._');
+    ai.turns.push({role:'assistant', content: lines.filter((l, i)=>l || (i && lines[i - 1])).join('\n'), engine:'glossary',
+      actions: pages.slice(0, 4).map(v=>({label:'↗ Open ' + ((titles[v] || [])[0] || v).replace(/\s*—.*$/, ''), act:{t:'screen', view:v}})).concat([{label:'☰ Main Menu', act:{t:'menu'}}])});
+    return {};
+  }
   const all = [g].concat(g.also || []), lines = [], acts = [];
   all.forEach((x, i)=>{
     const t = (typeof pageTitlesMap === 'function' ? pageTitlesMap()[x.view] : null) || [];
     const full = String(t[0] || NAV_LABELS[x.view] || x.code).replace(/^[A-Z&]+\s*[·—-]\s*/, '');
     if(i) lines.push('');
-    lines.push('**' + x.code + ' — ' + full + '**', String(t[1] || '').replace(/&amp;/g, '&') + (t[1] ? '.' : ''));
+    lines.push('**' + (String(x.code).toLowerCase() === full.toLowerCase() ? full : x.code + ' — ' + full) + '**', String(t[1] || '').replace(/&amp;/g, '&') + (t[1] ? '.' : ''));
     if(RIA_GLOSS_EXTRA[x.view]) lines.push(RIA_GLOSS_EXTRA[x.view]);
     if(typeof bossPages === 'function' && bossPages().indexOf(x.view) >= 0) acts.push({label:'↗ Open ' + x.code, act:{t:'screen', view:x.view}});
   });

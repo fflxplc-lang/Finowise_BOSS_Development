@@ -25,6 +25,9 @@
         server now masks them before any provider call.
     11. (unchanged, checked) the model's "Buy" / "Sell" labels come out as the firm's words.
     12. A question typed as HTML is shown as text.
+    13. "what is insights" fell back to "the SOPs do not answer it": a left-menu
+        section, a page by its name ("Reports kya hai") and BOSS's named
+        features (AI Insights, LEXI Insights) are answered from the menu.
    Synthetic data only. */
 const http = require('http');
 const {suite} = require('../lib/harness');
@@ -164,6 +167,23 @@ suite(async t => {
       const i = a.content.indexOf('**CMS — Client Management System**'), j = a.content.indexOf('**RMS — Review Management System**');
       if(a.engine !== 'glossary' || i < 0 || j < i || !a.actions.includes('↗ Open CMS') || !a.actions.includes('↗ Open RMS')) throw new Error(JSON.stringify(a).slice(0, 400));
       return 'CMS then RMS, an Open button for each';
+    });
+    await t.step('13. "what is insights": the menu section and what is in it; AI / LEXI Insights; a page by name', async () => {
+      await fresh();
+      const a = await ask('what is insights');
+      if(a.engine !== 'glossary' || !a.content.startsWith('**Insights** — a section of the left menu.') || !/\*\*Analytics\*\*/.test(a.content) || !/\*\*Reports\*\*/.test(a.content) || !/MIS — Management Information System/.test(a.content) || !/AI Insights/.test(a.content))
+        throw new Error(JSON.stringify(a).slice(0, 500));
+      const b = await ask('what is AI Insights');
+      if(b.engine !== 'glossary' || !b.content.startsWith('**AI Insights**') || !/RMS review/.test(b.content)) throw new Error(JSON.stringify(b).slice(0, 300));
+      const c = await ask('Operations kya hai');
+      if(c.engine !== 'glossary' || !c.content.startsWith('**Operations** — a section of the left menu.')) throw new Error(JSON.stringify(c).slice(0, 300));
+      const d = await ask('Reports kya hai');
+      if(d.engine !== 'glossary' || !d.content.startsWith('**Reports**\nFourteen reports') || !d.actions.includes('↗ Open Reports')) throw new Error(JSON.stringify(d).slice(0, 300));
+      const e = await ask('what is analytics');
+      if(e.engine !== 'glossary' || !e.content.startsWith('**Analytics**\nCharts drawn from the live records you can see') || !e.actions.includes('↗ Open Analytics')) throw new Error(JSON.stringify(e).slice(0, 300));
+      const not = await t.eval(() => ['what is my business', 'what is the total AUM', 'insights of Zzrqa Rohitlal', 'what is happening'].map(x => x + '=' + !!riaGlossaryIntent(x)).join(', '));
+      if(/=true/.test(not)) throw new Error(not);
+      return 'Insights (Analytics, Reports, MIS) · AI Insights · Operations · Reports · Analytics | not glossary: ' + not;
     });
     await t.step('9. with a client\'s page open, "review due clients" is about the book, not that client', async () => {
       await fresh();
