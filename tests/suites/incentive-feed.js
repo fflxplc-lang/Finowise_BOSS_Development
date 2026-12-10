@@ -148,27 +148,23 @@ suite(async t => {
     return want.join(' · ') + '; a click → 5 stream cards and the Total EP card, the total, the Monthly / Quarterly / Annual split in the header and the business tables';
   });
 
-  await t.step('the department decides the model: shown in Users & Access, set in Setup', async () => {
+  await t.step('the department decides the model, set in Setup; Users & Access carries no Incentive column', async () => {
     const r = await t.eval(async (U) => {
       openSetupScreen('usermanagement'); await new Promise(r => setTimeout(r, 200));
-      const table = [...document.querySelectorAll('table')].find(tb => tb.querySelector('.inc-method-cell'));
-      const heads = table ? [...table.querySelectorAll('thead th')].map(th => th.textContent.trim()) : [];
-      const row = table && [...table.querySelectorAll('tbody tr')].find(tr => /ZZ Feed/.test(tr.textContent));
-      const cells = row ? [...row.children] : [];
-      const at = cells.findIndex(td => td.querySelector('.inc-method-cell'));
-      const shown = at >= 0 ? cells[at].innerText : '';
-      const pickers = document.querySelectorAll('.inc-method-pick').length;
+      const heads = [...document.querySelectorAll('th')].map(th => th.textContent.trim());
+      const um = {incentive: heads.indexOf('Incentive') >= 0, tfa: heads.indexOf('Two-Factor') >= 0 || heads.some(h => /Two-Factor/.test(h)),
+        cells: document.querySelectorAll('.inc-method-cell, .inc-method-pick').length};
       const setup = renderSettingsIncentiveGrid();
       const hasRow = /data-dept="DEP-ZZFEED"/.test(setup);
+      const why = incCategoryWhy(U);
       await incSetDeptModel('DEP-ZZFEED', 'nonSales');
       const off = incCategoryOf(U);
       await incSetDeptModel('DEP-ZZFEED', 'sales');
-      return {head: heads[at], shown, pickers, hasRow, off, on: incCategoryOf(U)};
+      return {um, hasRow, why, off, on: incCategoryOf(U)};
     }, U);
-    if(r.head !== 'Incentive') throw new Error('the model sits under the ' + r.head + ' heading');
-    if(!/Sales/.test(r.shown) || !/ZZ Feed Desk/.test(r.shown) || r.pickers) throw new Error(JSON.stringify(r));
-    if(!r.hasRow || r.off !== 'nonSales' || r.on !== 'sales') throw new Error(JSON.stringify(r));
-    return 'Users & Access: “Sales — their department, ZZ Feed Desk”, no picker; Setup: ZZ Feed Desk moved to Task bank and back';
+    if(r.um.incentive || r.um.cells || !r.um.tfa) throw new Error('Users & Access: ' + JSON.stringify(r.um));
+    if(!r.hasRow || r.off !== 'nonSales' || r.on !== 'sales' || !/ZZ Feed Desk/.test(r.why)) throw new Error(JSON.stringify(r));
+    return 'no Incentive column in Users & Access; Setup: ZZ Feed Desk moved to Task bank and back (' + r.why + ')';
   });
 
   await t.step('nothing went wrong on the page', async () => { if(t.errors.length) throw new Error(t.errors.join(' | ')); return 'no page errors'; });

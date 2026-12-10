@@ -89694,7 +89694,7 @@ function renderSettingsUserManagement(){
       <table id="umTable"><thead><tr><th style="width:30px">${umMayBulkDelete() ? `<input type="checkbox" title="Select everybody"
           aria-label="Select everybody" onchange="umSelectAll(this.checked)" ${team.length && team.every(t=>umSelected().has(t.id)) ? 'checked' : ''}>` : ''}</th>
         ${umHead('name', 'Name')}${umHead('role', 'Role')}${umHead('sees', 'Sees')}${umHead('modules', 'Modules')}
-        ${umHead('caps', 'Capabilities')}${umHead('narrow', 'Restricted to')}${umHead('tfa', 'Two-Factor')}<th title="Which incentive method pays this person">Incentive</th><th style="width:220px"></th></tr></thead>
+        ${umHead('caps', 'Capabilities')}${umHead('narrow', 'Restricted to')}${umHead('tfa', 'Two-Factor')}<th style="width:220px"></th></tr></thead>
       <tbody>
         ${umRows(team).map(t=>{
           const mods = MODULES.filter(m=>t.perms && t.perms[m] && t.perms[m].view).length;
@@ -89717,14 +89717,13 @@ function renderSettingsUserManagement(){
                      .filter(Boolean).join(', ')
                  : '<span class="small-note">nothing narrower</span>'}</td>
             <td>${memberTwoFactorCell(t)}</td>
-            <td>${incMethodCellHtml(t)}</td>
             <td><div class="row" style="gap:6px;justify-content:flex-end">
               <button class="btn sm ghost" title="Give this account’s access to somebody else"
                 onclick="openAccessCopy('${jsq(t.id)}')">Copy access</button>
               <button class="btn sm" onclick="openUserProfile('${jsq(t.id)}')">Open</button>
             </div></td>
           </tr>`;
-        }).join('') || `<tr><td colspan="10" class="empty">${team.length ? 'Nobody matches these filters.' : 'Nobody yet.'}</td></tr>`}
+        }).join('') || `<tr><td colspan="9" class="empty">${team.length ? 'Nobody matches these filters.' : 'Nobody yet.'}</td></tr>`}
       </tbody></table>
     </div>
     ${peopleHiddenNote(team.length, all.length)}
@@ -103830,14 +103829,6 @@ async function incCfgPartSet(key, sub, value){
     cur[i][field] = field === 'below' && String(value).trim() === '' ? null : incNum(value);
   } else cur[sub] = incNum(value);
   await incCfgSet(key, cur);
-}
-/* Sales or not, shown on the account in Setup › Users & Access. It is
-   decided by the person's departments, so there is nothing to pick here. */
-function incMethodCellHtml(t){
-  const cat = incCategoryOf(t);
-  return `<span class="inc-method inc-method-cell ${cat === 'sales' ? 'sales' : ''}"
-    title="${esc('Decided by ' + incCategoryWhy(t) + ' — set per department in Setup › Incentive Grid')}">${incCategoryLabel(cat)}</span>
-    <div class="small-note" style="margin:2px 0 0">${esc(incCategoryWhy(t))}</div>`;
 }
 async function incSetPersonCtc(userId, value){
   if(!incMayAdminister()){ alert('The incentive grid is HR’s to set.'); return; }
