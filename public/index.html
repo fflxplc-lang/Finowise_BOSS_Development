@@ -67701,22 +67701,24 @@ async function aiSend(){
     /* "What is DST?" — BOSS's own name for a module; a question that names a Dashboard card is read off that card */
     /* (asked even with a client on screen or picked: "what is CMS" is about BOSS, not about them) */
     const glossQ = upQ || awaiting ? null : riaGlossaryIntent(q) || (riaHowToIntent(q) ? {howto: riaHowToIntent(q)} : null);
-    const dashQ = upQ || awaiting || glossQ || ai.forceClient ? null : riaDashIntent(q);
+    /* "aaj ki attendance", "kal ka punch in", "Freedom LifeX attendance details": staff attendance — never a client's record, whatever client is on screen */
+    const attQ = upQ || awaiting || glossQ ? null : riaAttIntent(q);
+    const dashQ = upQ || awaiting || glossQ || attQ || ai.forceClient ? null : riaDashIntent(q);
     /* "value matrix report Ramesh": the client's Value Matrix review, from their holdings and the firm's monthly workbook */
-    const vmQ = upQ || awaiting || glossQ || dashQ ? null : riaVmIntent(q);
+    const vmQ = upQ || awaiting || glossQ || dashQ || attQ ? null : riaVmIntent(q);
     /* market valuation, MVM, macro then & now, gold vs equity, earnings growth, US 10Y regimes, alpha strategies: the engine's macro desk */
-    const macroEarly = vmQ || glossQ || dashQ || upQ || awaiting || !riaMacroAsks(q) ? null : await riaMacroRun(q);
-    const diagC = vmQ || glossQ || dashQ || upQ || awaiting || macroEarly ? null : riaDiagClientFor(q);
+    const macroEarly = attQ || vmQ || glossQ || dashQ || upQ || awaiting || !riaMacroAsks(q) ? null : await riaMacroRun(q);
+    const diagC = attQ || vmQ || glossQ || dashQ || upQ || awaiting || macroEarly ? null : riaDiagClientFor(q);
     /* an SOP question gets the firm's own guide: its steps and its read-only deck */
     /* (a client's details pasted to onboard them are not an SOP question, however many SOP words they hold) */
-    const onboarding = !awaiting && !vmQ && !glossQ && !dashQ && riaDetectClientOnboarding(q);
+    const onboarding = !attQ && !awaiting && !vmQ && !glossQ && !dashQ && riaDetectClientOnboarding(q);
     /* RIA AI's Python engine, when it is running: model portfolios, rebalancing, the book report, a client's portfolio analysis */
-    const eng = vmQ || glossQ || dashQ || macroEarly || upQ || diagC || awaiting || onboarding ? null : await riaEngIntent(q);
+    const eng = attQ || vmQ || glossQ || dashQ || macroEarly || upQ || diagC || awaiting || onboarding ? null : await riaEngIntent(q);
     /* a plain stock / fund / market question ("Reliance ka price, RSI, 50/200 DMA aur valuation") goes to research first —
        ahead of SOP words like "valuation" and of any client on screen; when the engine finds no stock or fund in it, every
        other route answers as before. A question about the firm's process or policy keeps the SOP route first. */
-    const resEarly = vmQ || glossQ || dashQ || macroEarly || eng || upQ || diagC || awaiting || onboarding || !(RIA_MKT_SIGNAL.test(q) || riaFundNameQ(q)) || RIA_PROCESS_WORDS.test(q) ? null : await riaResIntent(q);
-    const early = vmQ ? await riaVmAnswer(vmQ) : glossQ ? (glossQ.howto ? riaHowToAnswer(glossQ.howto) : riaGlossaryAnswer(glossQ)) : dashQ ? riaDashAnswer(dashQ, q) : macroEarly || (resEarly ? await riaResRun(resEarly, q, true) : null);
+    const resEarly = attQ || vmQ || glossQ || dashQ || macroEarly || eng || upQ || diagC || awaiting || onboarding || !(RIA_MKT_SIGNAL.test(q) || riaFundNameQ(q)) || RIA_PROCESS_WORDS.test(q) ? null : await riaResIntent(q);
+    const early = attQ ? riaAttAnswer(q) : vmQ ? await riaVmAnswer(vmQ) : glossQ ? (glossQ.howto ? riaHowToAnswer(glossQ.howto) : riaGlossaryAnswer(glossQ)) : dashQ ? riaDashAnswer(dashQ, q) : macroEarly || (resEarly ? await riaResRun(resEarly, q, true) : null);
     if(early){ out = early; }
     else {
     let sopDoc = eng || upQ || diagC || awaiting || onboarding || q.length > 200 || !RIA_SOP_ASK.test(q) ? null : riaSopFor(q, await riaSopLoad());
@@ -68309,8 +68311,12 @@ function bossCountIntent(q){
   const one = w => w.replace(/ies$/,'y').replace(/([^s])s$/,'$1');
   const t = ' ' + String(q||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim().split(' ').map(one).join(' ') + ' ';
   const src = / lead /.test(t) && can('LMS','view') ? 'leads' : 'clients';
-  const rows = analyticsRecords(src);
-  if(!rows) return null;
+  const investors = analyticsRecords(src);
+  if(!investors) return null;
+  /* Clients are counted the way the CMS page counts them — one per client record, the records this user may
+     see — so "how many KYC pending in CMS" says the CMS page's own number. The same people as unique
+     investors (duplicate records of one person merged by PAN / name + mobile) go beside it. */
+  const rows = src==='clients' ? visibleRecords(DB.clients || [], clientOwners, c=>c.branch) : investors;
   /* Branch and RM counts often want a sum beside them: those stay with the planned read. */
   const dim = ANALYTICS_SOURCES[src].dims.concat(src==='clients' ? RIA_EXTRA_DIMS : []).filter(d=>d.id!=='branch' && d.id!=='rm')
     .find(d=>d.words.some(w=>t.indexOf(' '+one(w)+' ')>=0));
@@ -68326,6 +68332,16 @@ function bossCountIntent(q){
     summary = {asked:'pending', field: dim.label, rule: dim.label + ' ' + done.rule, of: label.toLowerCase(),
       matching: open.reduce((n,g)=>n+g.count, 0), total: rows.length,
       breakdown: open.map(g=>({key:g.label, count:g.count}))};
+    if(src==='clients'){
+      /* KYC: exactly the CMS page's "KYC Pending" card (KYC Status is not "Validated"). */
+      if(dim.id==='kyc') summary.matching = rows.filter(c=>c.kycStatus!=='Validated').length;
+      summary.basis = 'client records in CMS, as the CMS page counts them';
+      if(investors.length !== rows.length){
+        const isDone = c=>{ try{ return doneRe.test(String(riaDimValue(src, dim)(c) || '')); }catch(e){ return false; } };
+        summary.investors = {total: investors.length, matching: dim.id==='kyc' ? investors.filter(c=>c.kycStatus!=='Validated').length : investors.filter(c=>!isDone(c)).length,
+          note: 'unique investors: records of the same person (same PAN, or same name and mobile) counted once'};
+      }
+    }
   }
   const dash = riaDimDashboard(src, dim, rows, dim.label + ' (' + label + ')');
   return {read, summary, dash};
@@ -68341,6 +68357,7 @@ HOW RIA AI ANSWERS
   - When <data> has goalGap, show each goal's target, year and SIP needed against the current SIP and the gap, with its note; if it has no goals, say goals must be mapped first.
   - When <data> has matureRebalancing, list those clients (age or goal horizon, mid / small cap value, schemes) and the 15 / 35 / 50 bucket strategy to de-risk them in stages.
   - When <data> has branchAnalysis, it is that branch only: open with "**🏢 <branch> Branch Portfolio Summary**", total clients, total branch AUM and monthly SIP, then a table Client ID | Client Name | AUM of its top clients. Speak of no other branch.
+  - When <data> has countSummary, open with its matching and total exactly ("<matching> of <total> <of> are pending"); when it has "basis", say the count is per client record, as on the CMS page; when it has "investors", add on the next line that as unique investors (one person's duplicate records counted once) it is <investors.matching> of <investors.total>. Never give the investor count in place of the CMS count.
   - When <data> has attributeFilter, open with "**Total Clients:** <totalBook> | **Clients without <field>:** <matchingCount>", then a table Client ID | Client Name | Branch | Status of its rows. Where matchingCount is more than the rows, say the rest are in the Excel / CSV export. Name no client that is not in its rows.
   - For a how-to question, give the steps of the matching SOP in order, the documents needed and the TAT. Name the SOP id in brackets.
   - For a client, lead with what is pending or wrong, then what to do next and which SOP does it.
@@ -76469,6 +76486,148 @@ function riaAnswerFilter(f){
     turn.charts = charts;
   }
   riaPushBot(turn);
+}
+
+/* =====================================================================
+   RIA AI — ATTENDANCE AND PUNCH HISTORY (11-12-2026)
+
+   "meri aaj ki attendance", "kal ka punch in time", "punch in history",
+   "10 dec ki attendance", "is hafte ki attendance", "team ki aaj ki
+   attendance", "aaj kaun kaun present hai", "Souvik ka attendance",
+   "Pune branch ki attendance", "Freedom LifeX attendance details". Read
+   off DB.hrAttendance with the Attendance page's own rules (hrDayStatus,
+   hrLateMinutes, hrWorkedMinutes) and its visibility (hrPeople /
+   hrMaySeeUser: your own, always; everybody's, for HR). No model call,
+   and no location coordinates in the chat — those stay on the page.
+   ===================================================================== */
+const RIA_ATT_WORD = /\b(attendance|attendence|atendance|attandance|attendnce|haz[iu]ri|haaz[iu]ri|hajri|haajri|punch(?:ed|ing)?(?:[- ]?(?:ins?|outs?))?|punchin|punchout)\b/i;
+const RIA_ATT_TEAM = /\b(team|staff|sab|sabka|sabki|sabhi|saare|sare|everyone|everybody|all|employees?|log|logon|kaun|who|kitne|how many|firm|office|company|branch|members?)\b/;
+const RIA_ATT_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+function riaAttIntent(q){
+  const t = String(q || '').toLowerCase();
+  const word = RIA_ATT_WORD.test(t);
+  const who = /\b(present|absent|late)\b/.test(t) && /\b(kaun|who|kitne|how many|staff|team|employees?|log|sab|sabhi|everyone|aaya|aaye|aayi|came)\b/.test(t)
+    && !/\b(clients?|investors?|customers?|value|pv|funds?|schemes?|kyc|leads?|sips?)\b/.test(t);
+  if(!word && !who) return null;
+  if(t.split(/\s+/).length <= 4 && /\b(kholo|khol|open|jao|le chalo|go to|page)\b/.test(t)) return null;      // "attendance kholo": the page
+  if(/\b(regulari[sz]\w*|correction|kaise|how to|how do|process|procedure|setup|set up|configure|rules?|policy|kya hai|what is|meaning)\b/.test(t)) return null;
+  return {q};
+}
+/* Whose attendance: people named, a branch, the team / firm, or yourself. */
+function riaAttWho(q){
+  const t = String(q || '').toLowerCase();
+  /* a staff account's name first ("Freedom LifeX" may be the admin's own account); the firm's name otherwise means everyone */
+  const n = ' ' + riaNorm(q) + ' ';
+  const self = me();
+  const active = (DB.team || []).filter(p=>p && isMemberActive(p));
+  const skip = new Set(['team', 'staff', 'attendance', 'punch', 'present', 'absent', 'late', 'today', 'aaj', 'kal', 'history', 'details', 'detail', 'firm', 'meri', 'mera', 'mere', 'apni', 'apna', 'branch', 'office']);
+  const words = p => riaNorm(p.name).split(' ').filter(w=>w.length >= 3 && !skip.has(w));
+  let named = active.filter(p=>{ const w = words(p); return w.length > 1 && n.includes(' ' + w.join(' ') + ' '); });
+  if(!named.length) named = active.filter(p=>{ const w = words(p); return w.length && n.includes(' ' + w[0] + ' '); });
+  const branches = [...new Set(active.map(p=>String(p.branch || '').trim()).filter(Boolean))];
+  const br = branches.filter(b=>{ const core = riaNorm(b).replace(/\bbranch\b/g, '').trim(); return core && n.includes(' ' + core + ' '); })[0] || '';
+  const mine = /\b(meri|mera|mere|my|mine|apni|apna|apne|main|maine|i)\b/.test(t);
+  const firm = /\b(freedom ?lifex|freedomlifex|finowise|firm|company|office)\b/.test(t);
+  const staff = hrIsStaff();
+  if(named.length && !(mine && named.every(p=>p.id===currentUser))){
+    const may = named.filter(p=>hrMaySeeUser(p.id));
+    return {people: may, label: may.map(p=>p.name).join(', '), hidden: named.length - may.length};
+  }
+  if(br || (!mine && (firm || RIA_ATT_TEAM.test(t)))){
+    if(!staff) return {people: self ? [self] : [], label: self ? self.name : '', notStaff: true};
+    const people = hrPeople().filter(p=>!br || riaNorm(p.branch).replace(/\bbranch\b/g, '').trim()===riaNorm(br).replace(/\bbranch\b/g, '').trim());
+    return {people, label: br ? br.replace(/\s*branch$/i, '') + ' branch' : 'Everyone', team: true};
+  }
+  return {people: self ? [self] : [], label: self ? self.name : ''};
+}
+/* Which days: today unless a day or range is said; "history" alone is the last 30 days. */
+function riaAttDays(q){
+  const t = String(q || '').toLowerCase(), today = hrToday();
+  let p = riaParsePeriod(q);
+  if(!p && /\b(history|record|records|log|logs|report|summary|details? wise|date ?wise|day ?wise|pichhle|past)\b/.test(t)){
+    const a = new Date(); a.setDate(a.getDate() - 29); p = {from: hrDateKey(a), to: today, label: 'last 30 days'};
+  }
+  if(!p) p = {from: today, to: today, label: 'today', rel: 'today'};
+  let from = p.from, to = p.to > today ? today : p.to;
+  const floor = new Date(); floor.setDate(floor.getDate() - 365);
+  if(from < hrDateKey(floor)) from = hrDateKey(floor);
+  const days = [];
+  for(let d = new Date(from + 'T00:00:00'); hrDateKey(d) <= to; d.setDate(d.getDate() + 1)) days.push(hrDateKey(d));
+  return {p, days, future: p.from > today};
+}
+const riaAttDay = d => { const x = new Date(d + 'T00:00:00'); return RIA_ATT_DAYS[x.getDay()] + ', ' + riaDate(d); };
+const riaAttLate = r => { const l = hrLateMinutes(r); return l === null ? '' : l > 0 ? l + ' min' : 'On time'; };
+function riaAttSessions(r){ return ((r && r.sessions) || []).filter(x=>x && x.in).map((x, i)=>(i + 1) + '. ' + hrClock(x.in) + '–' + (x.out ? hrClock(x.out) : 'still in')); }
+function riaAttAnswer(q){
+  const acts = [{label:'⬇ Download Excel', act:{t:'dl', fmt:'xlsx'}}, {label:'⬇ Download CSV', act:{t:'dl', fmt:'csv'}}];
+  const tail = (bossPages().indexOf('hrattendance') >= 0 ? [{label:'↗ Open Attendance', act:{t:'screen', view:'hrattendance'}}] : []).concat([{label:'☰ Main Menu', act:{t:'menu'}}]);
+  const push = (content, table, withDl) => { ai.turns.push({role:'assistant', engine:'attendance', content, table: table || undefined, actions: (table && table.rows.length && withDl !== false ? acts : []).concat(tail)}); return {}; };
+  if(!hrHas('attendance') && !hrIsStaff()) return push('Attendance is not switched on for your account. Ask HR or an administrator to give you Attendance access in HR Setup.');
+  const who = riaAttWho(q), {p, days, future} = riaAttDays(q);
+  const notes = [];
+  if(who.notStaff) notes.push('_You can see only your own attendance; HR can see everyone\'s. Showing yours._');
+  if(who.hidden) notes.push('_' + who.hidden + ' of the people named are not shown: only HR can see someone else\'s attendance._');
+  if(!who.people.length) return push((notes.join('\n') || 'Nobody to show.') + (who.team ? '\nNo active team members match that.' : ''));
+  if(future || !days.length) return push('**' + (p.label || riaDate(p.from)) + '** has not come yet, so there is no attendance for it.' + (notes.length ? '\n\n' + notes.join('\n') : ''));
+  const one = who.people.length === 1 && !who.team, person = who.people[0];
+  const when = days.length === 1 ? (days[0] === hrToday() ? 'today (' + riaAttDay(days[0]) + ')' : riaAttDay(days[0])) : riaDate(days[0]) + ' to ' + riaDate(days[days.length - 1]) + ' (' + p.label + ')';
+  /* one person, one day: the punch card */
+  if(one && days.length === 1){
+    const d = days[0], r = hrAttendanceOf(person.id, d), st = hrDayStatus(person.id, d, r), ss = riaAttSessions(r);
+    const first = ((r && r.sessions) || [])[0] || {}, late = riaAttLate(r);
+    const L = ['🕘 **Attendance — ' + person.name + ' — ' + when + '**', '',
+      '- **Status:** ' + st.label,
+      '- **Punch in:** ' + (hrFirstIn(r) ? hrClock(hrFirstIn(r)) : '—') + ' · **Punch out:** ' + (hrLastOut(r) ? hrClock(hrLastOut(r)) : hrOpenSession(r) ? 'not yet (still punched in)' : '—'),
+      '- **Worked:** ' + hrDuration(hrWorkedMinutes(r)) + ' · **Late:** ' + (late || 'office start time not set in HR Setup')];
+    if(ss.length > 1) L.push('- **Punch sessions:** ' + ss.join(' · '));
+    if(ss.length) L.push('- **Location at punch in:** ' + (first.inLoc && first.inLoc.status === 'captured' ? 'recorded (open Attendance to see it)' : 'not recorded'));
+    const tb = {title: 'Attendance — ' + person.name + ' — ' + riaDate(d), cols: ['Session', 'Punch in', 'Punch out', 'Worked'],
+      rows: ((r && r.sessions) || []).filter(x=>x && x.in).map((x, i)=>[String(i + 1), hrClock(x.in), x.out ? hrClock(x.out) : 'still in', x.out ? hrDuration(hrMinutesBetween(x.in, x.out)) : '—'])};
+    return push(L.concat(notes.length ? ['', notes.join('\n')] : []).join('\n'), tb.rows.length ? tb : null);
+  }
+  const tally = (pid) => { const c = {present: 0, absent: 0, leave: 0, late: 0, incomplete: 0, mins: 0, ins: []};
+    days.forEach(d=>{ const r = hrAttendanceOf(pid, d), st = hrDayStatus(pid, d, r);
+      if(st.code === 'present' || st.code === 'in'){ c.present++; c.mins += hrWorkedMinutes(r); const f = new Date(hrFirstIn(r)); if(!isNaN(f)) c.ins.push(f.getHours() * 60 + f.getMinutes()); const l = hrLateMinutes(r); if(l) c.late++; }
+      else if(st.code === 'incomplete'){ c.incomplete++; c.present++; }
+      else if(st.code === 'absent') c.absent++;
+      else if(st.code === 'leave') c.leave++; });
+    c.avgIn = c.ins.length ? (()=>{ const m = Math.round(c.ins.reduce((a, b)=>a + b, 0) / c.ins.length); return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); })() : '—';
+    return c; };
+  /* one person, several days: a day-by-day history */
+  if(one){
+    const c = tally(person.id);
+    const rows = days.slice().reverse().map(d=>{ const r = hrAttendanceOf(person.id, d), st = hrDayStatus(person.id, d, r);
+      return [riaAttDay(d), st.label, hrFirstIn(r) ? hrClock(hrFirstIn(r)) : '—', hrLastOut(r) ? hrClock(hrLastOut(r)) : hrOpenSession(r) ? 'still in' : '—', hrWorkedMinutes(r) ? hrDuration(hrWorkedMinutes(r)) : '—', riaAttLate(r) || '—', String(riaAttSessions(r).length || '')]; });
+    const L = ['🗓 **Punch history — ' + person.name + ' — ' + when + '**', '',
+      '**Present:** ' + c.present + ' day' + (c.present === 1 ? '' : 's') + ' · **Absent:** ' + c.absent + ' · **On leave:** ' + c.leave + ' · **Late:** ' + c.late + (c.incomplete ? ' · **Incomplete records:** ' + c.incomplete : ''),
+      '**Total worked:** ' + hrDuration(c.mins) + ' · **Average punch in:** ' + c.avgIn,
+      '', 'Latest day first. Sundays, weekly offs and holidays are marked as such.'];
+    return push(L.concat(notes.length ? ['', notes.join('\n')] : []).join('\n'),
+      {title: 'Punch history — ' + person.name + ' — ' + p.label, cols: ['Date', 'Status', 'Punch in', 'Punch out', 'Worked', 'Late', 'Sessions'], rows});
+  }
+  /* several people, one day: who is in, who is out */
+  if(days.length === 1){
+    const d = days[0], k = {present: 0, in: 0, leave: 0, none: 0, absent: 0, late: 0};
+    const rows = who.people.map(pp=>{ const r = hrAttendanceOf(pp.id, d), st = hrDayStatus(pp.id, d, r);
+      if(st.code === 'in') k.in++; else if(st.code === 'present' || st.code === 'incomplete') k.present++; else if(st.code === 'leave') k.leave++; else if(st.code === 'none') k.none++; else if(st.code === 'absent') k.absent++;
+      if(hrLateMinutes(r)) k.late++;
+      return {o: hrFirstIn(r) || 'z', row: [pp.name || pp.id, pp.branch || '—', st.label, hrFirstIn(r) ? hrClock(hrFirstIn(r)) : '—', hrLastOut(r) ? hrClock(hrLastOut(r)) : hrOpenSession(r) ? 'still in' : '—', hrWorkedMinutes(r) ? hrDuration(hrWorkedMinutes(r)) : '—', riaAttLate(r) || '—']}; })
+      .sort((a, b)=>a.o.localeCompare(b.o) || a.row[0].localeCompare(b.row[0])).map(x=>x.row);
+    const closed = hrDayStatus('', d, null);
+    const L = ['👥 **Attendance — ' + who.label + ' — ' + when + '** (' + who.people.length + ' people)', ''];
+    if(closed.code === 'off' || closed.code === 'holiday') L.push('_' + closed.label + ' — no punch clock that day._', '');
+    L.push('**Punched in now:** ' + k.in + ' · **Present (punched out):** ' + k.present + ' · **On leave:** ' + k.leave + ' · ' + (d === hrToday() ? '**Not punched in yet:** ' + k.none : '**No attendance:** ' + k.absent) + ' · **Late:** ' + k.late,
+      '', 'In order of punch-in time; those with no punch are last.');
+    return push(L.concat(notes.length ? ['', notes.join('\n')] : []).join('\n'),
+      {title: 'Attendance — ' + who.label + ' — ' + riaDate(d), cols: ['Person', 'Branch', 'Status', 'Punch in', 'Punch out', 'Worked', 'Late'], rows});
+  }
+  /* several people, several days: a summary per person */
+  const rows = who.people.map(pp=>{ const c = tally(pp.id); return [pp.name || pp.id, pp.branch || '—', String(c.present), String(c.absent), String(c.leave), String(c.late), c.avgIn, hrDuration(c.mins)]; })
+    .sort((a, b)=>Number(b[2]) - Number(a[2]) || a[0].localeCompare(b[0]));
+  const L = ['👥 **Attendance summary — ' + who.label + ' — ' + when + '** (' + who.people.length + ' people, ' + days.length + ' days)', '',
+    'Days present, absent, on leave and late for each person, with the average punch-in time and the total hours worked. Ask for one person ("<name> ka punch history ' + p.label + '") to see each day.'];
+  return push(L.concat(notes.length ? ['', notes.join('\n')] : []).join('\n'),
+    {title: 'Attendance summary — ' + who.label + ' — ' + p.label, cols: ['Person', 'Branch', 'Present', 'Absent', 'On leave', 'Late', 'Avg punch in', 'Worked'], rows});
 }
 
 /* ---------------------------------------------------------------------
