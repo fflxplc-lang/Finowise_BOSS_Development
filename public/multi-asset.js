@@ -1056,7 +1056,9 @@ function maState(){
     return rows.filter(r=>{ const k = keyOf(r); return k === null || best.get(k).r === r; });
   };
   const holdings = sameAs(detail).concat(summary);
-  const sips = sameAs(newest(sipRows, idKey).filter(r=>!r.removed), r=>String(r.start_date || '') + '|' + String(r.sip_amount || ''));
+  /* Two SIPs the registrar numbers apart (an RTA file's registration number) stay two, even on one day for one amount. */
+  const sips = sameAs(newest(sipRows, idKey).filter(r=>!r.removed), r=>String(r.start_date || '') + '|' + String(r.sip_amount || '')
+    + (r.src && r.src.regNo ? '|' + r.src.regNo : ''));
   const cur = new Set(holdings.concat(sips).map(r=>r._u.id));
   MA.cache = {uploadsRef: DB.assetUploads, clientsRef: DB.clients, nUp: (DB.assetUploads || []).length,
     nCl: (DB.clients || []).length, at: Date.now(), all, holdings, sips, currentUploads: cur};

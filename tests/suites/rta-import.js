@@ -215,4 +215,83 @@ suite(async t => {
     if(!r.link || (r.last && r.last.rta)) throw new Error(JSON.stringify(r));
     return 'linked; matrix unaffected';
   });
+
+  /* The layouts of real registrar files (CAMS R4 / R9 / R49 .xls, KFintech MFSD201 / 203 / 211 / 243 .csv),
+     column for column, with synthetic rows. */
+  await t.step('real layouts: CAMS R4 (foliochk, product, rep_date, inv_dob) and KFintech MFSD203 (Balance, AUM, To Date, Agent Code)', async () => {
+    const r = await t.eval(async ()=>{
+      const now = new Date().toISOString();
+      const c = {id: 'CMS-ZZR9', cmsName: 'ZZ Rta Nine', pan: 'ZZRPN9999N', rmName: currentUser, createdAt: now}; initState('CMS', c); DB.clients.push(c); await save('clients');
+      const r4 = [['foliochk', 'inv_name', 'address1', 'product', 'sch_name', 'rep_date', 'clos_bal', 'rupee_bal', 'subbrok', 'email', 'broker_code', 'pan_no', 'inv_dob', 'mobile_no', 'amc_code'],
+        ['91919191/11', 'ZZ RTA NINE  ', 'ZZ Street', 'ZP123', 'ZZ Prudent Value Fund - Growth', '2026-12-08', '123.456', '24691.2', '', 'zz9@example.com', 'ARN-22222', 'ZZRPN9999N', '1980-05-17', '+919800000099', 'P'],
+        ['91919191/11', 'ZZ RTA NINE  ', 'ZZ Street', 'ZP124', 'ZZ Prudent Liquid Fund - Growth', '2026-12-08', '0', '0', '', 'zz9@example.com', 'ARN-22222', 'ZZRPN9999N', '1980-05-17', '+919800000099', 'P']];
+      const k203 = [['Product Code', 'Fund', 'Folio Number', 'Scheme Code', 'Fund Description', 'Balance', 'Pledged', 'Transaction Date', 'Transaction Type', 'Hold Mode',
+          'Agent Code', 'Broker Code', 'Investor Name', 'Email', 'AUM', 'NAV', 'Report Date', 'Dividend Option', 'PAN', 'Plan', 'SchemeISIN', 'To Date', 'Mobile No'],
+        ['117ZZGP', '117', '19191919191', 'ZZ', 'ZZ Mirae Large Cap Fund - Growth', '200.000', '0.000', '07/12/2026', '', '1', 'ARN-22222', '', 'ZZ RTA NINE', '', '20000.00', '100.000', '09/12/2026', 'G', 'ZZRPN9999N', 'GP', 'INF000ZZ9001', '08/12/2026', '9800000099']];
+      const a = await window._zzRun({'aum:freedomlifex:cams': window._zzX(r4, 'X_233706557R4.xls.xlsx'), 'aum:freedomlifex:kfin': window._zzT(k203, 'MFSD203_WBCUM.csv', ',')});
+      const h = maState().holdings.filter(x=>x._c.clientId === 'CMS-ZZR9');
+      const cl = DB.clients.find(x=>x.id === 'CMS-ZZR9');
+      return {a, h: h.map(x=>[x._u.rta, x.identifier, x.security_name, x.quantity, x.current_value, x.current_price, x.as_of, x.isin, x.src && x.src.arn]), dob: cl.dob, mobile: cl.mobile};
+    });
+    const cams = r.h.find(x=>x[0] === 'CAMS'), kf = r.h.find(x=>x[0] === 'KFintech');
+    if(r.a.some(x=>!x.ok) || r.a[0].zero !== 1 || !cams || cams[1] !== '91919191/11' || cams[4] !== 24691.2 || cams[5] !== 200 || cams[6] !== '2026-12-08') throw new Error(JSON.stringify(r));
+    if(!kf || kf[2] !== 'ZZ Mirae Large Cap Fund - Growth' || kf[4] !== 20000 || kf[6] !== '2026-12-08' || kf[7] !== 'INF000ZZ9001' || kf[8] !== 'ARN-22222') throw new Error(JSON.stringify(r));
+    if(r.dob !== '1980-05-17' || r.mobile !== '9800000099') throw new Error(JSON.stringify(r));
+    return 'R4: folio ' + cams[1] + ', NAV worked out ' + cams[5] + ' · MFSD203: valued To Date ' + kf[6] + ', ARN from Agent Code · DOB and mobile filled';
+  });
+
+  await t.step('real layouts: CAMS R49 (aut_trntyp, periodicity codes) and KFintech MFSD243 (Scheme code vs Scheme Name, Trtype, TerminateDate)', async () => {
+    const r = await t.eval(async ()=>{
+      const r49 = [['product', 'scheme', 'folio_no', 'inv_name', 'aut_trntyp', 'auto_trno', 'auto_amount', 'from_date', 'to_date', 'cease_date', 'periodicity', 'period_day',
+          'inv_iin', 'payment_mode', 'target_scheme', 'reg_date', 'subbroker', 'remarks', 'pan', 'euin', 'sub_arn_code', 'scheme_code', 'amc_code', 'subtrxndesc'],
+        ['ZP123', 'ZZ Prudent Value Fund - Growth', '91919191/11', 'ZZ RTA NINE', 'P', '5550001', '1000', '2025-01-07', '2040-12-07', '', 'OW', '07', '0', 'TC', '', '2025-01-01', '', '', 'ZZRPN9999N', 'E000001', 'ARN-99999', '123', 'P', 'Systematic P/W/S'],
+        ['ZP123', 'ZZ Prudent Value Fund - Growth', '91919191/11', 'ZZ RTA NINE', 'P', '5550002', '1000', '2025-01-07', '2040-12-07', '2026-06-01', 'OM', '07', '0', 'TC', '', '2025-01-01', '', 'Goal Achieved', 'ZZRPN9999N', 'E000001', 'ARN-99999', '123', 'P', 'Systematic P/W/S'],
+        ['ZP123', 'ZZ Prudent Value Fund - Growth', '91919191/11', 'ZZ RTA NINE', 'SO', '5550003', '5000', '2025-01-07', '2040-12-07', '', 'OM', '07', '0', 'TC', 'ZZ Prudent Liquid Fund', '2025-01-01', '', '', 'ZZRPN9999N', 'E000001', 'ARN-99999', '123', 'P', 'Systematic P/W/S']];
+      const k243 = [['Zone', 'Branch', 'Location', 'Ihno', 'Folio', 'Investor Name', 'RegistrationDate', 'Start Date', 'End Date', 'No Of Installments', 'Amount', 'Scheme', 'Plan',
+          'AgentCode', 'AgentName', 'Subbroker', 'Scheme Name', 'PAN', 'SipType', 'SIP Mode', 'Fund Code', 'Product Code', 'Frequency', 'Trtype', 'To Scheme', 'To Plan', 'TerminateDate', 'Status'],
+        ['ZZ', 'ZZ01', 'ZZ', '700000001', '19191919191', 'ZZ RTA NINE', '20/10/2025', '25/11/2025', '25/12/2035', '120', '3000', 'ZZ', 'GP', 'ARN-22222', '', '', 'ZZ Mirae Large Cap Fund - Growth', 'ZZRPN9999N', 'New Purchase with SIP', 'Normal SIP', '117', '117ZZGP', 'Monthly', 'SIP', '', '', '', 'Live SIP'],
+        ['ZZ', 'ZZ01', 'ZZ', '700000002', '19191919191', 'ZZ RTA NINE', '20/10/2025', '25/11/2025', '25/12/2035', '120', '9000', 'ZZ', 'GP', 'ARN-22222', '', '', 'ZZ Mirae Large Cap Fund - Growth', 'ZZRPN9999N', '', '', '117', '117ZZGP', 'Monthly', 'STP', 'YY', 'GP', '', 'Live STP'],
+        ['ZZ', 'ZZ01', 'ZZ', '700000003', '19191919191', 'ZZ RTA NINE', '20/10/2024', '25/11/2024', '25/12/2034', '120', '2000', 'ZZ', 'GP', 'ARN-22222', '', '', 'ZZ Mirae Large Cap Fund - Growth', 'ZZRPN9999N', '', '', '117', '117ZZGP', 'Monthly', 'SIP', '', '', '13/05/2026', 'Terminated']];
+      const a = await window._zzRun({'sip:freedomlifex:cams': window._zzX(r49, 'X_233706451R49.xlsx'), 'sip:freedomlifex:kfin': window._zzT(k243, 'MFSD243_WSREG.csv', ',')});
+      const s = maState().sips.filter(x=>x._c.clientId === 'CMS-ZZR9');
+      return {a, s: s.map(x=>[x._u.rta, x.security_name, x.sip_amount, x.frequency, x.live, x.monthly_amount])};
+    });
+    const cams = r.s.filter(x=>x[0] === 'CAMS'), kf = r.s.filter(x=>x[0] === 'KFintech');
+    const weekly = cams.find(x=>x[3] === 'Weekly');
+    if(r.a.some(x=>!x.ok) || cams.length !== 2 || !weekly || weekly[4] !== true || Math.round(weekly[5]) !== 4333 || cams.find(x=>x[3] === 'Monthly')[4] !== false) throw new Error(JSON.stringify(r));
+    if(kf.length !== 2 || kf.some(x=>x[1] !== 'ZZ Mirae Large Cap Fund - Growth') || kf.find(x=>x[2] === 2000)[4] !== false || kf.find(x=>x[2] === 3000)[4] !== true) throw new Error(JSON.stringify(r));
+    if(!r.a.every(x=>x.notes.some(n=>/STP \/ SWP registration/.test(n)))) throw new Error(JSON.stringify(r.a));
+    return 'R49: OW = weekly (₹1,000 → ₹' + Math.round(weekly[5]) + ' a month), ceased one not live, SO left out · MFSD243: scheme name not the code, STP left out, terminated not live';
+  });
+
+  await t.step('real layouts: KFintech MFSD211 (investor master) fills client details only; MFSD201 (transactions) is refused', async () => {
+    const r = await t.eval(async ()=>{
+      const m211 = [['Product Code', 'Fund', 'Folio', 'Fund Description', 'Investor Name', 'Joint Name 1', 'City', 'Date of Birth', 'Email', 'Broker Code', 'Report Date', 'PAN Number', 'Mobile Number', 'Nominee DOB'],
+        ['117ZZGP', '117', '19191919191', 'ZZ Mirae Large Cap Fund - Growth', 'ZZ RTA TWO', '', 'ZZ', '23/04/1975', 'zz2@example.com', 'ARN-11111', '09/12/2026', 'ZZRPB2222B', '9800000022', '01/01/2001']];
+      const m201 = [['Product Code', 'Fund', 'Folio Number', 'Scheme Code', 'Fund Description', 'Transaction Head', 'Transaction Number', 'Investor Name', 'Transaction Mode', 'Transaction Status',
+          'Transaction Date', 'Process Date', 'Price', 'Units', 'Amount', 'Agent Code', 'Report Date', 'Transaction Type', 'PAN1', 'SIP Regn Date'],
+        ['117ZZGP', '117', '19191919191', 'ZZ', 'ZZ Mirae Large Cap Fund - Growth', 'S', '1', 'ZZ RTA TWO', 'N', 'P', '01/12/2026', '01/12/2026', '100', '10', '1000', 'ARN-11111', '09/12/2026', 'SIN', 'ZZRPB2222B', '01/01/2026']];
+      const before = maUploads().length;
+      const a = await window._zzRun({'aum:finowise:kfin': window._zzT(m211, 'MFSD211_WBMST.csv', ','), 'sip:finowise:kfin': window._zzT(m201, 'MFSD201_WBTRN.csv', ',')});
+      const c = DB.clients.find(x=>x.id === 'CMS-ZZR2');
+      return {a, dob: c.dob, mobile: c.mobile, uploads: maUploads().length - before,
+        hist: DB.importHistory.filter(h=>/Client details/.test(h.module || '')).length};
+    });
+    const d = r.a.find(x=>x.key === 'aum:finowise:kfin'), x = r.a.find(x=>x.key === 'sip:finowise:kfin');
+    if(!d.ok || d.kind !== 'details' || r.dob !== '1975-04-23' || r.mobile !== '9800000022' || r.uploads !== 0 || !r.hist) throw new Error(JSON.stringify(r));
+    if(!/transaction feed/.test(x.error)) throw new Error(JSON.stringify(r));
+    return 'MFSD211 → date of birth and mobile filled, no holdings written · MFSD201 → refused as a transaction feed';
+  });
+
+  await t.step('the .xls reader: a shared string whose characters start in the next CONTINUE record carries a fresh flag byte', async () => {
+    const r = await t.eval(()=>{
+      /* header (cch 3, flag 1 = two-byte) in one chunk; the CONTINUE starts with flag 0 (one byte each) then "abc" */
+      const c = biffCursor([new Uint8Array([3, 0, 1]), new Uint8Array([0, 97, 98, 99])]);
+      const one = biffStr16(c);
+      const c2 = biffCursor([new Uint8Array([3, 0, 0, 97]), new Uint8Array([1, 98, 0, 99, 0])]);
+      return [one, biffStr16(c2)];
+    });
+    if(r[0] !== 'abc' || r[1] !== 'abc') throw new Error(JSON.stringify(r));
+    return 'split before the first character and in the middle both read "abc"';
+  });
 });

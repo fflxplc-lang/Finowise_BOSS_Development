@@ -83498,7 +83498,9 @@ function biffCursor(chunks){
       let s = '';
       for(let i = 0; i < cch; i++){
         if(!ensure()) break;
-        if(off === 0 && ci > 0 && i > 0) wide = (u8at() & 0x01) === 1;   // fresh flag after the join
+        /* A fresh flag after the join — also when the join falls between the string's header and its
+           first character (CAMS's R4 / R9 / R49 .xls mailbacks split there; 11-12-2026). */
+        if(off === 0 && ci > 0) wide = (u8at() & 0x01) === 1;
         s += wide ? String.fromCharCode(u8at() | (u8at() << 8)) : String.fromCharCode(u8at());
       }
       return s;

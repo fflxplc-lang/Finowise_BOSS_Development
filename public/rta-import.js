@@ -56,57 +56,65 @@ const RTA = {picked: {}, busy: false, msg: '', fullBook: false, snapDate: '', cr
 /* ---- the column names each registrar uses -------------------------------
    Compared with every character but letters and digits taken out, so
    "CLOS_BAL", "Clos Bal" and "clos-bal" are one name. */
+/* Within a field the names are in order of preference: where a file has two of them (KFintech's
+   MFSD243 has "Scheme", a two-letter code, and "Scheme Name"), the earlier name wins, and a column
+   that is empty all the way down (KFintech's "Broker Code" beside a filled "Agent Code") gives way
+   to the next one that has values. Checked against real CAMS (R4, R9, R49) and KFintech (MFSD201,
+   203, 211, 243) files, 11-12-2026. */
 const RTA_COLS = {
-  folio:      ['foliono', 'folio', 'folionumber', 'folionum', 'accountnumber', 'accountno', 'investorfolio', 'foliocode'],
-  scheme:     ['scheme', 'schemename', 'schname', 'schemedescription', 'schemedesc', 'funddescription', 'funddesc', 'prodname', 'productname',
-               'fundname', 'schemenm', 'plandescription'],
-  schemeCode: ['prodcode', 'productcode', 'schemecode', 'schcode', 'scode', 'rtaschemecode', 'rtacode', 'amcschemecode'],
-  isin:       ['isin', 'isinno', 'isincode', 'isinnumber', 'schemeisin'],
+  folio:      ['foliono', 'foliochk', 'folionumber', 'folio', 'folionum', 'accountnumber', 'accountno', 'investorfolio', 'foliocode'],
+  scheme:     ['schemename', 'schname', 'funddescription', 'schemedescription', 'schemedesc', 'funddesc', 'fundname', 'scheme', 'prodname',
+               'productname', 'schemenm', 'plandescription'],
+  schemeCode: ['prodcode', 'productcode', 'product', 'schemecode', 'schcode', 'scode', 'rtaschemecode', 'rtacode', 'amcschemecode'],
+  isin:       ['isin', 'schemeisin', 'isinno', 'isincode', 'isinnumber'],
   amc:        ['amccode', 'amc', 'amcname', 'fund', 'fundcode'],
   name:       ['invname', 'investorname', 'investor', 'nameofinvestor', 'firstholdername', 'holdername', 'clientname', 'applicantname',
                'name', 'invnm', 'investorfirstname', 'firstholder', 'unitholdername'],
   pan:        ['pan', 'panno', 'pannumber', 'pan1', 'panno1', 'itpanno', 'itpanno1', 'investorpan', 'firstholderpan', 'invpan', 'pancard', 'pan1no'],
-  mobile:     ['mobile', 'mobileno', 'mobilenumber', 'mobilenum', 'invmobile', 'mobilephone', 'contactmobile'],
+  mobile:     ['mobileno', 'mobile', 'mobilenumber', 'mobilenum', 'invmobile', 'mobilephone', 'contactmobile'],
   email:      ['email', 'emailid', 'emailaddress', 'invemail', 'email1', 'emailid1'],
+  dob:        ['invdob', 'dateofbirth', 'dob', 'investordob', 'birthdate', 'fhdob'],
   arn:        ['brokcode', 'brokercode', 'agentcode', 'arn', 'arncode', 'arnno', 'arnnumber', 'brokerarn', 'brokerarncode', 'distributorcode',
                'brokerid', 'agentarn', 'distributorarn', 'brokecode'],
   euin:       ['euin', 'euinno', 'euincode'],
   /* AUM */
-  units:      ['closbal', 'closingbalance', 'closingunits', 'balanceunits', 'unitbalance', 'balunits', 'units', 'unitbal', 'clbalunits',
-               'currentunits', 'closingbal', 'balance', 'unitsheld', 'totalunits', 'clsunits', 'closunits', 'unitholding', 'holdingunits'],
+  units:      ['closbal', 'closingbalance', 'closingunits', 'balanceunits', 'unitbalance', 'balunits', 'balance', 'unitbal', 'clbalunits',
+               'currentunits', 'closingbal', 'unitsheld', 'totalunits', 'clsunits', 'closunits', 'unitholding', 'holdingunits', 'units'],
   nav:        ['nav', 'navvalue', 'lastnav', 'currentnav', 'closingnav', 'navrs', 'latestnav', 'navprice', 'rate'],
-  navDate:    ['navdate', 'asondate', 'asondt', 'ason', 'valuationdate', 'valuedate', 'reportdate', 'repdate', 'balancedate', 'asofdate'],
-  value:      ['rupeebal', 'marketvalue', 'currentvalue', 'valuation', 'value', 'aum', 'aumvalue', 'closingvalue', 'mktvalue', 'marketval',
+  navDate:    ['navdate', 'asondate', 'asondt', 'ason', 'valuationdate', 'valuedate', 'balancedate', 'asofdate', 'reportdate', 'repdate'],
+  value:      ['rupeebal', 'aum', 'marketvalue', 'currentvalue', 'valuation', 'value', 'aumvalue', 'closingvalue', 'mktvalue', 'marketval',
                'currentval', 'valueinrs', 'curvalue', 'presentvalue', 'valuers', 'aumamount', 'closingaum', 'rupeebalance'],
   cost:       ['costvalue', 'invested', 'investedamount', 'investmentamount', 'purchasecost', 'costofinvestment', 'totalcost', 'amountinvested',
                'invamt', 'investment', 'cost', 'costamt', 'purchasevalue', 'invcost', 'totalinvestment', 'netinvestment'],
   /* SIP */
-  amount:     ['amount', 'sipamount', 'autoamoun', 'autoamount', 'installmentamount', 'instalmentamount', 'instamount', 'amt', 'sipamt',
-               'siploanamount', 'sipinstallmentamount', 'regnamount'],
-  frequency:  ['frequency', 'periodicit', 'periodicity', 'sipfrequency', 'freq', 'frequencytype', 'periodicty', 'sipfreq'],
+  amount:     ['autoamount', 'autoamoun', 'sipamount', 'amount', 'installmentamount', 'instalmentamount', 'instamount', 'amt', 'sipamt',
+               'sipinstallmentamount', 'regnamount'],
+  frequency:  ['periodicity', 'periodicit', 'frequency', 'sipfrequency', 'freq', 'frequencytype', 'periodicty', 'sipfreq'],
   sipDay:     ['periodday', 'sipday', 'debitday', 'deductionday', 'installmentday', 'sipdate', 'ecsday', 'sipdebitday'],
   start:      ['fromdate', 'startdate', 'sipstartdate', 'sipfromdate', 'firstinstallmentdate', 'commencementdate', 'sipstartdt'],
   end:        ['todate', 'enddate', 'sipenddate', 'siptodate', 'expirydate', 'sipenddt'],
   regDate:    ['regdate', 'registrationdate', 'regndate', 'sipregdate', 'sipregndate', 'registereddate', 'sipregistrationdate', 'regdt'],
-  cease:      ['ceasedate', 'ceasedon', 'cancelleddate', 'terminateddate', 'terminationdate', 'stopdate', 'cancellationdate', 'sipceasedate',
-               'ceaseddate', 'cancelldate'],
+  cease:      ['ceasedate', 'terminatedate', 'ceasedon', 'cancelleddate', 'terminateddate', 'terminationdate', 'stopdate', 'cancellationdate',
+               'sipceasedate', 'ceaseddate', 'cancelldate'],
   status:     ['status', 'sipstatus', 'regnstatus', 'registrationstatus', 'currentstatus', 'regstatus'],
-  regNo:      ['autotrno', 'sipregno', 'sipregnno', 'regnno', 'registrationno', 'registrationnumber', 'siprefno', 'ihno', 'sipno', 'regno',
-               'uniqueregnno', 'umrn', 'sipregistrationno', 'sipid'],
-  sysType:    ['auttrntyp', 'autotrntype', 'autotrntyp', 'systematictype', 'siptype', 'sysregtype', 'regtype', 'transactiontypesys', 'sipstpswp'],
-  target:     ['targetsch', 'targetscheme', 'toscheme', 'targetschemename', 'targetschemecode'],
-  /* a transaction feed */
-  trxn:       ['trxntype', 'trxnno', 'transactiontype', 'transactionnumber', 'traddate', 'tradedate', 'transactiondate', 'transactionhead',
-               'postdate', 'purprice', 'usrtrxno', 'trxnmode', 'trxnstat', 'transactionmode', 'transactionstatus', 'processdate', 'trxnnature'],
+  regNo:      ['autotrno', 'ihno', 'sipregno', 'sipregnno', 'regnno', 'registrationno', 'registrationnumber', 'siprefno', 'sipno', 'regno',
+               'uniqueregnno', 'sipregistrationno', 'sipid'],
+  /* SIP, STP or SWP: CAMS's aut_trntyp (P / SO / R), KFintech's Trtype (SIP / ISIP / STP / SWP) */
+  sysType:    ['auttrntyp', 'trtype', 'autotrntype', 'autotrntyp', 'systematictype', 'sysregtype', 'sipstpswp'],
+  target:     ['targetscheme', 'toschemename', 'targetsch', 'targetschemename', 'toscheme', 'targetschemecode'],
+  /* a transaction feed: names only a feed of transactions has (not "Transaction Date", which KFintech's AUM report carries too) */
+  trxn:       ['trxntype', 'trxnno', 'transactionnumber', 'traddate', 'tradedate', 'transactionhead', 'postdate', 'purprice', 'usrtrxno',
+               'trxnmode', 'trxnstat', 'transactionmode', 'transactionstatus', 'processdate', 'trxnnature', 'transactionid'],
 };
 /* Names only one registrar uses. */
 const RTA_SIGN = {
-  cams: ['prodcode', 'invname', 'brokcode', 'subbrok', 'closbal', 'rupeebal', 'auttrntyp', 'autoamoun', 'autotrno', 'periodicit', 'periodday',
-         'foliono', 'amccode', 'trxntype', 'traddate', 'usrtrxno', 'targetsch', 'asondate', 'schemetyp', 'invname', 'brokperc', 'trxnstat',
-         'sipregdate', 'ceasedate', 'reinvestf'],
+  cams: ['prodcode', 'invname', 'brokcode', 'subbrok', 'closbal', 'rupeebal', 'auttrntyp', 'autoamoun', 'autoamount', 'autotrno', 'periodicit',
+         'periodicity', 'periodday', 'foliono', 'foliochk', 'amccode', 'trxntype', 'traddate', 'usrtrxno', 'targetsch', 'asondate', 'schemetyp',
+         'brokperc', 'trxnstat', 'sipregdate', 'ceasedate', 'reinvestf', 'reinvflag', 'repdate', 'schname', 'subtrxndesc', 'invdob', 'subarncode'],
   kfin: ['funddescription', 'productcode', 'agentcode', 'investorname', 'balanceunits', 'unitbalance', 'accountnumber', 'ihno', 'transactionhead',
          'folionumber', 'schemedescription', 'subbrokercode', 'sipregndate', 'sipregnno', 'plandescription', 'optiondescription', 'transactionnumber',
-         'investorid', 'branchname', 'regndate', 'schemecode', 'nameofinvestor', 'brokercode'],
+         'branchname', 'regndate', 'nameofinvestor', 'schemeisin', 'trtype', 'terminatedate', 'registrationdate', 'fundcode', 'pldgbank',
+         'holdmode', 'regslno', 'sipmode'],
 };
 const RTA_FIELD_OF = (() => {
   const m = new Map();
@@ -240,11 +248,19 @@ async function rtaTables(file, password){
 }
 
 /* ---- which table, which header row, which registrar, which report ------ */
-function rtaHeaderMap(row){
-  const map = {};
+/* Each field's column: the most preferred of its names that has values in the rows under it. */
+function rtaHeaderMap(row, body){
+  const cand = {};
   (row || []).forEach((cell, i) => {
-    const f = RTA_FIELD_OF.get(rtaNorm(cell));
-    if(f && map[f] === undefined) map[f] = i;
+    const k = rtaNorm(cell), f = RTA_FIELD_OF.get(k);
+    if(f) (cand[f] = cand[f] || []).push({i, rank: RTA_COLS[f].indexOf(k)});
+  });
+  const sample = (body || []).slice(0, 400);
+  const filled = i => sample.some(r => r && r[i] !== null && r[i] !== undefined && String(r[i]).trim() !== '');
+  const map = {};
+  Object.keys(cand).forEach(f => {
+    const list = cand[f].sort((x, y) => x.rank - y.rank || x.i - y.i);
+    map[f] = (list.find(c => filled(c.i)) || list[0]).i;
   });
   return map;
 }
@@ -253,7 +269,7 @@ function rtaFind(tables){
   tables.forEach(t => {
     const rows = t.rows || [];
     for(let i = 0; i < Math.min(rows.length, 40); i++){
-      const map = rtaHeaderMap(rows[i]);
+      const map = rtaHeaderMap(rows[i], rows.slice(i + 1));
       const n = Object.keys(map).length;
       if(n < 3 || (map.folio === undefined && map.scheme === undefined && map.schemeCode === undefined)) continue;
       if(!best || n > best.n) best = {table: t, at: i, map, n, heads: (rows[i] || []).map(x => String(x == null ? '' : x).trim())};
@@ -271,19 +287,18 @@ function rtaWhichRta(heads, fileName){
   if(score.kfin >= 2 && score.kfin > score.cams) return {id: 'kfin', score};
   return {id: '', score};
 }
-function rtaWhichKind(map){
+/* txn: two or more names only a transaction feed has (CAMS WBR2, KFintech MFSD201) — it carries units
+   and amounts too, so this is decided first. aum: a balance or value. sip: an amount with SIP dates,
+   a registration number, a frequency or a SIP / STP / SWP type. details: an investor master (KFintech
+   MFSD211) — folio and investor with their details, and no money. */
+function rtaWhichKind(map, heads){
   const has = f => map[f] !== undefined;
-  const isSip = has('amount') && (has('frequency') || has('start') || has('regNo') || has('sysType') || has('sipDay') || has('regDate'));
-  const isAum = has('units') || has('value');
-  const isTrxn = has('trxn');
-  if(isSip && !has('units') && !has('value')) return 'sip';
-  if(isAum && !isTrxn) return 'aum';
-  if(isSip) return 'sip';
-  if(isTrxn) return 'txn';
-  return isAum ? 'aum' : '';
+  if(rtaTrxnCount(heads || []) >= 2) return 'txn';
+  if(has('units') || has('value')) return 'aum';
+  if(has('amount') && (has('frequency') || has('start') || has('regNo') || has('sysType') || has('sipDay') || has('regDate'))) return 'sip';
+  if(has('folio') && (has('name') || has('pan')) && (has('dob') || has('mobile') || has('email') || has('pan'))) return 'details';
+  return '';
 }
-/* A header row can name more than one transaction column; any of them makes it a transaction feed
-   only when no balance column is there to read holdings from. */
 function rtaTrxnCount(heads){ const s = new Set(heads.map(rtaNorm)); return RTA_COLS.trxn.filter(n => s.has(n)).length; }
 
 /* ---- cell values -------------------------------------------------------- */
@@ -332,6 +347,16 @@ function rtaDate(v, order){
   const r = typeof impDate === 'function' ? impDate(s) : null;
   return r === '' ? '' : (r || null);
 }
+/* CAMS writes the frequency as a code (R49 periodicity): OM once a month, OW once a week, D daily,
+   Q quarterly and so on. KFintech writes the word. */
+const RTA_FREQ_CODES = {OM: 'Monthly', M: 'Monthly', MZ: 'Monthly', OW: 'Weekly', W: 'Weekly', WZ: 'Weekly', D: 'Daily', DZ: 'Daily', BD: 'Daily',
+  OF: 'Fortnightly', F: 'Fortnightly', FZ: 'Fortnightly', Q: 'Quarterly', OQ: 'Quarterly', QZ: 'Quarterly', H: 'Half Yearly', OH: 'Half Yearly',
+  HY: 'Half Yearly', Y: 'Yearly', OY: 'Yearly', A: 'Yearly', YZ: 'Yearly'};
+function rtaFreq(v){
+  const s = String(v == null ? '' : v).trim();
+  return RTA_FREQ_CODES[s.toUpperCase()] || s;
+}
+const rtaKindLabel = k => k === 'details' ? 'Client details' : String(k || '').toUpperCase();
 const rtaText = v => (v === null || v === undefined) ? '' : String(v).replace(/\s+/g, ' ').trim();
 const rtaFolio = v => rtaText(v).replace(/^'+/, '').replace(/\.0+$/, '');
 
@@ -342,7 +367,7 @@ function rtaRead(found, kind, rta, entityId){
   const body = T.slice(found.at + 1);
   const cell = (r, f) => M[f] === undefined ? '' : r[M[f]];
   const orders = {};
-  ['navDate', 'start', 'end', 'regDate', 'cease'].forEach(f => { orders[f] = rtaDateOrder(body, M[f]); });
+  ['navDate', 'start', 'end', 'regDate', 'cease', 'dob'].forEach(f => { orders[f] = rtaDateOrder(body, M[f]); });
   const mine = new Set(rtaArns(entityId));
   const otherEntity = RTA_ENTITIES.find(e => e.id !== entityId);
   const theirs = new Set(rtaArns(otherEntity.id));
@@ -366,7 +391,7 @@ function rtaRead(found, kind, rta, entityId){
     const arnK = rtaArnKey(arn);
     const why = [];
     if(!folio) why.push('No folio number');
-    if(!scheme && !code) why.push('No scheme name or code');
+    if(!scheme && !code && kind !== 'details') why.push('No scheme name or code');
     if(!name && !pan) why.push('No investor name or PAN');
     if(panRaw && !pan) why.push('PAN "' + panRaw + '" is not a valid PAN');   // reported; the row is still read by name
     const isin = /^IN[A-Z0-9]{10}$/.test(isinRaw) ? isinRaw : '';
@@ -375,17 +400,31 @@ function rtaRead(found, kind, rta, entityId){
       if(mine.size && !mine.has(arnK)){ fail(n, raw, 'Broker code ' + arn + ' is not one of ' + rtaEntity(entityId).label + '’s ARN codes', 'Other ARN'); return; }
     }
     const pick = (f) => cell(raw, f);
+    const dob = rtaDate(pick('dob'), orders.dob) || null;
+    if(kind === 'details'){
+      /* An investor master: one client per PAN (or name), the details filled from every folio of theirs. */
+      const hard = why.filter(w => !/is not a valid PAN/.test(w));
+      if(hard.length){ fail(n, raw, why.join('; ')); return; }
+      const key = pan || 'n|' + rtaNorm(name);
+      const prev = seen.get(key);
+      const rec = prev ? prev.rec : {client_name: name, pan: pan || null};
+      [['mobile', rtaText(pick('mobile'))], ['email', rtaText(pick('email'))], ['dob', dob]].forEach(([f, v]) => { if(v && !rec[f]) rec[f] = v; });
+      if(!prev){ seen.set(key, {n, raw, rec}); out.rows.push(rec); }
+      return;
+    }
     if(kind === 'aum'){
       let units = rtaNum(pick('units')), nav = rtaNum(pick('nav')), value = rtaNum(pick('value')), cost = rtaNum(pick('cost'));
-      const asOf = rtaDate(pick('navDate'), orders.navDate);
+      /* KFintech's AUM report (MFSD203) values the book "To Date"; its Report Date is the day it was run. */
+      const toDate = M.end !== undefined && rtaNorm(heads[M.end]) === 'todate';
+      const asOf = toDate ? rtaDate(pick('end'), orders.end) : rtaDate(pick('navDate'), orders.navDate);
       if(units === null && value === null) why.push('No units or value');
       if((units !== null && units < 0) || (value !== null && value < 0)) why.push('A negative balance');
-      if(asOf === null) why.push('The NAV date "' + rtaText(pick('navDate')) + '" is not a date');
+      if(asOf === null) why.push('The valuation date "' + rtaText(pick(toDate ? 'end' : 'navDate')) + '" is not a date');
       const hard = why.filter(w => !/is not a valid PAN/.test(w));
       if(hard.length){ fail(n, raw, why.join('; ')); return; }
       if(value === null && units !== null && nav !== null) value = Math.round(units * nav * 100) / 100;
       if(nav === null && units && value !== null) nav = Math.round(value / units * 10000) / 10000;
-      const rec = {client_name: name, pan: pan || null, mobile: rtaText(pick('mobile')) || null, email: rtaText(pick('email')) || null,
+      const rec = {client_name: name, pan: pan || null, mobile: rtaText(pick('mobile')) || null, email: rtaText(pick('email')) || null, dob,
         security_name: scheme || code, isin: isin || null, identifier: folio, quantity: units, current_price: nav, current_value: value,
         invested: cost, gain_loss: cost !== null && value !== null ? Math.round((value - cost) * 100) / 100 : null,
         return_pct: cost ? Math.round((value - cost) / cost * 10000) / 100 : null, as_of: asOf || null, category: 'Mutual Fund',
@@ -439,7 +478,7 @@ function rtaRead(found, kind, rta, entityId){
     let day = rtaNum(pick('sipDay'));
     if(day === null && start) day = Number(start.slice(8, 10));
     const rec = {client_name: name, pan: pan || null, mobile: rtaText(pick('mobile')) || null, email: rtaText(pick('email')) || null,
-      security_name: scheme || code, isin: isin || null, identifier: folio, sip_amount: amount, frequency: rtaText(pick('frequency')),
+      security_name: scheme || code, isin: isin || null, identifier: folio, sip_amount: amount, frequency: rtaFreq(pick('frequency')), dob,
       sip_day: day, start_date: start || reg || null, end_date: end || null, status: status || null, as_of: null};
     if(typeof MaExtract !== 'undefined') MaExtract.completeSip(rec);
     if(cease && cease <= today) rec.live = false;
@@ -507,12 +546,13 @@ async function rtaImportOne(job, ctx){
     throw new Error('This looks like a ' + rtaSource(who.id).label + ' file (its columns are ' + rtaSource(who.id).label + '’s), not ' + src.label
       + '. Choose it under ' + ent.label + ' · ' + rtaSource(who.id).label + '.');
   if(!who.id) res.notes.push('the registrar could not be told from the columns; read as ' + src.label + ', as chosen');
-  let kind = rtaWhichKind(found.map);
-  if(kind === 'txn' || (kind !== 'sip' && rtaTrxnCount(found.heads) >= 2 && found.map.units === undefined && found.map.value === undefined))
+  const kind = rtaWhichKind(found.map, found.heads);
+  if(kind === 'txn')
     throw new Error('This is a transaction feed (purchases, redemptions, switches), not an AUM or SIP report. Holdings cannot be worked out from a part of '
       + 'the transactions; upload the registrar’s valuation / AUM report under AUM and its SIP registration report under SIP.');
   if(!kind) throw new Error('BOSS could not tell whether this is an AUM or a SIP report: it has neither a units / value column nor a SIP amount column.');
-  if(kind !== job.kind) res.notes.push('this is a ' + (kind === 'sip' ? 'SIP registration' : 'holdings (AUM)') + ' report, chosen under '
+  if(kind === 'details') res.notes.push('an investor master file: it holds no balances or SIPs, so only the clients\u2019 details (PAN, date of birth, mobile, email) are read from it');
+  else if(kind !== job.kind) res.notes.push('this is a ' + (kind === 'sip' ? 'SIP registration' : 'holdings (AUM)') + ' report, chosen under '
     + job.kind.toUpperCase() + ' — filed under ' + kind.toUpperCase());
   res.kind = kind;
   const read = rtaRead(found, kind, job.rta, job.entity);
@@ -523,7 +563,7 @@ async function rtaImportOne(job, ctx){
     throw new Error('Every row in this file is ' + other.label + '’s (its broker codes are ' + other.label + '’s ARN). Choose it under '
       + other.label + ' · ' + src.label + '. Nothing was imported.');
   }
-  const closings = rtaClosings(kind, read, job.entity, job.rta, ctx.fullBook);
+  const closings = kind === 'details' ? [] : rtaClosings(kind, read, job.entity, job.rta, ctx.fullBook);
   if(!read.rows.length && !closings.length){
     if(read.zero.length) throw new Error('Every folio in this file has a zero balance, and none of them is in BOSS. Nothing to import.');
     throw new Error('No row of this file could be imported' + (read.errors.length ? ': ' + read.errors.length + ' refused — see the error report' : '') + '.');
@@ -537,6 +577,12 @@ async function rtaImportOne(job, ctx){
   if(cl.updated) res.notes.push(cl.updated + ' client record' + (cl.updated === 1 ? '' : 's') + ' updated');
   const nAssigned = Object.values(cl.assigned || {}).reduce((n, l) => n + l.length, 0);
   if(nAssigned){ res.notes.push(nAssigned + ' client' + (nAssigned === 1 ? '' : 's') + ' given an RM'); await maTellRms(cl.assigned, platform + ' ' + src.label + ' upload'); }
+  if(kind === 'details'){
+    res.details = true; res.created = [];
+    res.ok = !!(cl.updated || cl.created.length);
+    if(!res.ok){ res.skipped = true; res.message = 'No change: every client\u2019s details were already in BOSS'; }
+    return res;
+  }
   const nZero = closings.filter(c => c.why === 'zero').length, nGone = closings.filter(c => c.why === 'missing').length;
   if(nZero) res.notes.push(nZero + ' folio' + (nZero === 1 ? '' : 's') + ' with a zero balance closed');
   if(nGone) res.notes.push(nGone + (kind === 'sip' ? ' SIP' : ' holding') + (nGone === 1 ? '' : 's') + ' not in this full book closed');
@@ -595,8 +641,8 @@ async function rtaUploadAll(){
         read.other.map(d => ({n: d.n, verdict: 'Other entity', why: d.why, cells: d.cells}))) : [];
       const ups = (r.created || []).filter(c => !c.skipped);
       const rowsIn = ups.reduce((n, c) => n + c.rowsCount, 0);
-      const h = {id: uid('IMH'), module: 'Platform files · RTA · ' + rtaEntity(r.job.entity).label + ' · ' + rtaSource(r.job.rta).label + ' · ' + (r.kind || r.job.kind).toUpperCase(),
-        file: r.job.file.name, total: read ? read.rows.length + read.zero.length + bad.length : 0, imported: rowsIn, skipped: bad.length,
+      const h = {id: uid('IMH'), module: 'Platform files · RTA · ' + rtaEntity(r.job.entity).label + ' · ' + rtaSource(r.job.rta).label + ' · ' + rtaKindLabel(r.kind || r.job.kind),
+        file: r.job.file.name, total: read ? read.rows.length + read.zero.length + bad.length : 0, imported: r.details && r.clients ? r.clients.updated + r.clients.created.length : rowsIn, skipped: bad.length,
         date: new Date().toISOString(), by: currentUser, batchId, uploadId: ups[0] && ups[0].upload ? ups[0].upload.id : undefined,
         error: r.error || undefined};
       if(bad.length){
@@ -612,7 +658,7 @@ async function rtaUploadAll(){
     await save('importHistory');
     const ok = results.filter(r => r.ok);
     if(ok.length){
-      await logAudit('Import', batchId, 'RTA files uploaded', ok.map(r => ({field: rtaEntity(r.job.entity).label + ' · ' + rtaSource(r.job.rta).label + ' · ' + r.kind.toUpperCase(),
+      await logAudit('Import', batchId, 'RTA files uploaded', ok.map(r => ({field: rtaEntity(r.job.entity).label + ' · ' + rtaSource(r.job.rta).label + ' · ' + rtaKindLabel(r.kind),
         oldValue: '', newValue: r.job.file.name + ' (' + r.created.filter(c => !c.skipped).map(c => 'v' + c.version + ', ' + c.rowsCount + ' rows').join('; ') + ')'})));
       const ids = [], snaps = [];
       ok.forEach(r => r.created.forEach(c => { if(!c.skipped && c.upload){ ids.push(c.upload.id); snaps.push(c.snapshotDate); } }));
@@ -634,7 +680,7 @@ function rtaShowResults(){
   const title = ok.length ? (bad.length ? 'Imported with some problems' : 'RTA files imported') : 'Nothing was imported';
   const lines = R.results.map((r, i) => {
     const e = rtaEntity(r.job.entity), s = rtaSource(r.job.rta);
-    const kind = (r.kind || r.job.kind).toUpperCase();
+    const kind = rtaKindLabel(r.kind || r.job.kind);
     let res;
     if(r.error) res = `<span class="badge danger">Failed</span> <span class="small-note">${esc(r.error)}</span>`;
     else {
@@ -644,7 +690,7 @@ function rtaShowResults(){
       const notIn = ups.reduce((a, c) => a + (c.unmatched || []).length, 0);
       const unchanged = ups.reduce((a, c) => a + (c.unchangedClients || 0), 0) + (r.created || []).filter(c => c.skipped).reduce((a, c) => a + (c.unchangedClients || 0), 0);
       const head = r.ok ? '<span class="badge ok">Imported</span>' : `<span class="badge muted">${esc(r.message || 'No change')}</span>`;
-      const parts = [r.ok ? n + (kind === 'SIP' ? ' SIP line' : ' holding line') + (n === 1 ? '' : 's') + ' saved' : '',
+      const parts = [r.ok && !r.details ? n + (kind === 'SIP' ? ' SIP line' : ' holding line') + (n === 1 ? '' : 's') + ' saved' : '',
         matched ? matched + ' client' + (matched === 1 ? '' : 's') + ' matched' : '', notIn ? notIn + ' not in BOSS' : '',
         unchanged ? unchanged + ' unchanged' : ''].filter(Boolean).concat(r.notes || []);
       res = `${head} <span class="small-note">${esc(parts.join(' · '))}</span>`;
@@ -747,11 +793,12 @@ function rtaSectionHtml(){
         <div class="row" style="gap:8px"><button class="btn" onclick="RTA.picked={}; RTA.msg=''; render()" ${RTA.busy ? 'disabled' : ''}>Clear</button>
           <button class="btn primary" id="rtaUploadAll" onclick="rtaUploadAll()" ${RTA.busy || !nPicked ? 'disabled' : ''}>${RTA.busy ? 'Importing…' : 'Import RTA files'}</button></div>
       </div>
-      <div class="small-note" style="margin:10px 0 0"><b>What is read.</b> CAMS: the valuation / folio balance report and the SIP registration report (WBR mailbacks).
-        KFintech: the AUM / valuation report and the SIP registration report (MFSD mailbacks). As .dbf, .xls, .xlsx, .csv or a delimited .txt; a .zip mailback is unzipped first.
-        Columns are recognised by their names, so the order does not matter. A transaction feed is recognised and refused, with the reason.
-        AUM rows go to the holdings and SIP rows to the SIPs — a SIP file chosen under AUM is filed under SIP. STP and SWP registrations in a SIP file are left out;
-        they go in the SWP / STP tab. A zero balance closes the folio.</div>
+      <div class="small-note" style="margin:10px 0 0"><b>What is read.</b>
+        <b>CAMS</b> — AUM: R4 folio balances or R9 investor details with balances; SIP: R49 SIP / STP / SWP registrations (as .xls, .dbf, .csv or .txt).
+        <b>KFintech</b> — AUM: MFSD203 AUM report; SIP: MFSD243 SIP registrations; MFSD211 investor master (client details only: PAN, date of birth, mobile, email).
+        A transaction feed (CAMS R2, KFintech MFSD201) is recognised and refused: holdings are not worked out from transactions.
+        Columns are recognised by their names, so their order does not matter; a .zip mailback is unzipped first.
+        A SIP file chosen under AUM is filed under SIP; STP and SWP lines go in the SWP / STP tab; a zero balance closes the folio.</div>
     </div>
     <div class="card">
       <div class="between"><div class="section-title" style="margin:0">RTA upload history</div>
