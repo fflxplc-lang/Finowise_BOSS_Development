@@ -970,7 +970,7 @@ const timed = async (fn) => { const t0 = Date.now(); const r = await fn(); retur
         const a = await sliceOf('Varanasi branch ke March birthday wale clients');
         if (!isSlice(a) || a.table.rows.length !== 1 || a.table.rows[0][0] !== 'ZZ Ravi Kumar' || a.table.cols[1] !== 'Date of birth' || !/Birthday mar/i.test(a.text)) throw new Error(JSON.stringify(a).slice(0, 400));
         const b = await sliceOf('Varanasi branch ke May birthday wale clients');
-        if (!b.table || b.table.rows.length !== 0 || !/Nothing in your visible records matches all of these filters/.test(b.text)) throw new Error(JSON.stringify(b).slice(0, 400));
+        if (b.table || !/^🎂 \*\*No client has a birthday in May in Varanasi branch\.\*\*/.test(b.text)) throw new Error(JSON.stringify(b).slice(0, 400));
         return 'March: ZZ Ravi Kumar; May: none';
       });
       await step('"Varanasi branch ke pending KYC clients" and "… 60+ age wale clients": branch and status, branch and age', async () => {

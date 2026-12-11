@@ -75833,6 +75833,9 @@ function riaClientLine(c){
 
 /* ---- the answers ---- */
 const riaDob = c => c.dob || (Array.isArray(c.family) && c.family[0] && c.family[0].dob) || '';
+/* Month and day of the client's DOB, read off the date as written ("1985-12-12" is 12 Dec wherever the browser is). */
+function riaDobMd(c){ const s = String(riaDob(c) || ''), m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/); if(m) return [Number(m[2]) - 1, Number(m[3])];
+  const d = new Date(s); return s && !isNaN(d.getTime()) ? [d.getMonth(), d.getDate()] : null; }
 function riaAgeGroup(c){ const a = calcAge(riaDob(c)); return a===null ? 'DOB not on file' : a < 30 ? '<30 yrs' : a < 45 ? '30–44 yrs' : a < 60 ? '45–59 yrs' : '60+ yrs (Senior)'; }
 const RIA_MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 function riaBirthMonth(c){ const d = new Date(riaDob(c)); return isNaN(d.getTime()) ? 'DOB not on file' : RIA_MONTHS[d.getMonth()]; }
@@ -76090,8 +76093,17 @@ function riaParsePeriod(q, now){
   if((m = t.match(/\b((?:19|20)\d{2})\s*(?:se|to|-|till|tak|until)\s*((?:19|20)\d{2})\b/))) return {from: m[1] + '-01-01', to: m[2] + '-12-31', label: m[1] + '–' + m[2], explicit: true, years: [Number(m[1]), Number(m[2])]};
   if((m = t.match(/\b(?:before|pehle|se pehle)\s+((?:19|20)\d{2})\b|\b((?:19|20)\d{2})\s+(?:se pehle|ke pehle|before)\b/))){ const y = Number(m[1] || m[2]); return {from: '1900-01-01', to: (y - 1) + '-12-31', label: 'before ' + y, explicit: true, years: [1900, y - 1]}; }
   if((m = t.match(/\b(?:after|ke baad|se baad)\s+((?:19|20)\d{2})\b|\b((?:19|20)\d{2})\s+(?:ke baad|se baad|after)\b/))){ const y = Number(m[1] || m[2]); return {from: (y + 1) + '-01-01', to: '2999-12-31', label: 'after ' + y, explicit: true, years: [y + 1, 2999]}; }
-  if(/\b(today|aaj)\b/.test(t)) return {from: riaDay(Y, M, D), to: riaDay(Y, M, D), label: 'today', rel: 'today'};
-  if(/\b(yesterday|kal)\b/.test(t)) return {from: riaDay(Y, M, D - 1), to: riaDay(Y, M, D - 1), label: 'yesterday'};
+  /* One day: "12 dec", "12th December 2026", "Dec 12", "12/12", "2026-12-12". */
+  const monS = w => /^(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sep(t(ember)?)?|oct(ober)?|nov(ember)?|dec(ember)?)$/.test(w) ? mon(w) : -1;
+  const oneDay = (y, mo, d, yearSaid) => { if(mo < 0 || mo > 11 || d < 1 || d > 31) return null; const iso = riaDay(y, mo, d);
+    return {from: iso, to: iso, label: d + ' ' + RIA_MONTHS[mo].slice(0, 3) + (yearSaid ? ' ' + y : ''), day: {m: mo, d}, explicit: true}; };
+  if((m = t.match(/\b((?:19|20)\d{2})-(\d{2})-(\d{2})\b/)) && (m = oneDay(Number(m[1]), Number(m[2]) - 1, Number(m[3]), true))) return m;
+  if((m = t.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s*(?:of\s+)?([a-z]{3,9})\b(?:\s*,?\s*((?:19|20)\d{2})\b)?/)) && monS(m[2]) >= 0 && (m = oneDay(m[3] ? Number(m[3]) : Y, monS(m[2]), Number(m[1]), !!m[3]))) return m;
+  if((m = t.match(/\b([a-z]{3,9})\s+(\d{1,2})(?:st|nd|rd|th)?\b(?!\s*(?:(?:lakhs?|lacs?|cr|crores?|k|thousand|clients?)\b|%|\+))(?:\s*,?\s*((?:19|20)\d{2})\b)?/)) && monS(m[1]) >= 0 && (m = oneDay(m[3] ? Number(m[3]) : Y, monS(m[1]), Number(m[2]), !!m[3]))) return m;
+  if((m = t.match(/\b(\d{1,2})[\/.\-](\d{1,2})[\/.\-]((?:19|20)?\d{2})\b|\b(\d{1,2})\/(\d{1,2})\b(?!\s*(?:(?:age|saal|years?|yrs|umar|lakhs?|lacs?|cr|crores?|k|l)\b|%))/)) && (m = m[1] ? m : [m[0], m[4], m[5], undefined]) && (m = oneDay(m[3] ? (m[3].length===2 ? 2000 + Number(m[3]) : Number(m[3])) : Y, Number(m[2]) - 1, Number(m[1]), !!m[3]))) return m;
+  if(/\b(today|aaj)\b/.test(t)) return {from: riaDay(Y, M, D), to: riaDay(Y, M, D), label: 'today', rel: 'today', day: {m: M, d: D}};
+  if(/\b(tomorrow|parso)\b/.test(t)){ const n = /parso/.test(t) ? 2 : 1, x = new Date(Y, M, D + n); return {from: riaIso(x), to: riaIso(x), label: n===1 ? 'tomorrow' : 'day after tomorrow', rel: 'day', day: {m: x.getMonth(), d: x.getDate()}}; }
+  if(/\b(yesterday|kal)\b/.test(t)){ const x = new Date(Y, M, D - 1); return {from: riaIso(x), to: riaIso(x), label: 'yesterday', day: {m: x.getMonth(), d: x.getDate()}}; }
   if((m = t.match(/\b(?:last|pichhle|pichle|past)\s+(\d{1,3})\s*(days?|din|months?|mahine|weeks?|hafte)\b/))){
     const n = Number(m[1]), unit = m[2], from = new Date(now);
     if(/day|din/.test(unit)) from.setDate(D - n + 1); else if(/week|hafte/.test(unit)) from.setDate(D - n * 7 + 1); else from.setMonth(M - n);
@@ -76101,6 +76113,8 @@ function riaParsePeriod(q, now){
   if(/\b(this week|is hafte|iss hafte)\b/.test(t)){ const s = new Date(Y, M, D - ((now.getDay() + 6) % 7)); return {from: riaIso(s), to: riaIso(new Date(s.getFullYear(), s.getMonth(), s.getDate() + 6)), label: 'this week', rel: 'week'}; }
   if(/\b(last month|pichhle mahine|pichle mahine)\b/.test(t)) return {from: riaDay(Y, M - 1, 1), to: riaDay(Y, M, 0), label: 'last month', month: (M + 11) % 12};
   if(/\b(this month|is mahine|iss mahine)\b/.test(t)) return {from: riaDay(Y, M, 1), to: riaDay(Y, M + 1, 0), label: 'this month', month: M, rel: 'month'};
+  if(/\b(next week|agle hafte|agla hafta)\b/.test(t)){ const s = new Date(Y, M, D - ((now.getDay() + 6) % 7) + 7); return {from: riaIso(s), to: riaIso(new Date(s.getFullYear(), s.getMonth(), s.getDate() + 6)), label: 'next week', rel: 'week'}; }
+  if(/\b(next month|agle mahine|agla mahina)\b/.test(t)) return {from: riaDay(Y, M + 1, 1), to: riaDay(Y, M + 2, 0), label: 'next month', month: (M + 1) % 12};
   if(/\b(fy|financial year)\b/.test(t)){ const fy = M >= 3 ? Y : Y - 1; return {from: fy + '-04-01', to: (fy + 1) + '-03-31', label: 'FY ' + fy + '–' + String(fy + 1).slice(2)}; }
   if(/\b(this year|is saal|iss saal)\b/.test(t)) return {from: Y + '-01-01', to: Y + '-12-31', label: 'this year'};
   const months = []; let mm; RIA_MONTH_RE.lastIndex = 0;
@@ -76246,7 +76260,10 @@ function riaQueryFilterEngine(q){
   const dobMode = source==='clients' && RIA_DOB_WORDS.test(q) && !status.some(x=>x.field==='Date of Birth');
   const overdue = source==='tasks' && /\boverdue\b/.test(t);
   /* "aaj ke overdue tasks": overdue as of today — not tasks dated today that are also overdue, which is none. */
-  const p0 = riaParsePeriod(q), period = overdue && p0 && (p0.rel==='today' || /^(today|aaj)$/i.test(String(p0.label||'').trim())) ? null : p0;
+  let p0 = riaParsePeriod(q);
+  /* "kal kiska birthday hai" is tomorrow; "kal kiska birthday tha" was yesterday. */
+  if(dobMode && p0 && p0.label==='yesterday' && !/\byesterday\b/.test(t) && !/\b(tha|thi|the|gaya|gayi|beeta|was)\b/.test(t)) p0 = riaParsePeriod(t.replace(/\bkal\b/g, 'tomorrow'));
+  const period = overdue && p0 && (p0.rel==='today' || /^(today|aaj)$/i.test(String(p0.label||'').trim())) ? null : p0;
   const age = dobMode ? riaParseAge(q) : null, amounts = riaParseAmounts(q);
   const dateWise = RIA_DATEWISE.test(q);
   /* A slice needs a branch, a DOB filter, an amount, "date wise", or an explicit date range. */
@@ -76266,7 +76283,7 @@ function riaRunFilter(f){
     const p = f.period;
     if(p){
       rows = rows.filter(c=>{ const d = new Date(riaDob(c)); if(isNaN(d.getTime())) return false;
-        if(p.rel==='today') return d.getMonth()===new Date().getMonth() && d.getDate()===new Date().getDate();
+        if(p.day){ const md = riaDobMd(c); return !!md && md[0]===p.day.m && md[1]===p.day.d; }
         if(p.rel==='week'){ const md = (d.getMonth() + 1) * 100 + d.getDate(), a = new Date(p.from), b = new Date(p.to); const ma = (a.getMonth() + 1) * 100 + a.getDate(), mb = (b.getMonth() + 1) * 100 + b.getDate(); return ma <= mb ? md >= ma && md <= mb : md >= ma || md <= mb; }
         if(p.years) return d.getFullYear() >= p.years[0] && d.getFullYear() <= p.years[1];
         if(p.months) return p.months.includes(d.getMonth()) && (!p.year || d.getFullYear()===p.year);
@@ -76318,6 +76335,44 @@ function riaFilterTable(f, rows){
   return {cols:['Subject', 'With', 'Date', 'Status', 'Owner', 'Branch'],
     rows: rows.map(m=>[m.subject || '', m.clientId ? riaClientNameOf(m.clientId) : (m.leadId ? leadName(m.leadId) : ''), D(m), m.status || '', teamName(m.assignTo), m.branch || ''])};
 }
+/* "today", "on 12 Dec 2026", "tomorrow (12 Dec)". */
+function riaBdayWhen(p){
+  if(!p.day) return p.rel==='week' || p.rel==='month' || /^(next|last) (week|month)$/.test(p.label) ? p.label : 'in ' + p.label;
+  const d = new Date(p.from + 'T00:00:00'), full = riaDate(p.from);
+  return p.rel==='today' ? 'today (' + full + ')' : p.label==='tomorrow' || p.label==='yesterday' || p.label==='day after tomorrow' ? p.label + ' (' + full + ')'
+    : 'on ' + (p.label && /\d{4}/.test(p.label) ? full : d.getDate() + ' ' + RIA_MONTHS[d.getMonth()]);
+}
+/* " in Pune branch", " · pending KYC": the other filters, in words. */
+function riaBdayWhere(applied){
+  const rest = applied.filter(a=>!/^birthday /.test(a));
+  const br = rest.filter(a=>/ branch$|^city /.test(a)), other = rest.filter(a=>!/ branch$|^city /.test(a));
+  return (br.length ? ' in ' + br.join(', ').replace(/^city /, '') : '') + (other.length ? ' (' + other.join(' · ') + ')' : '');
+}
+/* No birthday on the day asked: say so plainly, and who is next in the same slice. */
+function riaNoBirthdays(f, p, applied){
+  const base = riaRunFilter(Object.assign({}, f, {period: null})).rows;
+  /* Next after the day asked; for a week or month, next from today. */
+  const day0 = p.day ? new Date(p.from + 'T00:00:00') : new Date(new Date().getFullYear(), new Date().getMonth(), new Date().getDate()), y = day0.getFullYear();
+  /* Days from the day asked to each client's next birthday (a 29 Feb birthday falls on 1 Mar in other years). */
+  const ahead = base.map(c=>{ const md = riaDobMd(c); if(!md) return null; let dd = new Date(y, md[0], md[1]); if(dd < day0) dd = new Date(y + 1, md[0], md[1]);
+      const gap = Math.round((dd - day0) / 864e5); return gap > 0 || (!p.day && gap===0) ? {c, md, gap} : null; })
+    .filter(Boolean).sort((a,b)=>a.gap - b.gap || clientDisplayName(a.c).localeCompare(clientDisplayName(b.c)));
+  const L = ['🎂 **No client has a birthday ' + riaBdayWhen(p) + riaBdayWhere(applied) + '.**'];
+  if(!base.length) L.push('', 'There are no clients' + riaBdayWhere(applied) + ' in your visible records.');
+  else if(!ahead.length) L.push('', 'None of the ' + riaN(base.length) + ' client' + (base.length===1 ? '' : 's') + riaBdayWhere(applied) + ' has a date of birth on file.');
+  else {
+    const first = ahead.filter(x=>x.gap===ahead[0].gap);
+    const when = x=>x.md[1] + ' ' + RIA_MONTHS[x.md[0]] + ' (' + (x.gap===0 ? 'today' : x.gap===1 ? (p.day ? 'the next day' : 'tomorrow') : 'in ' + x.gap + ' days') + ')';
+    L.push('', '**Next birthday' + (first.length===1 ? '' : 's') + ':** ' + when(first[0]) + ' — ' + first.slice(0, 5).map(x=>clientDisplayName(x.c)).join(', ') + (first.length > 5 ? ' and ' + (first.length - 5) + ' more' : '') + '.');
+    const soon = ahead.filter(x=>x.gap!==ahead[0].gap && x.gap <= 30).slice(0, 5);
+    if(soon.length) L.push('**Coming up in the next 30 days:** ' + soon.map(x=>clientDisplayName(x.c) + ' — ' + x.md[1] + ' ' + RIA_MONTHS[x.md[0]].slice(0, 3)).join(' · ') + '.');
+    const noDob = base.length - base.filter(c=>riaDobMd(c)).length;
+    if(noDob) L.push('', '_' + riaN(noDob) + ' client' + (noDob===1 ? '' : 's') + riaBdayWhere(applied) + (noDob===1 ? ' has' : ' have') + ' no date of birth on file, so they cannot be checked._');
+  }
+  const mName = p.day ? RIA_MONTHS[p.day.m] : '', where = applied.filter(a=>/ branch$/.test(a))[0] || '';
+  return {content: L.join('\n'), actions: (mName ? [{label:'🎂 ' + mName + ' birthdays' + (where ? ' — ' + where : ''), act:{t:'say', text: mName + ' birthdays' + (where ? ' ' + where : ' clients')}}] : [])
+    .concat([{label:'☰ Main Menu', act:{t:'menu'}}])};
+}
 /* The answer to a filtered question: header, the rows in date order, a dashboard, downloads. */
 function riaAnswerFilter(f){
   const {rows, applied, src} = riaRunFilter(f);
@@ -76344,14 +76399,23 @@ function riaAnswerFilter(f){
     tb = {cols:['Client ID', 'Client Name', 'Branch', 'Status'], show: 25,
       rows: rows.map(c=>[c.id, clientDisplayName(c), c.branch || c.branchName || 'Not recorded', missing.map(x=>x.field + ': Missing').join(' · ')])};
   }
-  const turn = {content: head + '**' + title + ' (' + riaN(rows.length) + ' record' + (rows.length===1 ? '' : 's') + '):**\n'
+  /* "12 dec ko Pune branch se kitne birthday hain", "aaj kiska birthday hai": one day's birthdays. */
+  const bday = f.dobMode && f.period && f.period.day && !f.age ? f.period : null;
+  /* No birthday on that day, week or month: said so, with who is next — not an empty table. */
+  if(f.dobMode && f.period && !f.period.years && !f.age && !rows.length) return riaPushBot(riaNoBirthdays(f, f.period, applied));
+  const turn = bday ? {content: '🎂 **' + riaN(rows.length) + ' client birthday' + (rows.length===1 ? '' : 's') + ' ' + riaBdayWhen(bday) + riaBdayWhere(applied) + ':**\n'
+      + 'The first ' + Math.min(tb.show || 25, rows.length) + ' are below; every row is in the downloads.',
+    table: Object.assign({title}, tb), actions: [{label:'⬇ Download Excel', act:{t:'dl', fmt:'xlsx'}}, {label:'⬇ Download CSV', act:{t:'dl', fmt:'csv'}}, {label:'⬇ Download PDF', act:{t:'pdf'}}, {label:'☰ Main Menu', act:{t:'menu'}}]}
+    : !rows.length ? {content: head + '**' + title + ' (0 records):**\nNothing in your visible records matches all of these filters' + (applied.length ? ' (' + applied.join(' · ') + ')' : '') + '. Try fewer filters or a wider date range.',
+      actions: [{label:'☰ Main Menu', act:{t:'menu'}}]}
+    : {content: head + '**' + title + ' (' + riaN(rows.length) + ' record' + (rows.length===1 ? '' : 's') + '):**\n'
       + (rows.length ? (byMoney ? 'Highest AUM first.' : f.dobMode && !(f.period && f.period.years) && !f.age ? 'In birthday order (January to December).' : 'In date order, oldest first.') + ' The first ' + Math.min(tb.show || 25, rows.length) + ' are below; every row is in the downloads.'
         : 'Nothing in your visible records matches all of these filters.'),
     table: Object.assign({title}, tb), actions: exportReport && rows.length
       ? [{label:'📄 Download PDF (' + riaN(rows.length) + ' clients)', act:{t:'pdf'}}, {label:'📊 Download Excel (.xlsx)', act:{t:'dl', fmt:'xlsx'}}, {label:'📑 Download CSV', act:{t:'dl', fmt:'csv'}}, {label:'☰ Main Menu', act:{t:'menu'}}]
       : [{label:'⬇ Download Excel', act:{t:'dl', fmt:'xlsx'}}, {label:'⬇ Download CSV', act:{t:'dl', fmt:'csv'}}, {label:'⬇ Download PDF', act:{t:'pdf'}}, {label:'☰ Main Menu', act:{t:'menu'}}]};
   if(exportReport) turn.exportReport = exportReport;
-  if(rows.length){
+  if(rows.length && !bday){
     const monthOf = r=>{ const d = new Date(f.dobMode ? riaDob(r) : String(src.date(r)||'').slice(0, 10)); return isNaN(d.getTime()) ? 'No date' : f.dobMode ? RIA_MONTHS[d.getMonth()] : d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
     const bm = {}; rows.forEach(r=>{ const k = monthOf(r); bm[k] = (bm[k]||0) + 1; });
     const order = f.dobMode ? RIA_MONTHS.concat(['No date']) : Object.keys(bm).sort();
