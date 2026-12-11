@@ -68274,8 +68274,12 @@ function bossCountIntent(q){
   const one = w => w.replace(/ies$/,'y').replace(/([^s])s$/,'$1');
   const t = ' ' + String(q||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim().split(' ').map(one).join(' ') + ' ';
   const src = / lead /.test(t) && can('LMS','view') ? 'leads' : 'clients';
-  const rows = analyticsRecords(src);
-  if(!rows) return null;
+  const investors = analyticsRecords(src);
+  if(!investors) return null;
+  /* Clients are counted the way the CMS page counts them — one per client record, the records this user may
+     see — so "how many KYC pending in CMS" says the CMS page's own number. The same people as unique
+     investors (duplicate records of one person merged by PAN / name + mobile) go beside it. */
+  const rows = src==='clients' ? visibleRecords(DB.clients || [], clientOwners, c=>c.branch) : investors;
   /* Branch and RM counts often want a sum beside them: those stay with the planned read. */
   const dim = ANALYTICS_SOURCES[src].dims.concat(src==='clients' ? RIA_EXTRA_DIMS : []).filter(d=>d.id!=='branch' && d.id!=='rm')
     .find(d=>d.words.some(w=>t.indexOf(' '+one(w)+' ')>=0));
@@ -68291,6 +68295,16 @@ function bossCountIntent(q){
     summary = {asked:'pending', field: dim.label, rule: dim.label + ' ' + done.rule, of: label.toLowerCase(),
       matching: open.reduce((n,g)=>n+g.count, 0), total: rows.length,
       breakdown: open.map(g=>({key:g.label, count:g.count}))};
+    if(src==='clients'){
+      /* KYC: exactly the CMS page's "KYC Pending" card (KYC Status is not "Validated"). */
+      if(dim.id==='kyc') summary.matching = rows.filter(c=>c.kycStatus!=='Validated').length;
+      summary.basis = 'client records in CMS, as the CMS page counts them';
+      if(investors.length !== rows.length){
+        const isDone = c=>{ try{ return doneRe.test(String(riaDimValue(src, dim)(c) || '')); }catch(e){ return false; } };
+        summary.investors = {total: investors.length, matching: dim.id==='kyc' ? investors.filter(c=>c.kycStatus!=='Validated').length : investors.filter(c=>!isDone(c)).length,
+          note: 'unique investors: records of the same person (same PAN, or same name and mobile) counted once'};
+      }
+    }
   }
   const dash = riaDimDashboard(src, dim, rows, dim.label + ' (' + label + ')');
   return {read, summary, dash};
@@ -68306,6 +68320,7 @@ HOW RIA AI ANSWERS
   - When <data> has goalGap, show each goal's target, year and SIP needed against the current SIP and the gap, with its note; if it has no goals, say goals must be mapped first.
   - When <data> has matureRebalancing, list those clients (age or goal horizon, mid / small cap value, schemes) and the 15 / 35 / 50 bucket strategy to de-risk them in stages.
   - When <data> has branchAnalysis, it is that branch only: open with "**🏢 <branch> Branch Portfolio Summary**", total clients, total branch AUM and monthly SIP, then a table Client ID | Client Name | AUM of its top clients. Speak of no other branch.
+  - When <data> has countSummary, open with its matching and total exactly ("<matching> of <total> <of> are pending"); when it has "basis", say the count is per client record, as on the CMS page; when it has "investors", add on the next line that as unique investors (one person's duplicate records counted once) it is <investors.matching> of <investors.total>. Never give the investor count in place of the CMS count.
   - When <data> has attributeFilter, open with "**Total Clients:** <totalBook> | **Clients without <field>:** <matchingCount>", then a table Client ID | Client Name | Branch | Status of its rows. Where matchingCount is more than the rows, say the rest are in the Excel / CSV export. Name no client that is not in its rows.
   - For a how-to question, give the steps of the matching SOP in order, the documents needed and the TAT. Name the SOP id in brackets.
   - For a client, lead with what is pending or wrong, then what to do next and which SOP does it.

@@ -433,7 +433,14 @@ function describeCount(c, q) {
   const head = isHinglish(q) && / is not /.test(c.rule)
     ? '**' + c.total + ' mein se ' + c.matching + ' ' + (c.of || 'records') + '** ka ' + c.rule.replace(/ is not /, ' ') + ' nahi hai (pending).'
     : '**' + who + '** are pending: their ' + c.rule + '.';
-  return [head, ''];
+  const out = [head];
+  if (c.basis) out.push(isHinglish(q) ? '_CMS page ki tarah gina: har client record ek baar._' : '_Counted as on the CMS page: one per client record._');
+  const v = c.investors;
+  if (v && typeof v.total === 'number') out.push(isHinglish(q)
+    ? 'Unique investors (ek hi vyakti ke duplicate records — same PAN ya same naam + mobile — ek baar gine): **' + v.total + ' mein se ' + v.matching + '** pending.'
+    : 'As unique investors (duplicate records of one person — same PAN, or same name and mobile — counted once): **' + v.matching + ' of ' + v.total + '** pending.');
+  out.push('');
+  return out;
 }
 function describeChart(ch) {
   if (!ch || typeof ch !== 'object') return [];
