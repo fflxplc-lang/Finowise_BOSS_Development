@@ -67076,7 +67076,44 @@ function aiTurnHtml(t){
    model is ever put on the page as markup: it is escaped first, and only the
    bold markers are turned into tags afterwards. */
 /* A GitHub-style table ("| a | b |", then "|---|---|") becomes a real table, every cell escaped like the rest, inside a sideways scroller. */
+/* Short forms with their long forms (11-12-2026): the first time an answer uses one
+   of these, it reads "CMS (Client Management System)". A short form whose long form
+   the answer already spells out is left alone, as are table rows and headings (a
+   table column "SIP" stays "SIP"), and anything inside a word, file name or link. */
+const RIA_SHORT_FORMS = {
+  LMS:'Lead Management System', LNG:'Lead Nurture Group', CMS:'Client Management System',
+  RMS:'Review Management System', DST:'Daily Service Tracker', DJT:'Daily Job Tracker',
+  DWT:'Daily Working Tracker', DBT:'Daily Business Tracker', QMS:'Query Management System',
+  ARC:'Annual Review Calendar', MIS:'Management Information System', CIF:'Client Information Form',
+  ISEQ:'Investor Suitability Evaluation Questionnaire', HRMS:'Human Resource Management System',
+  KYC:'Know Your Customer', SIP:'Systematic Investment Plan', SWP:'Systematic Withdrawal Plan',
+  STP:'Systematic Transfer Plan', AUM:'Assets Under Management', NAV:'Net Asset Value',
+  PMS:'Portfolio Management Services', AIF:'Alternative Investment Fund', SIF:'Specialised Investment Fund',
+  AMC:'Asset Management Company', NFO:'New Fund Offer', ELSS:'Equity Linked Savings Scheme',
+  ULIP:'Unit Linked Insurance Plan', NPS:'National Pension System', CAGR:'Compound Annual Growth Rate',
+  XIRR:'Extended Internal Rate of Return', TER:'Total Expense Ratio', LTCG:'Long-Term Capital Gains',
+  STCG:'Short-Term Capital Gains', PAN:'Permanent Account Number', AMFI:'Association of Mutual Funds in India',
+  SEBI:'Securities and Exchange Board of India', NRI:'Non-Resident Indian', FD:'Fixed Deposit',
+  NCD:'Non-Convertible Debenture', LAMF:'Loan Against Mutual Funds', EP:'Earned Points',
+};
+const RIA_SHORT_RE = new RegExp('(^|[^A-Za-z0-9_&./@-])(' + Object.keys(RIA_SHORT_FORMS).sort((a, b)=>b.length - a.length).join('|')
+  + ')(?![A-Za-z0-9_&@-]|\\.[A-Za-z0-9]|\\s*[(—·–-]\\s*[A-Z][a-z])', 'g');
+function riaExpandShort(text){
+  const src = String(text || '');
+  if(!src) return src;
+  const low = src.toLowerCase(), done = new Set();
+  Object.keys(RIA_SHORT_FORMS).forEach(k=>{ if(low.indexOf(RIA_SHORT_FORMS[k].toLowerCase()) >= 0) done.add(k); });
+  return src.split('\n').map(line=>{
+    if(/^\s*\|/.test(line) || /^\s*#/.test(line) || /https?:\/\//.test(line)) return line;
+    return line.replace(RIA_SHORT_RE, (m, pre, code)=>{
+      if(done.has(code)) return m;
+      done.add(code);
+      return pre + code + ' (' + RIA_SHORT_FORMS[code] + ')';
+    });
+  }).join('\n');
+}
 function aiFormat(text){
+  text = riaExpandShort(text);
   /* **bold**, and _italic_ when the underscores stand at word edges (so a file name like Value_Matrix_x.pdf is left alone) */
   const inline = t => esc(t).replace(/\*\*([^*\n]+)\*\*/g,'<b>$1</b>').replace(/(^|[\s(])_([^_\n]+?)_(?=$|[\s).,;:!?])/g, '$1<i>$2</i>');
   const lines = String(text||'').split('\n'), out = [];
