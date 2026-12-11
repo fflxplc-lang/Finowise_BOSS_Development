@@ -1179,8 +1179,10 @@ async function maCreateUpload(body){
   if(uploadType === 'client' && !clientName) throw new Error('Enter the client name.');
   if(uploadType === 'client' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clientName) && !body.clientId && !maClientFromName(clientName))
     throw new Error('"' + clientName + '" is an email address, not a client name. Type the client\u2019s name as it is in CMS.');
+  /* An RTA file (rta-import.js) is versioned apart from the platform's own reports and from the other registrar's. */
+  const rta = maTidy(body.rta || '');
   const sameScope = u => u.uploadType === uploadType && maKey(u.clientName) === maKey(clientName)
-    && maKey(u.platform) === maKey(platform) && u.product === prod && u.kind === kind;
+    && maKey(u.platform) === maKey(platform) && u.product === prod && u.kind === kind && (u.rta || '') === rta;
   const scoped = maUploads().filter(sameScope);
   if(body.sha256){
     const dup = scoped.find(u=>u.sha256 === body.sha256);
@@ -1218,6 +1220,8 @@ async function maCreateUpload(body){
     /* A known platform report carries more than the common fields: its
        sleeves, the rest of its columns, and the source row verbatim. */
     MA_KEEP_OBJECTS.forEach(k=>{ if(h[k] && typeof h[k] === 'object') r[k] = h[k]; });
+    /* A folio the registrar reports closed is a newer row marked removed, as a holding removed by hand is. */
+    if(h.removed === true) r.removed = true;
     if(!r.asset_class || r.asset_class === 'Unclassified' || (prod !== 'MF' && r.asset_class === 'Mutual Fund') || prod === MA_LOANS)
       r.asset_class = MA_DEFAULT_ASSET[prod];
     return r;
@@ -1232,7 +1236,7 @@ async function maCreateUpload(body){
     .concat([r.sleeves || null, r.extra || null]))).sort().join('\n');
   const curList = kind === 'sip' ? state.sips : state.holdings;
   const byClient = (list) => { const m = new Map(); list.forEach(r=>{ const k = r._c.ck; if(!m.has(k)) m.set(k, []); m.get(k).push(r); }); return m; };
-  const before = byClient(curList.filter(r=>r.platform_key === maKey(platform) && r.product === prod));
+  const before = byClient(curList.filter(r=>r.platform_key === maKey(platform) && r.product === prod && (r._u.rta || '') === rta));
   const after = byClient(rows);
   const unchanged = new Set();
   after.forEach((list, k)=>{ if(before.has(k) && sig(before.get(k)) === sig(list)) unchanged.add(k); });
@@ -1252,6 +1256,7 @@ async function maCreateUpload(body){
     sha256: body.sha256 || null, status: body.status || 'Processed', notes: String(body.notes || '').slice(0, 1000),
     rowsCount: rows.length, clientsCount: people.size, matchedClients: matched.size, unmatched: unmatched.slice(0, 200),
     unchangedClients, hasFile: false, at: new Date().toISOString(), by: currentUser};
+  if(rta) up.rta = rta;
   /* Rows first, under their own key: an upload whose rows did not land
      must not be listed as though they had. */
   const clean = rows.map(r=>{ const o = {}; Object.keys(r).forEach(k=>{ if(r[k] !== null && r[k] !== undefined) o[k] = r[k]; }); return o; });
@@ -1836,7 +1841,7 @@ function maOpenSip(ref){
 
 /* ---- Upload (the Admin Panel) --------------------------------------- */
 function maLastUpload(p, kind){
-  return maUploads().filter(u=>maKey(u.platform) === maKey(p.name) && u.product === p.product && u.kind === kind
+  return maUploads().filter(u=>maKey(u.platform) === maKey(p.name) && u.product === p.product && u.kind === kind && !u.rta
     && u.uploadType === MA.uploadType && (MA.uploadType !== 'client' || maKey(u.clientName) === maKey(MA.clientName)))
     .sort((a, b)=>(b.seq || 0) - (a.seq || 0))[0] || null;
 }
@@ -1848,7 +1853,7 @@ function maHistoryTable(list, opts){
       {t: 'Rows', r: 1}, {t: 'Clients', r: 1}, {t: 'In use'}, mayRemove ? {t: ''} : null].filter(Boolean),
     list.map(u=>`<tr><td>${esc(fmtDate(u.at))}<div class="small-note" style="margin:2px 0 0">${esc(teamName(u.by))}</div></td>
       <td>${u.uploadType === 'client' ? 'Client Wise<div class="small-note" style="margin:2px 0 0">' + esc(u.clientName) + '</div>' : 'Platform Wise'}</td>
-      <td>${esc(u.platform)}</td><td>${esc(u.product)} · ${MA_KIND_LABEL[u.kind]}</td>
+      <td>${esc(u.platform)}${u.rta ? '<div class="small-note" style="margin:2px 0 0">RTA · ' + esc(u.rta) + '</div>' : ''}</td><td>${esc(u.product)} · ${MA_KIND_LABEL[u.kind]}</td>
       <td class="small-note">${u.hasFile ? `<a class="cell-link" href="javascript:void(0)" onclick="maDownloadOriginal('${jsq(u.id)}')">${esc(u.file)}</a>` : esc(u.file)}
         ${u.notes ? `<div>${esc(u.notes)}</div>` : ''}${u.unmatched && u.unmatched.length ? `<div>Not in BOSS: ${esc(u.unmatched.slice(0, 6).join(', '))}${u.unmatched.length > 6 ? ' and ' + (u.unmatched.length - 6) + ' more' : ''}</div>` : ''}</td>
       <td>v${u.version}</td><td>${maDate(u.snapshotDate)}</td><td class="se-r">${u.rowsCount}</td><td class="se-r">${u.clientsCount}</td>
@@ -1896,6 +1901,8 @@ function viewAssetUpload(){
         <select id="maRm" onchange="MA.rm=this.value">${maRmOptionsHtml(MA.rm, 'None \u2014 use the RM named in the file')}</select>
         <div class="small-note" style="margin:4px 0 0">Clients added or matched by the upload who have no RM yet are mapped to this person,
           who is told in BOSS and finds them in their CMS list. An RM named in the file is used first.</div></div>
+      <div class="small-note" style="margin:6px 0 0">CAMS and KFintech registrar files for Finowise and Freedom LifeX have a tab of their own:
+        <a href="javascript:void(0)" class="cell-link" onclick="window._impMapSection='rta'; render()">RTA files (CAMS / KFintech)</a>.</div>
       <div class="small-note" style="margin:6px 0 0">Everything uploaded goes into BOSS itself: the client record, the client's Portfolio tab,
         the Main Dashboard's Live AUM and Live SIP, Portfolio Review and the reports. Blank client details are always filled in from the file.</div>
     </div>
@@ -4109,7 +4116,7 @@ function maAddInvestmentButton(clientId){
 }
 
 /* ---- the four sections of Setup › Platform Import Mapping ----------- */
-const MA_SECTIONS = [['upload', 'Upload files'], ['swpstp', 'SWP / STP'], ['reports', 'Import comparison'], ['templates', 'Import templates']];
+const MA_SECTIONS = [['upload', 'Upload files'], ['rta', 'RTA files (CAMS / KFintech)'], ['swpstp', 'SWP / STP'], ['reports', 'Import comparison'], ['templates', 'Import templates']];
 function maSectionBar(cur){
   maStyle();
   /* One section: what the files hold is read on the Main Dashboard and the
@@ -4124,6 +4131,7 @@ function maSectionHtml(cur){
   if(cur === 'sips') return viewAssetSips();
   if(cur === 'reports') return typeof icHistoryHtml === 'function' ? icHistoryHtml() : '';
   if(cur === 'templates') return typeof itSectionHtml === 'function' ? itSectionHtml() : '';
+  if(cur === 'rta') return typeof rtaSectionHtml === 'function' ? rtaSectionHtml() : '';
   if(cur === 'swpstp') return typeof spSectionHtml === 'function' ? spSectionHtml() : '';
   return '';
 }

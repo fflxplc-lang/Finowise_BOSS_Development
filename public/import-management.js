@@ -62,6 +62,15 @@ const IM_DOORS = [
     duplicates: 'The same file twice is not saved again; clients matched by PAN, then client code, then name',
     update: 'Each upload is a version; per client and platform the newest one covering the client is shown — a platform-wise upload covers every client',
     writes: 'systematicUploads (never AUM or SIPs)', readBy: 'Client Portfolio, Review Report (“SWP & STP” sheet)', perm: 'Upload on Multi Assets', canOff: false, go: "window._impMapSection='swpstp'; navigate('settings','importmaps')"},
+  {id: 'rta_files', name: 'RTA files (CAMS / KFintech)', module: 'Client portfolio (Multi Assets) — mutual funds', category: 'Mutual funds',
+    scope: 'Platform-wise, per entity (Finowise, Freedom LifeX) and registrar', where: 'Setup › Platform Import Mapping › RTA files (CAMS / KFintech)',
+    template: 'The registrar’s own report: valuation / AUM and SIP registration (CAMS WBR, KFintech MFSD), as .dbf, Excel, CSV or text',
+    mapping: 'Built in, by column name; CAMS or KFintech and AUM or SIP are told from the columns', mandatory: 'Folio, scheme, investor (name or PAN), and units / value or SIP amount',
+    validation: 'Numbers and dates read strictly (a date column one way throughout); PAN; negative balances; the broker code against the entity’s ARN codes; transaction feeds refused',
+    duplicates: 'The same file twice is refused; the same folio + scheme (or SIP registration) twice in a file is reported and left out; clients matched by PAN, then name',
+    update: 'Each upload is a version per entity and registrar; the newest of each folio + scheme is counted; a zero balance closes the folio',
+    writes: 'assetUploads, the upload’s rows, clients → platformHoldings / platformSips', readBy: 'Client Portfolio, Main Dashboard, book AUM, Review Report, RMS, RIA AI',
+    perm: 'Upload on Multi Assets', canOff: true, go: "window._impMapSection='rta'; navigate('settings','importmaps')"},
   {id: 'mapped', name: 'Spreadsheet into a module', module: 'Any module (leads, clients, reviews, tasks, transactions, masters…)', category: 'Records',
     scope: 'Module-wide', where: 'Setup › Import › “A spreadsheet that is not a BOSS export” · a module’s Import menu',
     template: '↓ Download the sample sheet (all of the module’s fields, and how to fill each)', mapping: 'Automatic by field name and alias, changeable column by column — or a saved configuration',
@@ -88,6 +97,8 @@ function BOSS_ADMIN_LABEL(){ return (typeof ADMIN_ROLE !== 'undefined' ? ADMIN_R
 /* The built-in readers of platform files, in the order BOSS tries them. */
 function imReaders(){
   const out = [
+    {id: 'rta_cams', name: 'CAMS — valuation and SIP registration reports (RTA files tab)', cat: 'MF', kind: 'AUM / SIP', file: 'DBF / Excel / CSV / text'},
+    {id: 'rta_kfin', name: 'KFintech — AUM and SIP registration reports (RTA files tab)', cat: 'MF', kind: 'AUM / SIP', file: 'DBF / Excel / CSV / text'},
     {id: 'nj_sip', name: 'NJ — SIP Valuation Report', cat: 'MF', kind: 'SIP', file: 'Excel'},
     {id: 'ins_policy', name: 'Insurance policy statement (Bajaj Life)', cat: 'Insurance', kind: 'AUM', file: 'Excel'},
     {id: 'mo_all_asset', name: 'Motilal Oswal — Holding · All Asset', cat: 'MF', kind: 'AUM', file: 'Excel'},
@@ -553,7 +564,7 @@ async function imOpenHistory(id){
   ${!may.ok && may.why ? `<div class="small-note">${esc(may.why)}</div>` : ''}</div>`;
   openModal('Import — ' + esc(h.file || h.module || ''), body, `<button class="btn" onclick="closeModal()">Close</button>
     ${failed && (failed.rows || []).length ? `<button class="btn" onclick="imDownloadFailed('${jsq(h.id)}')">⬇ Error report</button>
-      ${imOn('mapped') ? `<button class="btn" id="imReprocess" onclick="imReprocess('${jsq(h.id)}')">Reprocess failed rows</button>` : ''}` : ''}
+      ${imOn('mapped') && failed.srcId ? `<button class="btn" id="imReprocess" onclick="imReprocess('${jsq(h.id)}')">Reprocess failed rows</button>` : ''}` : ''}
     ${may.ok ? `<button class="btn danger" id="imDelete" onclick="imDeleteBatch('${jsq(h.id)}')">Delete this import…</button>` : ''}`, {wide: true});
 }
 /* Who may delete an import, and how: through the import's own reverser. */
