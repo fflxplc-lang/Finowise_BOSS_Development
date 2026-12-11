@@ -2165,7 +2165,7 @@ function compOffGuard(before, after) {
    its work, says so, and asks to be reloaded. */
 const BUILD_ID = (() => {
   const h = crypto.createHash('sha1');
-  ['server.js', 'public/index.html', 'public/client-import.js', 'public/multi-asset.js', 'public/client-merge.js', 'public/import-compare.js', 'public/book-aum.js', 'public/import-templates.js', 'public/import-management.js', 'public/marketing-creatives.js', 'public/systematic-plans.js', 'public/rta-import.js', 'public/pagination.js', 'public/record-notes.js', 'public/skill-center.js', 'public/skill-center.css', 'public/sdc-video-library.js', 'skill-center-server.js', 'lms-videos.js', 'public/review/review-report.js',
+  ['server.js', 'public/index.html', 'public/client-import.js', 'public/multi-asset.js', 'public/client-merge.js', 'public/import-compare.js', 'public/book-aum.js', 'public/import-templates.js', 'public/import-management.js', 'public/marketing-creatives.js', 'public/systematic-plans.js', 'public/rta-import.js', 'public/insurance-flow.js', 'public/pagination.js', 'public/record-notes.js', 'public/skill-center.js', 'public/skill-center.css', 'public/sdc-video-library.js', 'skill-center-server.js', 'lms-videos.js', 'public/review/review-report.js',
     /* this copy's own page scripts */ 'public/boss-calls.js', 'public/ria-quartiles.js', 'public/appraisal-engine.js', 'access.js', 'chat.js', 'calls.js']
     .forEach((f) => { try { h.update(fs.readFileSync(path.join(__dirname, f))); } catch (e) { /* a file that is not there is not part of the build */ } });
   return h.digest('hex').slice(0, 12);
@@ -2191,7 +2191,7 @@ function buildRefusal(req) {
 const HISTORY_DIR = path.join(path.dirname(DB_FILE), 'history');
 const HISTORY_SKIP = new Set(['auditLog', 'notifications', 'errorLog', 'apiReqLog', 'apiSyncRuns', 'settingsAudit',
   'automationExecutionLog', 'exportHistory', 'hrAttendance', 'changeLog']);
-const HISTORY_SKIP_PREFIX = /^(assetRows|assetFile|importReport|importFailed|queryFile|reviewFile|creativeFile)\./;
+const HISTORY_SKIP_PREFIX = /^(assetRows|assetFile|importReport|importFailed|queryFile|reviewFile|creativeFile|insCatalogueFile)\./;
 const HISTORY_QUIET_FIELDS = new Set(['_mt', 'updatedAt', 'updatedBy']);
 function historyFile(d) { return path.join(HISTORY_DIR, (d || new Date()).toISOString().slice(0, 7) + '.jsonl'); }
 function historyCap(v) { const t = JSON.stringify(v === undefined ? null : v); return t && t.length > 20000 ? '[' + t.length + ' characters — too large to keep in the history]' : v; }

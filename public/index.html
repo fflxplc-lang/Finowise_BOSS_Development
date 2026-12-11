@@ -38,6 +38,8 @@
 <script src="/systematic-plans.js"></script>
 <!-- RTA files: CAMS and KFintech AUM / SIP files for Finowise and Freedom LifeX, kept apart (Platform Import Mapping › RTA files). -->
 <script src="/rta-import.js"></script>
+<!-- The insurance journey: riders, catalogues, consent, the insurance CIF (changes 10-12-2026). -->
+<script src="/insurance-flow.js"></script>
 <!-- Pagination: every list of records drawn as a table shows 15 rows a page. -->
 <script src="/pagination.js"></script>
 <!-- Record pages: the ⋯ menu, Notes and Tag on clients, leads and reviews. -->
@@ -2864,6 +2866,27 @@ select.fx-in{appearance:none;-webkit-appearance:none;padding-right:40px;
 @media (max-width:980px){.dv-known-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:560px){.dv-known-grid{grid-template-columns:1fr}}
 .dv-list{display:grid;gap:8px;margin-top:10px}
+.dv-group{margin-top:12px}
+.ins-rider-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 6px}
+.ins-rider-row .ins-rider-name,.ins-rider-row .ins-rider-other{flex:2 1 160px;min-width:0}
+.ins-rider-row .ins-rider-prem{flex:1 1 120px;min-width:0}
+.ins-rider-row .btn{flex:0 0 auto}
+.dv-group-head{display:flex;gap:10px;align-items:baseline;justify-content:space-between;border-bottom:1px solid var(--line);padding-bottom:4px}
+.dv-progress{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:6px 0 8px}
+.dv-bar{flex:1 1 180px;height:8px;border-radius:999px;background:var(--line);overflow:hidden;min-width:120px}
+.dv-bar i{display:block;height:100%;background:var(--ok,#16a34a);border-radius:999px;transition:width .2s}
+.dv-filter{display:flex;gap:6px;align-items:center;font-size:12px;cursor:pointer}
+.dv-filter input{width:auto;margin:0}
+.dv-ask{display:flex;gap:10px;align-items:flex-start}
+.dv-num{flex:0 0 24px;height:24px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;
+  font-size:12px;font-weight:700;border:1px solid var(--line);color:var(--muted)}
+.dv-num.ok{background:var(--ok,#16a34a);border-color:var(--ok,#16a34a);color:#fff}
+.dv-row.dv-done{background:rgba(22,163,74,.035)}
+.dv-seg{gap:0}
+.dv-seg .btn{border-radius:0;margin:0}
+.dv-seg .btn:first-child{border-radius:8px 0 0 8px}
+.dv-seg .btn:last-child{border-radius:0 8px 8px 0}
+.dv-submit{position:sticky;bottom:0;background:var(--card,#fff);padding:8px 0}
 .dv-row{border:1px solid var(--line);border-radius:10px;padding:10px 12px;
   display:grid;grid-template-columns:1fr auto;gap:8px 14px;align-items:start}
 .dv-row.dv-no{border-color:var(--danger);background:rgba(220,38,38,.04)}
@@ -7057,6 +7080,10 @@ function settingDefs(){
        listItem('Health', {code:'insHealth', hint:'Do the health and medical history disclosures on the CIF match the documents and reports?'}),
        listItem('Income', {code:'insIncome', hint:'Do the income documents (ITR, salary slips, bank statements) support the declared annual income and the cover asked for?'}),
        listItem('Existing Policy', {code:'insExisting', hint:'Are the client\u2019s existing life / health policies declared, with their insurers and sums assured?'})]},
+    {key:'cms.insRiders', module:'CMS', label:'Insurance Riders', type:'list', group:'Onboarding',
+     desc:'The riders the illustration box offers in its Riders dropdown. Each rider picked asks for its additional premium, and the total premium is worked out from them.',
+     itemLabel:'Rider', def:['Accidental Death Benefit','Accidental Total & Permanent Disability','Critical Illness','Waiver of Premium',
+       'Term Rider','Hospital Cash','Income Benefit'].map(l=>listItem(l))},
     {key:'cms.docChecklist', module:'CMS', label:'Document Checklist', type:'list', group:'Documents',
      desc:'The documents a client file is expected to carry. Each one shows as a chip on the Documents tab and ticks itself once a matching attachment is uploaded.',
      itemLabel:'Document',
@@ -7777,10 +7804,13 @@ const CMS_FIELDS = {
     {k:'insHealthType',l:'Health Type',t:'select',opts:INS_HEALTH_TYPES,show:{field:'insGeneralCategory',values:['Health']}},
     {k:'insPlanName',l:'Plan / Product Name',t:'text',ph:'e.g., Tech Term'},
     {k:'insSumAssured',l:'Sum Assured / Cover (₹)',t:'number',money:1},
-    {k:'insPremium',l:'Modal Premium (₹)',t:'number',money:1},
+    {k:'insPremium',l:'Premium (₹)',t:'number',money:1},
     {k:'insPremiumFrequency',l:'Premium Frequency',t:'select',opts:Object.keys(INS_FREQUENCY_MONTHS)},
     {k:'insPolicyTerm',l:'Policy Term (years)',t:'number',num:{min:0,max:100}},
     {k:'insPayingTerm',l:'Premium Paying Term (years)',t:'number',num:{min:0,max:100}},
+    /* Picked from the riders list in Setup › Clients (CMS), each with the
+       additional premium it costs; the step box draws them as rows and
+       keeps the names here (insRiderList holds name and premium). */
     {k:'insRiders',l:'Riders',t:'text',ph:'e.g., Accidental death, Critical illness'},
     {k:'insIllustrationSentOn',l:'Illustration Sent On',t:'date'},
     {k:'insIllustrationVia',l:'Illustration Sent Via',t:'select',opts:['Email','WhatsApp','In person']},
@@ -7801,12 +7831,21 @@ const CMS_FIELDS = {
     {k:'insScrubDisclosureOk',l:'Medical answers on the proposal match the CIF disclosures',t:'select',opts:['Yes','No']},
     {k:'insScrubDocsOk',l:'Identity and financial documents complete for underwriting',t:'select',opts:['Yes','No']},
     {k:'insDocsNote',l:'Missing Documents or Corrections',t:'textarea',transient:1},
-    {k:'insMedicalType',l:'Medical Examination',t:'select',opts:['Tele-medical','Physical (diagnostic centre)','Home visit']},
-    {k:'insMedicalDate',l:'Medical Checkup Date',t:'date'},
-    {k:'insMedicalCentre',l:'Diagnostic Centre / TPA',t:'text'},
+    {k:'insMedicalType',l:'Examination Mode',t:'select',opts:['Tele-medical','Physical (diagnostic centre)','Home visit']},
+    {k:'insMedicalDate',l:'Examination Date',t:'date'},
+    {k:'insMedicalCentre',l:'Diagnostic Center Name',t:'text'},
     {k:'insMedicalCompletedOn',l:'Medical Completed On',t:'date'},
-    {k:'insMedicalReportsUploaded',l:'Reports uploaded to the insurer portal',t:'select',opts:['Yes','No']},
+    /* Changes 10-12-2026: "Reports uploaded to the insurer portal" is gone;
+       the medical is closed on its status, which has to be Medical Complete. */
+    {k:'insMedicalStatus',l:'Medical Status',t:'select',opts:['Medical Complete','Pending']},
     {k:'insMedicalNote',l:'Pending Medical Requirement',t:'textarea',transient:1},
+    /* What the insurer decided once the medical was in. */
+    {k:'insMedDecisionOn',l:'Decision Received On',t:'date'},
+    {k:'insMedAddlRemark',l:'Additional Requirement (remark)',t:'textarea',transient:1},
+    {k:'insLoadingPremium',l:'Loading — Additional Premium (₹)',t:'number',money:1},
+    {k:'insLoadingReason',l:'Reason for the Loading',t:'text'},
+    {k:'insLoadingConsentOn',l:'Client Consented On',t:'date'},
+    {k:'insCifSkipReason',l:'Why the CIF Is Not Required',t:'textarea',transient:1},
     {k:'insUwNote',l:"Underwriter's Query (counter-offer, loading, exclusion)",t:'textarea',transient:1},
     {k:'insUwOutcome',l:'Underwriting Outcome',t:'select',opts:INS_UW_OUTCOMES},
     {k:'insUwTerms',l:'Loading / Exclusion / Counter-offer Details',t:'text',show:{field:'insUwOutcome',values:['Accepted with loading','Accepted with exclusion','Counter-offer accepted']}},
@@ -9803,6 +9842,15 @@ const BUILTIN_FORMS = {
                  desc:'Risk-profiling questionnaire sent after the Intro Meeting‘s minutes, to a lead of 50 or over.'},
   CIF:          {name:'CIF — Client Information Form', category:'CIF', module:'CMS',
                  desc:'The onboarding form sent at the CMS CIF stage. Add more CIF formats and the stage will ask which one to send.'},
+  /* The insurance route's own CIF (changes 10-12-2026): Basic Details, the
+     same for everyone, then a part for each kind of insurance. A client is
+     asked the basic details and the part for the insurance they chose. */
+  INS_CIF:      {name:'Insurance CIF — Client Information Form', category:'CIF', module:'CMS', insurance:true,
+                 desc:'Sent at the insurance CIF stage. 1. Basic Details for everyone, then 2. Life, 3. Health or 4. General Insurance — the client is asked the part for the insurance they chose.'},
+  /* The client's consent to an illustration, or to a loading after the
+     medical. Sent with the letter, never on its own. */
+  INS_CONSENT:  {name:'Insurance — Client Consent', category:'Consent', module:'CMS', noSend:true,
+                 desc:'The page a client gives their consent on: to the benefit illustration, and to a loading the insurer adds after the medical. It goes out with those letters.'},
   GAB:          {name:'GAB — Golden Age Blueprint', category:'Plan', module:'LMS', sheet:'gab',
                  desc:'Fourteen sections of the family\u2019s own figures, and the nine steps the workbook runs over them. What it asks, who it asks and every rate it leans on are in Setup \u2192 GAB.'},
   MULTIGOAL:    {name:'Goal Based Investment', category:'Plan', module:'LMS',
@@ -12948,6 +12996,8 @@ async function migrateFormContent(){
   seed('CIF',         CIF_V1_KEYS,     cifContent);
   seed('CT',          [],              ctContent);
   seed('CLIENT_PROFILE', [],           cpfContent);
+  seed('INS_CIF',     [],              insCifContent);      // insurance-flow.js
+  seed('INS_CONSENT', [],              insConsentContent);
   seed('CT',          CT_V1_KEYS,      ctContent);
   seed('FQ',          [],              fqContent);
   /* The reference table's columns changed — Area out, Email in, and the two
@@ -13246,6 +13296,10 @@ const BLUEPRINT_CMS = {
     {id:'insPremiumPayment', label:'Insurance — Premium Payment'},
     {id:'insMedical', label:'Insurance — Medical Required?'},
     {id:'insMedicalCheckup', label:'Insurance — Medical Checkup'},
+    /* After the medical: the insurer accepts (with or without a loading),
+       asks for more, or rejects. A loading needs the client's consent. */
+    {id:'insMedicalOutcome', label:'Insurance — Medical Outcome'},
+    {id:'insLoadingConsent', label:'Insurance — Loading: Client Consent'},
     {id:'insDocsVerification', label:'Insurance — Pre-Underwriting Scrub'},
     {id:'insUnderwriting', label:'Insurance — Underwriting'},
     /* An underwriter's terms (loading, exclusion, counter-offer) go to the
@@ -13300,7 +13354,10 @@ const BLUEPRINT_CMS = {
     {id:'insIllustrationRevised', from:'insIllustration', to:'insIllustration', label:'Not Accepted — Send Revised Illustration', kind:'forward', color:'warn'},
     {id:'insBackToPlan', from:'insIllustration', to:'insurancePending', label:'Back', kind:'back'},
     // The CIF: sent from here, and the client's submitting it moves the stage (insCifReceivedT is not a button).
-    {id:'insCifSend', from:'insCif', to:'insCif', label:'Request CIF from Client', kind:'forward'},
+    /* Three ways through the CIF (changes 10-12-2026): fill it in here, send it, or skip it. */
+    {id:'insCifInputSheet', from:'insCif', to:'insCif', label:'Open Input Sheet', kind:'forward'},
+    {id:'insCifSend', from:'insCif', to:'insCif', label:'Send to Client', kind:'forward'},
+    {id:'insCifNotRequired', from:'insCif', to:'insDocsCheck', label:'Not Required', kind:'forward'},
     {id:'insCifReceivedT', from:'insCif', to:'insDocsCheck', label:'CIF Received from the Client', kind:'forward', color:'ok', notOffered:true},
     {id:'insBackToIllustration', from:'insCif', to:'insIllustration', label:'Back', kind:'back'},
     // Documents Verification, then straight on to the proposal form — there is no KYC stage on this route.
@@ -13316,9 +13373,18 @@ const BLUEPRINT_CMS = {
     {id:'insMedicalYes', from:'insMedical', to:'insMedicalCheckup', label:'Medical Required', kind:'forward'},
     {id:'insMedicalNo', from:'insMedical', to:'insDocsVerification', label:'Medical not Required', kind:'forward'},
     {id:'insBackToPremium', from:'insMedical', to:'insPremiumPayment', label:'Back', kind:'back'},
-    {id:'insMedicalDone', from:'insMedicalCheckup', to:'insDocsVerification', label:'Medical Completed', kind:'forward', color:'ok'},
+    {id:'insMedicalDone', from:'insMedicalCheckup', to:'insMedicalOutcome', label:'Medical Completed', kind:'forward', color:'ok'},
     {id:'insMedicalPending', from:'insMedicalCheckup', to:'insMedicalCheckup', label:'Pending Medical Requirement', kind:'forward', color:'warn'},
     {id:'insBackToMedical', from:'insMedicalCheckup', to:'insMedical', label:'Back', kind:'back'},
+    // After the medical (changes 10-12-2026).
+    {id:'insMedAccepted', from:'insMedicalOutcome', to:'insPolicyIssuance', label:'Accepted — Without Loading (Same Premium)', kind:'forward', color:'ok'},
+    {id:'insMedLoading', from:'insMedicalOutcome', to:'insLoadingConsent', label:'Accepted — With Loading', kind:'forward', color:'warn'},
+    {id:'insMedAddlReq', from:'insMedicalOutcome', to:'insMedicalOutcome', label:'Additional Requirements', kind:'forward', color:'warn'},
+    {id:'insMedRejected', from:'insMedicalOutcome', to:'insClosed', label:'Rejected', kind:'forward', color:'danger'},
+    {id:'insBackToMedicalCheckup', from:'insMedicalOutcome', to:'insMedicalCheckup', label:'Back', kind:'back'},
+    {id:'insLoadingApproved', from:'insLoadingConsent', to:'insPolicyIssuance', label:'Approved', kind:'forward', color:'ok'},
+    {id:'insLoadingNotApproved', from:'insLoadingConsent', to:'insClosed', label:'Not Approved — Close Application', kind:'forward', color:'danger'},
+    {id:'insBackToMedOutcome', from:'insLoadingConsent', to:'insMedicalOutcome', label:'Back', kind:'back'},
     {id:'insDocsVerified', from:'insDocsVerification', to:'insUnderwriting', label:'Scrub Complete — Proceed', kind:'forward', color:'ok'},
     {id:'insDocsMissing', from:'insDocsVerification', to:'insDocsVerification', label:'Request Missing Documents or Corrections', kind:'forward', color:'warn'},
     {id:'insMedicalFollowUp', from:'insDocsVerification', to:'insDocsVerification', label:'Follow up with Medical Team', kind:'forward', color:'warn'},
@@ -13663,7 +13729,7 @@ const BLUEPRINT_ADDED_TRANSITIONS = {CMS:['insuranceBackT']};
 /* The insurance journey replaced a single parked stage. A firm's edited copy
    gets its stages and steps too, beside whatever else it changed. */
 function blueprintAddInsurance(own){
-  if(own._insMerged === 3) return;
+  if(own._insMerged === 4) return;
   const f = BLUEPRINTS.CMS;
   own.states = own.states || []; own.transitions = own.transitions || [];
   const pend = own.states.find(st=>st.id==='insurancePending');
@@ -13683,7 +13749,7 @@ function blueprintAddInsurance(own){
   f.transitions.filter(t=>/^ins[A-Z]/.test(t.id)).forEach(t=>{
     if(own.states.some(st=>st.id===t.from) && own.states.some(st=>st.id===t.to)) own.transitions.push(Object.assign({}, t));
   });
-  own._insMerged = 3;
+  own._insMerged = 4;
 }
 function getBlueprint(module){
   const own = DB.config && DB.config.blueprints && DB.config.blueprints[module];
@@ -13819,7 +13885,8 @@ const STAGE_FORM_HANDLERS = {
 };
 /* Every insurance step that has something to record opens its own box. */
 Object.keys(INS_STEPS_ASK()).forEach(id=>{ STAGE_FORM_HANDLERS[id] = 'openInsuranceStepModal'; });
-STAGE_FORM_HANDLERS.insCifSend = 'openSendCifModal';   // the same CIF formats and letter the investment route sends
+STAGE_FORM_HANDLERS.insCifSend = 'openSendCifModal';   // the same letter the investment route sends, with the insurance CIF
+STAGE_FORM_HANDLERS.insCifInputSheet = 'insOpenCifSheet';   // insurance-flow.js
 const BLUEPRINT_ATTACHMENT_TRANSITIONS = new Set();   // the plan lives in the CRM now — nothing to attach
 const BUSINESS_ENTRY_TRANSITIONS = new Set(['businessYes','sosBusinessYes']);
 function blueprintWidget(module, record, opts){
@@ -14869,7 +14936,7 @@ function iseqSignalBadgeHtml(client){
    holds is filled in here — and only what is still missing is a reason to
    trouble the client. Either way the CIF is submitted from this stage. */
 function cifStagePanelHtml(record, editable){
-  const type = record.cifFormType || activeFormsInCategory('CIF').filter(t=>formQuestionCount(t))[0] || '';
+  const type = record.cifFormType || activeFormsInCategory('CIF').filter(t=>formQuestionCount(t) && !(formMeta(t)||{}).insurance)[0] || '';
   const fields = type ? formFields(type).filter(f=>!FORM_LAYOUT_TYPES.includes(f.t)) : [];
   // What is blank is what is still blank once everything the firm holds has
   // been read in — otherwise this counts questions the sheet opens with.
@@ -15469,7 +15536,7 @@ async function raiseDocsVerifyTasks(client, items){
    documents one click away. A blank reads "not on file", because a blank is
    itself something the verifier needs to see. */
 function docsVerifyKnownHtml(record){
-  const cifType = record.cifFormType || activeFormsInCategory('CIF').filter(t=>formQuestionCount(t))[0] || '';
+  const cifType = record.cifFormType || activeFormsInCategory('CIF').filter(t=>formQuestionCount(t) && !!(formMeta(t)||{}).insurance === insIsStage(stateOf('CMS', record)))[0] || '';
   const cif = cifType ? clientFormDataFor(record, cifType) : {};
   const pick = (...keys)=>{
     for(const k of keys){
@@ -15502,28 +15569,46 @@ function docsVerifyKnownHtml(record){
     </div>
   </div>`;
 }
+/* THE CHECKLIST, EASIER TO WORK THROUGH (changes 10-12-2026). A bar for how
+   far it has got; the lines numbered and grouped (the documents, then the
+   insurance checks on the insurance route); each answer a segmented choice;
+   a line that is done folds to one row; and "Outstanding only" leaves just
+   what is still in the way. The rules are unchanged: every line answered,
+   every No with a remark, then Submit. */
 function docsVerificationPanelHtml(record, editable){
   const items = docsVerifyItems(record);
   const st = docsVerifyState(record);
   const answered = items.filter(i=>docsVerifyAnswer(record, i.id).v).length;
+  const noes = items.filter(i=>docsVerifyAnswer(record, i.id).v === 'No').length;
   const submitted = docsVerifySubmitted(record);
   const outstanding = docsVerifyOutstanding(record);
   if(!items.length) return `<div class="stage-panel">
     <div class="stage-panel-head"><b>Documents Verification</b></div>
     <div class="small-note" style="margin-top:0">No checks are configured. Add them in Setup → CMS → Onboarding, or move on to KYC.</div>
   </div>`;
+  const onlyOpen = !!window._dvOnlyOpen && !submitted;
+  const isOpen = i => { const a = docsVerifyAnswer(record, i.id); return !a.v || (a.v === 'No' && !String(a.remark||'').trim()); };
+  const insIds = new Set(insIsStage(stateOf('CMS', record)) ? cfgList('cms.insDocsVerifyChecklist').map(i=>i.id) : []);
+  const groups = [{title:'Documents', items: items.filter(i=>!insIds.has(i.id))},
+                  {title:'Insurance checks', items: items.filter(i=>insIds.has(i.id))}].filter(g=>g.items.length);
+  const icon = {Yes:'✓', No:'✕', 'Not Applicable':'–'};
+  let n = 0;
   const row = (i)=>{
+    n++;
     const a = docsVerifyAnswer(record, i.id);
     const no = a.v === 'No';
-    return `<div class="dv-row ${no?'dv-no':''}">
+    if(onlyOpen && !isOpen(i)) return '';
+    const done = a.v && !isOpen(i);
+    return `<div class="dv-row ${no?'dv-no':''} ${done?'dv-done':''}" data-dv="${esc(i.id)}">
       <div class="dv-ask">
-        <b>${esc(i.label)}</b>
-        ${i.hint? `<div class="small-note" style="margin:2px 0 0">${esc(i.hint)}</div>`:''}
+        <span class="dv-num ${done?'ok':''}">${done ? '✓' : n}</span>
+        <div style="min-width:0"><b>${esc(i.label)}</b>
+        ${i.hint? `<div class="small-note" style="margin:2px 0 0">${esc(i.hint)}</div>`:''}</div>
       </div>
-      <div class="dv-pick">
+      <div class="dv-pick dv-seg" role="group" aria-label="${esc(i.label)}">
         ${DOCS_VERIFY_ANSWERS.map(v=>`<button class="btn sm ${a.v===v? (v==='No'?'danger':'primary') : 'ghost'}"
-          ${editable?'':'disabled'}
-          onclick="setDocsVerifyAnswer('${jsq(record.id)}','${jsq(i.id)}','v','${jsq(v)}')">${esc(v)}</button>`).join('')}
+          ${editable?'':'disabled'} aria-pressed="${a.v===v?'true':'false'}" title="${esc(v)}"
+          onclick="setDocsVerifyAnswer('${jsq(record.id)}','${jsq(i.id)}','v','${jsq(v)}')"><span aria-hidden="true">${icon[v] || ''}</span> ${esc(v)}</button>`).join('')}
       </div>
       ${no? `<div class="dv-why">
         <div class="field" style="margin:0"><label>What does not match<span class="req">*</span></label>
@@ -15537,19 +15622,34 @@ function docsVerificationPanelHtml(record, editable){
       </div>`:''}
     </div>`;
   };
-  return `<div class="stage-panel">
+  const pct = items.length ? Math.round((items.length - outstanding.length) / items.length * 100) : 100;
+  const body = groups.map(g=>{
+    const rows = g.items.map(row).join('');
+    const left = g.items.filter(isOpen).length;
+    return rows || !onlyOpen ? `<div class="dv-group">
+      <div class="dv-group-head"><b>${esc(g.title)}</b><span class="small-note" style="margin:0">${
+        left ? left + ' of ' + g.items.length + ' still to do' : 'all ' + g.items.length + ' done'}</span></div>
+      <div class="dv-list">${rows || `<div class="small-note" style="margin:0">Nothing outstanding here.</div>`}</div></div>` : '';
+  }).join('');
+  return `<div class="stage-panel" id="dvPanel">
     <div class="stage-panel-head"><b>Documents Verification</b>
       <span class="badge ${submitted?'ok':answered?'warn':'muted'}">${
         submitted? 'Submitted' : answered? 'Draft — '+answered+' of '+items.length+' answered'
                                          : 'Not started'}</span></div>
     ${docsVerifyKnownHtml(record)}
-    <div class="small-note" style="margin-top:0">Every line is answered before KYC opens. Anything marked <b>No</b> wants a remark saying what does not match — that remark is what the correction is worked from. Answers save as you go, so this can be left and come back to.</div>
-    <div class="dv-list">${items.map(row).join('')}</div>
+    <div class="dv-progress" aria-label="${pct}% done">
+      <div class="dv-bar"><i style="width:${pct}%"></i></div>
+      <span class="small-note" style="margin:0">${items.length - outstanding.length} of ${items.length} done${noes ? ' · ' + noes + ' marked No' : ''}</span>
+      ${submitted ? '' : `<label class="dv-filter"><input type="checkbox" ${onlyOpen?'checked':''}
+        onchange="window._dvOnlyOpen=this.checked; render()"> Outstanding only</label>`}
+    </div>
+    <div class="small-note" style="margin-top:0">Every line is answered before the next stage opens. Anything marked <b>No</b> wants a remark saying what does not match — that remark is what the correction is worked from. Answers save as you go, so this can be left and come back to.</div>
+    ${body}
     ${submitted
       ? `<div class="small-note" style="margin-top:10px">Verified by <b>${esc(teamName(st.submittedBy))}</b> on ${fmtDate(st.submittedAt)}${
           st.submittedAt? ' at '+clockLabel(String(st.submittedAt).slice(11,16)) : ''}. Changing an answer puts it back into draft.</div>`
-      : `<div class="row" style="gap:8px;margin-top:10px;align-items:center;flex-wrap:wrap">
-          ${editable? `<button class="btn primary sm" onclick="submitDocsVerify('${jsq(record.id)}')">Submit the verification</button>`:''}
+      : `<div class="row dv-submit" style="gap:8px;margin-top:10px;align-items:center;flex-wrap:wrap">
+          ${editable? `<button class="btn primary sm" onclick="submitDocsVerify('${jsq(record.id)}')" ${outstanding.length?'title="'+outstanding.length+' still outstanding"':''}>Submit the verification</button>`:''}
           ${outstanding.length? `<span class="small-note" style="margin:0">${outstanding.length} still outstanding</span>`
                               : `<span class="badge ok">Every line answered</span>`}
         </div>`}
@@ -30594,7 +30694,12 @@ const MOM_TRANSITIONS = new Set(['fwd_firstMeetingMomSent','firstMomFromSkipT','
    asks, because which sheet a client was sent is worth having on the record. */
 function openSendCifModal(module, recordId, transitionId){
   const record = DB[RECORD_DB[module]].find(r=>r.id===recordId); if(!record) return;
-  const forms = activeFormsInCategory('CIF').filter(t=>formQuestionCount(t));
+  /* The insurance route sends the insurance CIF (Basic Details and the part
+     for the insurance chosen); the investment route never does. */
+  const ins = module==='CMS' && insIsStage(stateOf('CMS', record));
+  const all = activeFormsInCategory('CIF').filter(t=>formQuestionCount(t));
+  const own = all.filter(t=>!!(formMeta(t)||{}).insurance === ins);
+  const forms = own.length ? own : all.filter(t=>!(formMeta(t)||{}).insurance);
   if(!forms.length){
     if(!confirm('No CIF format has any questions yet. Move the stage on anyway, and build the form later?')) return;
     return doTransition(module, recordId, transitionId);
@@ -30627,7 +30732,10 @@ async function submitSendCifNow(module, recordId, transitionId){
   const email = (document.getElementById('f_cifEmail').value||'').trim();
   if(email && email!==record.email){ record.email = email; await save('clients'); }
   const open = (DB.docLinks || []).find(l=>l && !l.deletedAt && l.recordModule === 'CMS' && l.recordId === recordId && l.type === type && !l.submittedAt && !l.revokedAt && l.status !== 'Revoked');
-  const token = open ? open.token : await createDocLink(undefined, type, {recordModule:'CMS', recordId});
+  /* The insurance CIF asks the basic details and the part for the insurance chosen. */
+  const only = (formMeta(type)||{}).insurance ? insCifAskedKeys(record) : null;
+  if(open && only){ open.onlyFields = only; await save('docLinks'); }
+  const token = open ? open.token : await createDocLink(undefined, type, only ? {recordModule:'CMS', recordId, onlyFields: only} : {recordModule:'CMS', recordId});
   record.cifFormType = type;
   record.cifFormName = formLabelOf(type);
   record.cifDocToken = token;
@@ -32430,13 +32538,18 @@ function INS_STEPS_ASK(){
            'insPlanName','insSumAssured','insPremium','insPremiumFrequency','insPolicyTerm','insPayingTerm','insRiders',
            'insIllustrationSentOn','insIllustrationVia'],
       req:['insCategory','insCompany','insCompanyOther','insLifeType','insGeneralCategory','insHealthType','insPlanName','insPremium','insIllustrationSentOn'],
-      today:['insIllustrationSentOn'], mail:{template:'insIllustration', label:'Insurance Illustration Sent', attach:1, what:'The illustration'}},
+      today:['insIllustrationSentOn'], mail:{template:'insIllustration', label:'Insurance Illustration Sent', attach:1, what:'The illustration', consent:'illustration'}},
     insIllustrationRevised: {title:'Send Revised Illustration',
       ask:['insRevisionReason','insCompany','insCompanyOther','insPlanName','insSumAssured','insPremium','insPremiumFrequency',
            'insPolicyTerm','insPayingTerm','insRiders','insIllustrationSentOn','insIllustrationVia'],
       req:['insRevisionReason','insCompany','insCompanyOther','insPlanName','insPremium','insIllustrationSentOn'],
       today:['insIllustrationSentOn'], fresh:['insIllustrationSentOn'],
-      mail:{template:'insIllustrationRevised', label:'Revised Insurance Illustration Sent', attach:1, what:'The revised illustration'}},
+      mail:{template:'insIllustrationRevised', label:'Revised Insurance Illustration Sent', attach:1, what:'The revised illustration', consent:'illustration'}},
+    /* The CIF's three ways through (changes 10-12-2026): Open Input Sheet and
+       Send to Client have their own boxes (insOpenCifSheet, openSendCifModal). */
+    insCifNotRequired: {title:'CIF Not Required',
+      note:'The case goes straight on to Documents Verification without a Client Information Form.',
+      ask:['insCifSkipReason'], req:['insCifSkipReason']},
     insProposalSubmitted: {title:'Proposal Form Submitted',
       note:'The proposal form signed by the client. Upload it on the Documents tab.',
       ask:['insProposalNo','insProposalDate'], req:['insProposalDate'], today:['insProposalDate']},
@@ -32456,10 +32569,28 @@ function INS_STEPS_ASK(){
     insDocsMissing: {title:'Request Missing Documents or Corrections',
       ask:['insDocsNote'], req:['insDocsNote']},
     insMedicalYes: {title:'Medical Required — Coordinate the Checkup',
-      ask:['insMedicalType','insMedicalDate','insMedicalCentre'], req:['insMedicalType','insMedicalDate']},
+      ask:['insMedicalType','insMedicalDate','insMedicalCentre'], req:['insMedicalType','insMedicalDate','insMedicalCentre']},
     insMedicalDone: {title:'Medical Completed',
-      ask:['insMedicalCompletedOn','insMedicalReportsUploaded'], req:['insMedicalCompletedOn','insMedicalReportsUploaded'],
-      mustBe:{insMedicalReportsUploaded:'Yes'}, today:['insMedicalCompletedOn']},
+      ask:['insMedicalCompletedOn','insMedicalStatus'], req:['insMedicalCompletedOn','insMedicalStatus'],
+      mustBe:{insMedicalStatus:'Medical Complete'}, today:['insMedicalCompletedOn'], fresh:['insMedicalStatus']},
+    /* What the insurer decided after the medical (changes 10-12-2026). */
+    insMedAccepted: {title:'Accepted — Without Loading',
+      note:'The insurer accepted the proposal at the same premium. The case goes on to the policy.',
+      ask:['insMedDecisionOn'], req:['insMedDecisionOn'], today:['insMedDecisionOn'], fresh:['insMedDecisionOn']},
+    insMedLoading: {title:'Accepted — With Loading',
+      note:'The loading is added to the premium, and the client has to consent to it. Emailed, the request carries a link the client gives their consent on.',
+      ask:['insMedDecisionOn','insLoadingPremium','insLoadingReason'], req:['insMedDecisionOn','insLoadingPremium'],
+      today:['insMedDecisionOn'], fresh:['insMedDecisionOn','insLoadingPremium','insLoadingReason'],
+      mail:{template:'insLoadingConsent', label:'Insurance Loading — Consent Requested', what:'The consent request', consent:'loading'}},
+    insMedAddlReq: {title:'Additional Requirements',
+      note:'A service task with this remark goes to the RM. The case stays here until the insurer decides.',
+      ask:['insMedAddlRemark'], req:['insMedAddlRemark']},
+    insMedRejected: {title:'Rejected — Close Application',
+      ask:['insRejectionReason','insMedDecisionOn'], req:['insRejectionReason'], today:['insMedDecisionOn']},
+    insLoadingApproved: {title:'Approved — Client Consented to the Loading',
+      ask:['insLoadingConsentOn'], req:['insLoadingConsentOn'], today:['insLoadingConsentOn'], fresh:['insLoadingConsentOn']},
+    insLoadingNotApproved: {title:'Not Approved — Close Application',
+      ask:['insRejectionReason'], req:['insRejectionReason']},
     insMedicalPending: {title:'Pending Medical Requirement',
       ask:['insMedicalNote','insMedicalDate'], req:['insMedicalNote']},
     insUwApproved: {title:'Underwriting Completed',
@@ -32507,6 +32638,7 @@ const INS_MEDICAL_TEAM_TASK = 'Follow up with Medical Team';
 const INS_UW_APPROVAL_TASK = 'Client Approval of Underwriting Terms';
 const INS_UW_PAYMENT_TASK = 'Collect Payment for Revised Terms';
 const INS_ENDORSE_TASK = 'Insurance Endorsement Requirement';
+const INS_ADDL_REQ_TASK = 'Insurance Additional Requirement';
 function insOpenTask(r, taskType){
   return (DB.tasks || []).find(x=>x && !x.deletedAt && x.clientId===r.id && x.taskType===taskType
     && x.overallStatus!=='Completed' && x.overallStatus!=='Cancelled') || null;
@@ -32554,7 +32686,9 @@ function insMailVars(r, extra){
   return Object.assign({ClientName: r.cmsName || '', Name: r.cmsName || '', Category: r.insCategory || '', Company: insCompanyName(r),
     Type: insTypeOf(r), Plan: r.insPlanName || '', SumAssured: insMoney(r.insSumAssured), Premium: insMoney(r.insPremium),
     Frequency: r.insPremiumFrequency || '', PolicyTerm: r.insPolicyTerm ? r.insPolicyTerm + ' years' : '',
-    PayingTerm: r.insPayingTerm ? r.insPayingTerm + ' years' : '', Riders: r.insRiders || 'None',
+    PayingTerm: r.insPayingTerm ? r.insPayingTerm + ' years' : '', Riders: insRidersLine(r) || 'None',
+    RiderPremium: insMoney(insRiderPremiumOf(r)), TotalPremium: insMoney(insTotalPremiumOf(r)) || insMoney(r.insPremium),
+    Loading: insMoney(r.insLoadingPremium), LoadingReason: r.insLoadingReason ? ' (' + r.insLoadingReason + ')' : '', ConsentLink: '',
     PolicyNo: r.insPolicyNo || '', Commencement: r.insCommencementDate ? fmtDate(r.insCommencementDate) : '',
     LastPaymentDate: r.insFinalPremiumDate ? fmtDate(r.insFinalPremiumDate) : '', Maturity: r.insMaturityDate ? fmtDate(r.insMaturityDate) : '',
     Nominee: [r.insNomineeName, r.insNomineeRelation ? '(' + r.insNomineeRelation + ')' : ''].filter(Boolean).join(' '),
@@ -32591,11 +32725,13 @@ function openInsuranceStepModal(module, recordId, stepId){
     `<div class="small-note" style="margin:0 0 10px">${esc(r.cmsName || '')}${insPlanLine(r) ? ' · ' + esc(insPlanLine(r)) : ''}</div>`
     + (st.note ? `<div class="small-note" style="margin:0 0 10px">${esc(st.note)}</div>` : '')
     + (stepId==='insPolicyEntered' ? (maLoadPdfJs().catch(()=>{}), insPolicyPdfBoxHtml(recordId)) : '')
-    + `<div id="insStepForm">${insFieldsFor(stepId).map(f=>fieldInput(f, val(f))).join('')}</div>`
+    + `<div id="insStepForm">${insFieldsFor(stepId).map(f=>f.k==='insRiders' ? insRidersEditorHtml(r) : fieldInput(f, val(f))).join('')}</div>`
     + insMailBoxHtml(r, st),
     `<button class="btn" onclick="closeModal()">Cancel</button>
      <button class="btn primary" onclick="submitInsuranceStep('${jsq(recordId)}','${jsq(stepId)}')">Save &amp; Continue</button>`);
   applyConditionalFields();
+  // Riders' total, the product's catalogue, the plan suggestions (insurance-flow.js).
+  insStepModalWire(r, stepId);
 }
 async function submitInsuranceStep(recordId, stepId){
   const r = recById(DB.clients, recordId); if(!r) return;
@@ -32612,6 +32748,9 @@ async function submitInsuranceStep(recordId, stepId){
       + wrong.map(k=>(insField(k) || {}).l || k).join('\n• ') + '\n\nResolve them first, or record what is outstanding with the step for it.');
     return;
   }
+  /* The riders are rows of their own: each one picked has its additional premium. */
+  const riders = fields.some(f=>f.k==='insRiders') ? insRidersRead() : null;
+  if(riders && riders.problem){ alert(riders.problem); return; }
   const unmatched = Object.keys(st.twice || {}).filter(k=>String(data[k] || '').trim() !== String(data[st.twice[k]] || '').trim());
   if(unmatched.length){
     alert('These do not match what was typed the first time — check them against the policy document:\n\n• '
@@ -32635,6 +32774,11 @@ async function submitInsuranceStep(recordId, stepId){
     if(f.transient){ if(!blank(v)) noted[f.k] = v; return; }
     if(blank(v)) delete r[f.k]; else r[f.k] = v;
   });
+  if(riders){
+    r.insRiderList = riders.list;
+    if(riders.list.length) r.insRiders = riders.list.map(x=>x.name).join(', '); else delete r.insRiders;
+  }
+  insSetTotalPremium(r);
   if(mailTo && mailTo !== r.email) r.email = mailTo;
   if(stepId==='insPolicyEntered') await insApplyPdfClientDetails(r);
   await save('clients');
@@ -32645,6 +32789,9 @@ async function submitInsuranceStep(recordId, stepId){
        the policy letter) does not move when it did not go. */
     const extra = {Revision: noted.insRevisionReason || '', Amount: insMoney(noted.insRenewalAmount),
       PaidOn: noted.insRenewalPaidOn ? fmtDate(noted.insRenewalPaidOn) : '', ReceiptRef: noted.insRenewalReceiptRef ? ' (receipt ' + noted.insRenewalReceiptRef + ')' : ''};
+    /* The consent goes with the letter: a link the client agrees on, which
+       moves the case on by itself (insurance-flow.js). */
+    if(st.mail.consent) extra.ConsentLink = docUrl(await insCreateConsentLink(r, st.mail.consent));
     const result = await insSendMail(r, st.mail, mailTo, extra, attachments);
     /* A letter that did not go does not hold the stage: it is in the mail
        log to send by hand, and the adviser is told once the step has moved. */
@@ -32666,7 +32813,12 @@ async function submitInsuranceStep(recordId, stepId){
 async function insSendMail(r, mail, to, extra, attachments){
   const tpl = mailTemplateOf(mail.template);
   const vars = insMailVars(r, extra);
-  return deliverMail({template: mail.template, to, subject: fillTemplate(tpl.subject, vars), body: fillTemplate(tpl.body, vars),
+  /* A firm's own wording, written before the consent link existed, still
+     carries it: said once at the end rather than left out. */
+  let body = fillTemplate(tpl.body, vars);
+  if(vars.ConsentLink && String(tpl.body || '').indexOf('{ConsentLink}') < 0)
+    body += '\n\nPlease give your consent here once you have gone through it:\n' + vars.ConsentLink;
+  return deliverMail({template: mail.template, to, subject: fillTemplate(tpl.subject, vars), body,
     module:'CMS', recordId: r.id, clientId: r.id, label: mail.label, attachments: attachments || [],
     extraDetails: [{field:'Plan', oldValue:'', newValue: insPlanLine(r) || '—'}]
       .concat(r.insPolicyNo ? [{field:'Policy No.', oldValue:'', newValue: r.insPolicyNo}] : [])});
@@ -32684,12 +32836,18 @@ async function insuranceAfterStep(r, id){
     r.insIllustrations = (r.insIllustrations || []).concat([{n: (r.insIllustrations || []).length + 1, at: now,
       sentOn: r.insIllustrationSentOn || today, via: noted._mailed ? 'Email' : (r.insIllustrationVia || ''), plan: insPlanLine(r),
       premium: r.insPremium || '', sumAssured: r.insSumAssured || '', frequency: r.insPremiumFrequency || '',
-      riders: r.insRiders || '', reason: noted.insRevisionReason || ''}]);
-    line.note = 'Illustration ' + r.insIllustrations.length + ': ' + insPlanLine(r) + (r.insPremium ? ', premium ' + insMoney(r.insPremium) : '') + (note ? ' — ' + note : '');
+      riders: r.insRiders || '', riderList: (r.insRiderList || []).slice(), totalPremium: r.insTotalPremium || '',
+      reason: noted.insRevisionReason || ''}]);
+    line.note = 'Illustration ' + r.insIllustrations.length + ': ' + insPlanLine(r) + (r.insPremium ? ', premium ' + insMoney(r.insPremium) : '')
+      + (insRiderPremiumOf(r) ? ', total ' + insMoney(insTotalPremiumOf(r)) + ' with riders' : '') + (note ? ' — ' + note : '');
+    await insEnsureConsentLink(r, 'illustration');
   }
+  if(id==='insIllustrationAccepted') line.note = r.insConsent && r.insConsent.kind==='illustration' && r.insConsent.givenAt
+    ? 'Client gave consent ' + fmtDate(r.insConsent.givenAt) + (r.insConsent.online ? ' on their link' : '') : (line.note || '');
+  if(id==='insCifNotRequired'){ r.insCifNotRequired = true; line.note = 'CIF not required — ' + (noted.insCifSkipReason || ''); }
   if(id==='insProposalSubmitted') line.note = 'Proposal ' + (r.insProposalNo || '') + ' signed ' + fmtDate(r.insProposalDate || today);
   if(id==='insCifSend'){ r.insCifRequestedAt = now; line.note = 'CIF requested' + (r.cifFormName ? ' (' + r.cifFormName + ')' : ''); }
-  if(id==='insCifReceivedT') line.note = 'CIF received ' + (r.cifSubmittedAt ? fmtDate(r.cifSubmittedAt) : '') + (r.cifReceivedOnPaper ? ' (on paper)' : ' from the client');
+  if(id==='insCifReceivedT') line.note = 'CIF received ' + (r.cifSubmittedAt ? fmtDate(r.cifSubmittedAt) : '') + (r.cifReceivedOnPaper ? ' (on paper)' : r.cifFilledInternally ? ' (filled in on the input sheet)' : ' from the client');
   if(id==='insDocsCheckedT') line.note = 'Documents checklist submitted' + (r.docsVerify && r.docsVerify.submittedAt ? ' ' + fmtDate(r.docsVerify.submittedAt) : '');
   /* KYC as the investment route records it: the status on the client, and
      the task each answer calls for. */
@@ -32731,7 +32889,27 @@ async function insuranceAfterStep(r, id){
     line.note = (r.insMedicalType || 'Medical') + ' on ' + fmtDate(r.insMedicalDate) + (r.insMedicalCentre ? ' at ' + r.insMedicalCentre : '');
     await createClientDST(r, 'Coordinate Insurance Medical Checkup', days, line.note);
   }
-  if(id==='insMedicalDone') await completeClientDST(r.id, 'Coordinate Insurance Medical Checkup');
+  if(id==='insMedicalDone'){
+    await completeClientDST(r.id, 'Coordinate Insurance Medical Checkup');
+    line.note = (r.insMedicalStatus || 'Medical Complete') + ' on ' + fmtDate(r.insMedicalCompletedOn || today);
+  }
+  /* What the insurer decided after the medical (changes 10-12-2026). */
+  if(['insMedAccepted','insMedLoading','insMedRejected'].indexOf(id) >= 0) await completeClientDST(r.id, INS_ADDL_REQ_TASK);
+  if(id==='insMedAccepted'){ r.insuranceStatus = 'Accepted'; delete r.insLoadingPremium; delete r.insLoadingReason;
+    line.note = 'Accepted at the same premium' + (r.insMedDecisionOn ? ' on ' + fmtDate(r.insMedDecisionOn) : ''); }
+  if(id==='insMedLoading'){
+    line.note = 'Accepted with a loading of ' + insMoney(r.insLoadingPremium) + (r.insLoadingReason ? ' (' + r.insLoadingReason + ')' : '')
+      + '; revised total ' + insMoney(insTotalPremiumOf(r)) + '; to the client for consent';
+    await insEnsureConsentLink(r, 'loading');
+  }
+  if(id==='insMedAddlReq'){
+    line.note = noted.insMedAddlRemark || '';
+    await createClientDST(r, INS_ADDL_REQ_TASK, 2, 'Additional requirement from the insurer for ' + r.cmsName + ': ' + (noted.insMedAddlRemark || ''));
+  }
+  if(id==='insMedRejected'){ r.insuranceStatus = 'Rejected'; line.note = r.insRejectionReason || ''; }
+  if(id==='insLoadingApproved'){ r.insuranceStatus = 'Accepted';
+    line.note = 'Client consented to the loading ' + fmtDate(r.insLoadingConsentOn || today) + '; total premium ' + insMoney(insTotalPremiumOf(r)); }
+  if(id==='insLoadingNotApproved'){ r.insuranceStatus = 'Declined'; line.note = r.insRejectionReason || ''; }
   if(id==='insUwApproved') line.note = (r.insUwOutcome || '') + (r.insUwTerms ? ' — ' + r.insUwTerms : '');
   if(id==='insUwRejected'){ r.insuranceStatus = 'Rejected'; line.note = r.insRejectionReason || ''; }
   if(id==='insPolicyEntered'){
@@ -32776,11 +32954,13 @@ async function insuranceAfterStep(r, id){
       commencement: r.insCommencementDate || '', closed: r.insClosureReason || r.insuranceStatus || '', at: now}]);
     ['insPolicyNo','insCommencementDate','insFinalPremiumDate','insMaturityDate','insNextDueDate','insOriginalPolicyOn','insClientConfirmedOn',
      'insProposalNo','insProposalDate','insProposalUpdatedOn','insPremiumPaidOn','insPaymentRef','insMedicalDate','insMedicalCompletedOn',
-     'insUwDecisionOn','insUwOutcome','insUwTerms','insRejectionReason','insClosureReason','insCifRequestedAt','insFundValue','insFundValueOn']
+     'insUwDecisionOn','insUwOutcome','insUwTerms','insRejectionReason','insClosureReason','insCifRequestedAt','insFundValue','insFundValueOn',
+     'insMedicalStatus','insMedDecisionOn','insLoadingPremium','insLoadingReason','insLoadingConsentOn','insCifNotRequired','insConsent']
       .forEach(k=>{ delete r[k]; });
     r.insuranceStatus = 'Pending';
   }
   if(line.mailedTo) line.note = (line.note ? line.note + ' · ' : '') + 'emailed to ' + line.mailedTo;
+  insSetTotalPremium(r);
   r.insHistory = (r.insHistory || []).concat([line]);
   await save('clients');
 }
@@ -32993,15 +33173,17 @@ async function insRecordPaperCif(clientId){
 }
 const INS_STAGE_NOTE = {
   insurancePending: 'Intake: choose Life or General, then the company, then the type and the plan, and send the client the benefit illustration.',
-  insIllustration: 'Waiting for the client’s answer. Accepted goes on to the proposal form; otherwise send a revised illustration, as often as it takes.',
+  insIllustration: 'Waiting for the client’s consent. Given on the link that went with the illustration, it moves the case on by itself; given another way, record it with Illustration Accepted. Otherwise send a revised illustration, as often as it takes.',
   insProposal: 'Get the proposal form signed by the client and record it.',
-  insCif: 'Send the Client Information Form: KYC, address and financial proofs (ITR, bank statements), medical and family history, existing policies. The stage moves to Documents Verification by itself when the client submits it.',
+  insCif: 'The Client Information Form — basic details, then the part for this insurance (Life, Health or General). Open Input Sheet to fill it in here, Send to Client for their link (the stage moves to Documents Verification by itself when they submit it), or Not Required.',
   insDocsCheck: 'Work through the documents checklist above — including Health, Income and Existing Policy — against what is on file and the CIF, and submit it; then go on to the proposal form.',
   insProposalUpdate: 'Update the proposal with the verified CIF details.',
   insPremiumPayment: 'Collect the first premium. This closes the sale.',
   insDocsVerification: 'Pre-underwriting scrub: check the proposal’s medical answers against the CIF disclosures, the documents and any medical reports. Ask for anything missing, or follow up with the medical team.',
   insMedical: 'Does the carrier’s grid (age, sum assured, disclosures) call for a tele-medical or physical examination?',
-  insMedicalCheckup: 'Coordinate the checkup with the diagnostic centre or home visit, make sure the reports reach the insurer portal, then mark it completed.',
+  insMedicalCheckup: 'Coordinate the checkup with the diagnostic center or home visit, then mark it completed — the Medical Status has to be Medical Complete. Record anything still outstanding with Pending Medical Requirement.',
+  insMedicalOutcome: 'The insurer’s decision after the medical: accepted without loading (same premium), accepted with a loading (the client consents to the added premium), additional requirements (a task with the remark), or rejected.',
+  insLoadingConsent: 'The loading is with the client. Their consent on the link moves the case on by itself; otherwise record Approved or Not Approved.',
   insUnderwriting: 'With the underwriter. Record the outcome: Policy Approved goes on to the policy; loading, exclusion or a counter-offer goes to the client to approve and pay, then back here.',
   insUwClientApproval: 'The underwriter’s terms are with the client. Record their approval, or close the application if they decline.',
   insUwPayment: 'Collect the payment for the revised terms; confirming it sends the case back to the underwriter.',
@@ -33025,11 +33207,14 @@ function insurancePanelHtml(r, cur, editable){
       ${due ? `<span class="badge ${left <= 30 ? 'warn' : 'info'}">Next premium ${esc(fmtDate(due))}${left !== null ? ' · ' + (left < 0 ? Math.abs(left) + ' days overdue' : left + ' days') : ''}</span>` : ''}</div>
     <div class="small-note" style="margin:0 0 8px">${esc(INS_STAGE_NOTE[cur] || '')}</div>
     ${cif}
+    ${insConsentStatusHtml(r, cur)}
     ${insPlanLine(r) ? `<div style="margin:0 0 8px"><b>${esc(insPlanLine(r))}</b></div>` : ''}
     <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px 16px">
       ${row('Premium', r.insPremium ? insMoney(r.insPremium) + (r.insPremiumFrequency ? ' · ' + r.insPremiumFrequency : '') : '')}
       ${row('Sum assured', insMoney(r.insSumAssured))}
-      ${row('Riders', r.insRiders)}
+      ${row('Riders', insRidersLine(r))}
+      ${row('Loading', r.insLoadingPremium ? insMoney(r.insLoadingPremium) + (r.insLoadingReason ? ' · ' + r.insLoadingReason : '') : '')}
+      ${row('Total premium', insRiderPremiumOf(r) || Number(r.insLoadingPremium) ? insMoney(insTotalPremiumOf(r)) : '')}
       ${row('Illustrations sent', (r.insIllustrations || []).length ? String((r.insIllustrations || []).length) : '')}
       ${row('Proposal no.', r.insProposalNo)}
       ${row('Policy no.', r.insPolicyNo)}
@@ -39223,9 +39408,13 @@ function defaultConfig(){
       // The insurance journey's letters (Insurance Agency SOP). The renewal
       // reminder is also sent by the server, T-30 through the grace period.
       insIllustration: {subject:'Your insurance illustration — {Plan} ({Company})',
-        body:'Dear {ClientName},\n\nThank you for your time. As discussed, here is the benefit illustration for the plan we recommend:\n\nCategory: {Category}\nCompany: {Company}\nType: {Type}\nPlan: {Plan}\nSum assured: {SumAssured}\nPremium: {Premium} ({Frequency})\nPolicy term: {PolicyTerm}\nPremium paying term: {PayingTerm}\nRiders: {Riders}\n\nThe illustration from the insurer is attached. Do go through it, and tell us whether you would like to go ahead or would like anything changed.\n\n{Signature}'},
+        body:'Dear {ClientName},\n\nThank you for your time. As discussed, here is the benefit illustration for the plan we recommend:\n\nCategory: {Category}\nCompany: {Company}\nType: {Type}\nPlan: {Plan}\nSum assured: {SumAssured}\nPremium: {Premium} ({Frequency})\nPolicy term: {PolicyTerm}\nPremium paying term: {PayingTerm}\nRiders: {Riders}\nTotal premium: {TotalPremium}\n\nThe illustration from the insurer is attached. Do go through it, and tell us whether you would like to go ahead or would like anything changed.\n\n{Signature}'},
       insIllustrationRevised: {subject:'Your revised insurance illustration — {Plan} ({Company})',
-        body:'Dear {ClientName},\n\nThank you for your feedback ({Revision}). We have revised the plan:\n\nCompany: {Company}\nType: {Type}\nPlan: {Plan}\nSum assured: {SumAssured}\nPremium: {Premium} ({Frequency})\nPolicy term: {PolicyTerm}\nPremium paying term: {PayingTerm}\nRiders: {Riders}\n\nThe revised illustration is attached. Let us know if this works for you.\n\n{Signature}'},
+        body:'Dear {ClientName},\n\nThank you for your feedback ({Revision}). We have revised the plan:\n\nCompany: {Company}\nType: {Type}\nPlan: {Plan}\nSum assured: {SumAssured}\nPremium: {Premium} ({Frequency})\nPolicy term: {PolicyTerm}\nPremium paying term: {PayingTerm}\nRiders: {Riders}\nTotal premium: {TotalPremium}\n\nThe revised illustration is attached. Let us know if this works for you.\n\n{Signature}'},
+      /* A loading the insurer added after the medical, put to the client
+         for consent; {ConsentLink} is where they give it. */
+      insLoadingConsent: {subject:'Your consent is needed — revised premium for {Plan} ({Company})',
+        body:'Dear {ClientName},\n\n{Company} has accepted your proposal for {Plan} after the medical examination, with a loading on the premium.\n\nPremium: {Premium} ({Frequency})\nRiders: {Riders}\nLoading: {Loading}{LoadingReason}\nRevised total premium: {TotalPremium}\n\nPlease give your consent to the revised premium here:\n{ConsentLink}\n\n{Signature}'},
       insPolicyIssued: {subject:'Your policy {PolicyNo} has been issued — {Company}',
         body:'Dear {ClientName},\n\nWe are pleased to tell you that {Company} has issued your policy.\n\nPolicy number: {PolicyNo}\nPlan: {Plan}\nSum assured: {SumAssured}\nPremium: {Premium} ({Frequency})\nCommencement date: {Commencement}\nDate of last premium payment: {LastPaymentDate}\nMaturity date: {Maturity}\nNominee: {Nominee}\n\nThe original policy document will reach you shortly. Please check these details and confirm to us once you have received it.\n\n{Signature}'},
       insRenewalReminder: {subject:'Premium due on {DueDate} — policy {PolicyNo}',
@@ -41716,7 +41905,7 @@ async function liveRefresh(keys){
   /* A file kept under a key of its own (a ticket image, a review report's
      file) is not a store anybody has on screen: the record that lists it
      changes too, and that is what is read back. */
-  keys = keys.filter(k=>!/^(queryFile|reviewFile|importReport|importFailed|creativeFile)\./.test(k));
+  keys = keys.filter(k=>!/^(queryFile|reviewFile|importReport|importFailed|creativeFile|insCatalogueFile)\./.test(k));
   /* A store this list does not name is read back on its own if this tab holds
      it, and left alone if it does not — never by re-reading everything. */
   const known = keys.filter(k=>LIVE_KEY_TO_DB[k] || maIsRowsKey(k) || Object.prototype.hasOwnProperty.call(DB, k));
@@ -47380,7 +47569,7 @@ const CMS_STAGE_GROUPS = [
   ['Ready for RMS',  ['readyForRMS'],                                            'ok'],
   ['In RMS',         ['convertedToRMS'],                                         'ok'],
   ['Insurance',      ['insurancePending','insIllustration','insCif','insDocsCheck','insProposal','insProposalUpdate','insPremiumPayment',
-                      'insMedical','insMedicalCheckup','insDocsVerification','insUnderwriting','insUwClientApproval','insUwPayment',
+                      'insMedical','insMedicalCheckup','insMedicalOutcome','insLoadingConsent','insDocsVerification','insUnderwriting','insUwClientApproval','insUwPayment',
                       'insPolicyIssuance','insPolicyDelivery'], 'warn'],
   // Delivered and confirmed: the CMS journey is done, and the policy is worked from its insurance module.
   ['Policies Delivered', ['insCompleted'],                                      'ok'],
@@ -79637,6 +79826,7 @@ function renderPublicDocForm(token){
   if(!leadFullName && link.recordModule==='CMS'){ const c = recById(DB.clients, link.recordId); if(c) leadFullName = c.cmsName; }
   if(!leadFullName && link.recordModule==='RMS'){ const r = recById(DB.reviews, link.recordId); if(r) leadFullName = clientName(r.clientId); }
   if(link.type==='ALLOC'){ renderAllocationApprovalPage(link, existingSub); return; }
+  if(link.type==='INS_CONSENT'){ renderInsConsentPage(link, existingSub); return; }   // insurance-flow.js
   if(link.type==='BLUEPRINT'){ renderBlueprintApprovalPage(link, existingSub); return; }
   // The FQ assessment has a page of its own — one question to a screen — but
   // it is the same template, the same answers and the same submit underneath.
@@ -81829,6 +82019,7 @@ async function submitDocForm(token){
   DB.docSubmissions.push(sub);
   await save('docSubmissions');
   await autoAdvanceOnCifSubmission(link);
+  await insConsentSubmitted(link, answers);   // insurance-flow.js
   await openLeadsFromCtSubmission(link, answers, sub);
   renderDocResult(link, sub);
 }
@@ -92539,6 +92730,7 @@ const SETTINGS_CATEGORIES = [
     ['schememaster','MF Scheme Master','manageModuleSettings','tab','The schemes an allocation may name, and the fund houses they belong to.'],
     ['multiproduct','Multi Product Scheme Master','manageModuleSettings','tab','Products beyond mutual funds, and the fields each one asks for.'],
     ['commissionrates','Commission Rates','manageModuleSettings','tab','What each product pays, and from when.'],
+    ['inscatalogues','Insurance Product Catalogues','manageModuleSettings','tab','Each insurance product\u2019s catalogue, attached to the benefit illustration by default.'],
   ]},
   {id:'tasks', label:'Tasks & Meetings', icon:'\ud83d\uddd3\ufe0f', tabs:[
     ['cfg_dst','Service Tasks','manageWorkflows','tab','Task types, priorities and how long each has.'],
@@ -92637,6 +92829,7 @@ const SETTINGS_TAB_VIEWS = {
   export: ()=>renderSettingsExport(),
   fields: ()=>renderSettingsFields(), stages: ()=>renderSettingsStages(),
   taskbank: ()=>renderSettingsTaskBank(), forms: ()=>viewFormsLibrary(),
+  inscatalogues: ()=>renderSettingsInsCatalogues(),   // insurance-flow.js
   mailtemplates: ()=>renderSettingsMailTemplates(), iseq: ()=>renderSettingsIseq(),
   fqtest: ()=>renderSettingsFq(),
   sevenevents: ()=>renderSettingsSevenEvents(),
@@ -93567,10 +93760,13 @@ const MAIL_TEMPLATE_DEFS = [
    vars:['ClientName','Ref','ApprovedOn','FirmName']},
   {group:'Insurance', key:'insIllustration', label:'Insurance — benefit illustration',
    when:'Sent from Send Illustration to Client on the CMS insurance journey, with the insurer\u2019s illustration attached.',
-   vars:['ClientName','Category','Company','Type','Plan','SumAssured','Premium','Frequency','PolicyTerm','PayingTerm','Riders','RMName','FirmName']},
+   vars:['ClientName','Category','Company','Type','Plan','SumAssured','Premium','Frequency','PolicyTerm','PayingTerm','Riders','RiderPremium','TotalPremium','ConsentLink','RMName','FirmName']},
   {group:'Insurance', key:'insIllustrationRevised', label:'Insurance — revised illustration',
    when:'Sent when the client asks for changes and a revised illustration goes out.',
-   vars:['ClientName','Revision','Company','Type','Plan','SumAssured','Premium','Frequency','PolicyTerm','PayingTerm','Riders','RMName','FirmName']},
+   vars:['ClientName','Revision','Company','Type','Plan','SumAssured','Premium','Frequency','PolicyTerm','PayingTerm','Riders','RiderPremium','TotalPremium','ConsentLink','RMName','FirmName']},
+  {group:'Insurance', key:'insLoadingConsent', label:'Insurance — loading, client consent',
+   when:'Sent from Accepted — With Loading after the medical, with the link the client gives their consent on.',
+   vars:['ClientName','Company','Plan','Premium','Frequency','Riders','Loading','LoadingReason','TotalPremium','ConsentLink','RMName','FirmName']},
   {group:'Insurance', key:'insPolicyIssued', label:'Insurance — policy issued',
    when:'Sent from Policy Data Entry once the insurer has issued the policy.',
    vars:['ClientName','PolicyNo','Company','Plan','SumAssured','Premium','Frequency','Commencement','LastPaymentDate','Maturity','Nominee','RMName','FirmName']},
@@ -97627,6 +97823,7 @@ function sendableFormTypes(){
   const out = allFormTypes().filter(t=>{
     const m = formMeta(t) || {};
     if(m.legacy || m.retired) return false;       // kept for old answers, not offered
+    if(m.noSend) return false;                    // goes out with a letter, never by itself
     if(!formIsActive(t)) return false;            // turned off in Setup → Forms
     // A workbook sheet asks its questions on its own screens rather than
     // through a template, so a question count of nought is not emptiness.

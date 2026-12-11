@@ -62,6 +62,16 @@ suite({mail: true}, async t => {
           if(!el) throw new Error('no box for ' + k + ' on ' + a.id);
           el.value = v; el.dispatchEvent(new Event('change', {bubbles: true}));
         }
+        /* Riders are rows now: a rider from the dropdown, with its additional premium. */
+        for(const [name, prem] of (a.opts.riders || [])){
+          insRiderAdd();
+          const row = [...document.querySelectorAll('#insRiderRows .ins-rider-row')].pop();
+          const sel = row.querySelector('.ins-rider-name');
+          if([...sel.options].some(o => o.value === name)) sel.value = name;
+          else { sel.value = INS_RIDER_OTHER; row.querySelector('.ins-rider-other').value = name; }
+          row.querySelector('.ins-rider-prem').value = prem;
+          insRidersSync();
+        }
         const box = document.getElementById('f_insMail');
         if(box) box.checked = !!a.opts.mail;
         if(a.opts.attach) composeAttachments.push({filename: a.opts.attach, contentType: 'application/pdf', content: btoa('%PDF-1.4 illustration')});
@@ -97,8 +107,8 @@ suite({mail: true}, async t => {
     if(!miss.said || !/Life Plan Type/.test(miss.said[0]) || /General/.test(miss.said[0])) throw new Error(JSON.stringify(miss));
     await t.eval(() => closeModal());
     const r = await step('insIllustrationSentT', {insCategory: 'Life Insurance', insCompany: 'TATA', insLifeType: 'Term Insurance',
-      insPlanName: 'Sampoorna Raksha', insSumAssured: '10000000', insPremium: '25000', insPremiumFrequency: 'Yearly', insRiders: 'Accidental death'},
-      {mail: true, attach: 'illustration.pdf'});
+      insPlanName: 'Sampoorna Raksha', insSumAssured: '10000000', insPremium: '25000', insPremiumFrequency: 'Yearly'},
+      {mail: true, attach: 'illustration.pdf', riders: [['Accidental death', '1500']]});
     if(r.said) throw new Error(r.said.join(' | '));
     const m = await waitForMail(t, /Sampoorna Raksha/);
     if(r.stage !== 'insIllustration' || !m) throw new Error('stage ' + r.stage + ', mail ' + !!m);
@@ -167,8 +177,12 @@ suite({mail: true}, async t => {
     if(labels.yes !== 'Medical Required' || labels.no !== 'Medical not Required' || labels.fu !== 'Follow up with Medical Team') throw new Error(JSON.stringify(labels));
     const d = new Date(); d.setDate(d.getDate() + 3);
     const key = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-    const b = await step('insMedicalYes', {insMedicalType: 'Tele-medical', insMedicalDate: key});
-    const c = await step('insMedicalDone', {insMedicalReportsUploaded: 'Yes'});
+    const b = await step('insMedicalYes', {insMedicalType: 'Tele-medical', insMedicalDate: key, insMedicalCentre: 'ZZ Diagnostics'});
+    // Medical Completed now goes to the insurer's decision (insurance-medical-outcome covers it); back, and on without the medical.
+    const c0 = await step('insMedicalDone', {insMedicalStatus: 'Medical Complete'});
+    if(c0.stage !== 'insMedicalOutcome') throw new Error('Medical Completed went to ' + (c0.stage || JSON.stringify(c0.said)));
+    await step('insBackToMedicalCheckup'); await step('insBackToMedical');
+    const c = await step('insMedicalNo');
     const f = await step('insMedicalFollowUp', {insMedicalTeamNote: 'Chase the ECG report'});
     const task = await t.eval(() => !!insOpenTask(DB.clients.find(x => x.id === 'CMS-ZINW'), INS_MEDICAL_TEAM_TASK));
     const a = await step('insDocsVerified', {insScrubDisclosureOk: 'Yes', insScrubDocsOk: 'Yes'});
@@ -400,7 +414,7 @@ suite({mail: true}, async t => {
       DB.config.blueprints.CMS = keep;
       return out;
     });
-    if(r.terminal || r.states !== 16 || r.steps.indexOf('insCifSend') < 0) throw new Error(JSON.stringify(r));
+    if(r.terminal || r.states !== 18 || r.steps.indexOf('insCifSend') < 0) throw new Error(JSON.stringify(r));
     return r.label + ', ' + r.states + ' stages added';
   });
 
