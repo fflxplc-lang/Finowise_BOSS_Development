@@ -175,3 +175,45 @@ Moving storage to MySQL removes 1b, 1c and 1e. It does **not** by itself fix:
 - **Targets.** For example, p95 API < 300 ms, no event-loop stall > 200 ms,
   at 500 concurrent users.
 - **Go-ahead for step 4.1** (the reminder fix plus the lag monitor) first, ahead of MySQL.
+
+## 6. Step 4.1 done: the reminder tick and the freeze monitor (15-12-2026)
+
+To re-run: `node tests/perf/prod-scale-bench.js && node tests/perf/reminder-tick-bench.js`.
+The bench uses a 104 MB synthetic store with 60 people and a year of meetings, calls, tasks
+and DWT activities (about five of each per person today). It runs three ticks at 11:00 IST.
+
+| tick | before | after |
+|---|---:|---:|
+| first (sends the day's 471 reminders) | **32,947 ms** | **609 ms** |
+| steady state (every 30 s, all day) | **26,763–27,690 ms** | **158–175 ms** |
+
+Before the fix, a tick froze the server for about 28 s and ticks start every 30 s, so the
+server was frozen almost continuously. That is the 10–13 s freezes, and worse.
+
+**The fixes (server.js):**
+- **Each store is parsed once per tick and grouped by person** (`tickList` / `tickRows`).
+  - A group is reused only while the store's text is unchanged, so a save during a tick
+    is read afresh.
+  - Outside a tick, every helper reads exactly as before.
+- **The DJT letter is no longer rebuilt for people it was already sent to.** Before, it
+  was rebuilt for every person on every tick from 09:00 to midnight, then thrown away.
+- **Notifications raised together are written together** (`flushNotes`). Before, each
+  one parsed and rewrote the whole notifications list. Renewal letters reuse the parsed
+  communications list (`appendRows`), but only while nobody else has written it.
+
+**Same behaviour:** old and new code were run on the same store.
+- Notifications (306), reminder log (471), sent-ledger (426) and policy history were
+  identical.
+- Suites passed: reminders-server, djt-daily-email, insurance-workflow,
+  insurance-changes, and the six attendance, six DWT and two HR suites, plus notif-dst
+  and ria-attendance.
+
+**Freeze monitor.** `/api/load-stats` now carries `eventLoop`:
+- Event-loop delay p50 / p99 / max per minute, for the last 15 minutes.
+- The last 50 stalls of 1 s or more (`CRM_STALL_MS` changes the threshold), with what
+  was running.
+- When the last reminder tick ran and how long it took.
+- Server memory.
+
+Every stall is also written to the server log as `event loop stalled N ms`. These are
+numbers only; no data from the store is included.

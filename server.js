@@ -1747,13 +1747,45 @@ app.post('/api/admin/merge-branches', checkApiKey, requireApiAdmin, (req, res) =
   if (n) writeToDisk();
   res.set('Cache-Control', 'no-store').json({ ok: true, changed: n });
 });
+/* FREEZE MONITOR (15-12-2026).
+   Node answers everybody on one thread; while it is busy, every page, save
+   and sign-in waits. Nothing measured that, so a 10-second freeze left no
+   trace. Now: the event loop's delay is sampled all the time and summed up
+   each minute (the last hour is kept), and any stall of a second or more is
+   written to the log with what was running, and kept (the last 50). Read
+   it at /api/load-stats → eventLoop. Numbers only — no data from the store. */
+const { monitorEventLoopDelay } = require('perf_hooks');
+const loopHist = monitorEventLoopDelay({ resolution: 20 });
+loopHist.enable();
+const loopMinutes = [];   // { at, p50, p99, max } in ms, one per minute
+const loopStalls = [];    // { at, ms, during }
+const STALL_MS = Number(process.env.CRM_STALL_MS) || 1000;
+setInterval(() => {
+  const ms = (n) => +(n / 1e6).toFixed(1);
+  loopMinutes.push({ at: new Date().toISOString(), p50: ms(loopHist.percentile(50)), p99: ms(loopHist.percentile(99)), max: ms(loopHist.max) });
+  if (loopMinutes.length > 60) loopMinutes.shift();
+  loopHist.reset();
+}, 60000).unref();
+let loopExpected = Date.now() + 250;
+setInterval(() => {
+  const now = Date.now(), late = now - loopExpected;
+  loopExpected = now + 250;
+  if (late < STALL_MS) return;
+  const tickJustEnded = lastTick && now - Date.parse(lastTick.at) <= late + 250;
+  const during = reminderRunning || tickJustEnded ? 'reminder tick' : (writePending ? 'writing data.json' : '');
+  loopStalls.push({ at: new Date(now - late).toISOString(), ms: late, during });
+  if (loopStalls.length > 50) loopStalls.shift();
+  console.warn('event loop stalled ' + late + ' ms' + (during ? ' during ' + during : ''));
+}, 250).unref();
 app.get('/api/load-stats', (req, res) => {
   let bytes = 0; Object.keys(store).forEach((k) => { bytes += (store[k] || '').length; });
   const big = Object.keys(store).map((k) => [k.replace(/^assetRows\..*/, 'assetRows.*'), (store[k] || '').length])
     .reduce((m, [k, n]) => { m[k] = (m[k] || 0) + n; return m; }, {});
   res.set('Cache-Control', 'no-store').json({ storeMB: +(bytes / 1e6).toFixed(1), stores: Object.keys(store).length,
     largestMB: Object.entries(big).sort((a, b) => b[1] - a[1]).slice(0, 15).map(([k, n]) => [k, +(n / 1e6).toFixed(2)]),
-    loads: loadReports.slice().reverse() });
+    loads: loadReports.slice().reverse(),
+    eventLoop: { stallThresholdMs: STALL_MS, lastMinutes: loopMinutes.slice(-15).reverse(), stalls: loopStalls.slice().reverse(),
+      lastReminderTick: lastTick, rssMB: Math.round(process.memoryUsage().rss / 1e6) } });
 });
 
 /* AN ATTENDANCE ROW IS WRITTEN ONCE AND NOT EDITED.
@@ -7191,8 +7223,45 @@ function hrClosedWhy(date, cfg) {
   if (cfg.weeklyOff.indexOf(names[dowOf(date)]) >= 0) return 'It is a weekly off.';
   return '';
 }
+/* ---- ONE READ PER STORE PER REMINDER TICK (15-12-2026) ----
+   The tick ran every reminder for every person, and each of them parsed the
+   whole meetings, call, activity, attendance, task, review, business and
+   client stores again — the clients store once per client NAME shown. That is
+   people × store size every 30 seconds, all on the one thread that answers
+   everybody: 1.9 s of a frozen server at 53 MB and 60 people, measured, and
+   about the 10–13 s freezes the firm saw at 126 MB. Now, while a tick runs,
+   each store is parsed once and grouped by person, and the groups are kept
+   only as long as the store's text is unchanged (a save in the middle of a
+   tick is read afresh). Outside a tick everything reads exactly as before. */
+let tickMemo = null;
+function tickList(key) {
+  if (!tickMemo) return storeList(key);
+  const raw = store[key], c = tickMemo.get(key);
+  if (c && c.raw === raw) return c.val;
+  const val = storeList(key);
+  tickMemo.set(key, { raw, val });
+  return val;
+}
+/* The rows of a store whose keyOf(row) is `k`, in store order. */
+function tickRows(key, name, keyOf, k) {
+  if (!tickMemo) return storeList(key).filter((r) => r && keyOf(r) === k);
+  const id = key + '#' + name, raw = store[key], c = tickMemo.get(id);
+  let map = c && c.raw === raw ? c.val : null;
+  if (!map) {
+    map = new Map();
+    tickList(key).forEach((r) => {
+      if (!r) return;
+      const g = keyOf(r);
+      if (!map.has(g)) map.set(g, []);
+      map.get(g).push(r);
+    });
+    tickMemo.set(id, { raw, val: map });
+  }
+  return map.get(k) || [];
+}
+const tickById = (r) => r.id;
 function hrApprovedLeave(userId, date) {
-  return storeList('hrLeave').find((l) => l && l.userId === userId && l.status === 'Approved'
+  return tickRows('hrLeave', 'user', (r) => r.userId, userId).find((l) => l && l.userId === userId && l.status === 'Approved'
     && String(l.from || '') <= date && date <= String(l.to || l.from || '')) || null;
 }
 function hrLeaveIsHalf(leave, cfg) {
@@ -7202,14 +7271,15 @@ function hrLeaveIsHalf(leave, cfg) {
   return !!(t && typeof t === 'object' && t.unit === 'half');
 }
 function hrDayRecord(userId, date) {
-  return storeList('hrAttendance').find((r) => r && r.userId === userId && r.date === date) || null;
+  return tickRows('hrAttendance', 'userDate', (r) => r.userId + '\u0000' + r.date, userId + '\u0000' + date)
+    .find((r) => r && r.userId === userId && r.date === date) || null;
 }
 function hrOpen(rec) { return rec && Array.isArray(rec.sessions) ? rec.sessions.find((s) => s && s.in && !s.out) || null : null; }
 function hrEverIn(rec) { return !!(rec && Array.isArray(rec.sessions) && rec.sessions.some((s) => s && s.in)); }
 
 /* Everybody who keeps attendance: the active team. */
 function activeMembers() {
-  return storeList('team').filter((t) => t && t.id && !t.deletedAt
+  return tickList('team').filter((t) => t && t.id && !t.deletedAt
     && !/inactive|left|disabled|deactivated/i.test(String(t.status || 'Active')));
 }
 function memberEmail(m) {
@@ -7279,14 +7349,36 @@ async function pushTo(memberId, payload) {
 }
 /* A BOSS notification: the bell, the toast, and a desktop notification in
    any tab the person has open. */
-function notifyInApp(memberId, n) {
-  const list = storeList('notifications');
-  const row = Object.assign({ id: 'NTF-' + crypto.randomBytes(6).toString('hex'), at: new Date().toISOString(),
-    userId: memberId, view: '', arg: '', by: 'server' }, n);
-  list.push(row);
-  store.notifications = JSON.stringify(list);
+/* Rows added to a store by the server, with the store's parsed copy kept for the next
+   append while a tick runs — but only while nobody else has written that store since
+   (the text is compared), so a save made in between is never lost (15-12-2026). */
+const appendCache = new Map();
+function appendRows(key, rows) {
+  const c = appendCache.get(key);
+  const list = c && c.raw === store[key] ? c.list : storeList(key);
+  rows.forEach((r) => list.push(r));
+  const raw = JSON.stringify(list);
+  store[key] = raw;
+  if (tickMemo) appendCache.set(key, { raw, list }); else appendCache.delete(key);
+}
+/* Notifications raised together go into the store together: each one used to
+   parse and rewrite the whole notifications list, 600 times in the 18:00 tick
+   (15-12-2026). They are written at the next turn of the event loop, and at
+   the end of every reminder tick. */
+let pendingNotes = [], notesQueued = false;
+function flushNotes() {
+  notesQueued = false;
+  if (!pendingNotes.length) return;
+  const rows = pendingNotes; pendingNotes = [];
+  appendRows('notifications', rows);
   writeToDisk();
   publishChange(['notifications'], 'server');
+}
+function notifyInApp(memberId, n) {
+  const row = Object.assign({ id: 'NTF-' + crypto.randomBytes(6).toString('hex'), at: new Date().toISOString(),
+    userId: memberId, view: '', arg: '', by: 'server' }, n);
+  pendingNotes.push(row);
+  if (!notesQueued) { notesQueued = true; setImmediate(flushNotes); }
   return row;
 }
 function mailTo(address, subject, body) {
@@ -7391,12 +7483,12 @@ function activityOccursOn(a, day, startsMonday) {
   if (rec === 'monthly') return new Date(day + 'T12:00:00Z').getUTCDate() === new Date(a.date + 'T12:00:00Z').getUTCDate();
   return day === a.date;
 }
-function nameOfClient(id) { const c = storeList('clients').find((x) => x && x.id === id); return c ? (c.cmsName || '') : ''; }
-function nameOfLead(id) { const l = storeList('leads').find((x) => x && x.id === id); return l ? ((l.firstName || '') + ' ' + (l.lastName || '')).trim() : ''; }
+function nameOfClient(id) { const c = tickRows('clients', 'id', tickById, id)[0]; return c ? (c.cmsName || '') : ''; }
+function nameOfLead(id) { const l = tickRows('leads', 'id', tickById, id)[0]; return l ? ((l.firstName || '') + ' ' + (l.lastName || '')).trim() : ''; }
 /* Everything on somebody's day that has a start time, as the planner shows it. */
 function scheduledToday(memberId, date, startsMonday) {
   const out = [];
-  storeList('meetings').forEach((m) => {
+  tickRows('meetings', 'owner', (m) => m.assignTo || m.createdBy, memberId).forEach((m) => {
     if (!m || m.deletedAt || (m.assignTo || m.createdBy) !== memberId || m.scheduledDate !== date) return;
     if (/completed|cancelled|not required/i.test(m.status || '')) return;
     const start = clockMins(m.scheduledTime);
@@ -7404,7 +7496,7 @@ function scheduledToday(memberId, date, startsMonday) {
     out.push({ kind: 'meeting', id: m.id, title: m.subject || m.meetingType || 'Meeting', start,
       who: m.clientId ? nameOfClient(m.clientId) : (m.withName || ''), link: m.meetingLink || '', where: m.location || '' });
   });
-  storeList('callEntries').forEach((c) => {
+  tickRows('callEntries', 'owner', (c) => c.loggedBy || c.createdBy, memberId).forEach((c) => {
     if (!c || c.deletedAt || (c.loggedBy || c.createdBy) !== memberId || c.callDate !== date) return;
     if (/completed|cancelled/i.test(c.status || '')) return;
     const start = clockMins(c.startTime);
@@ -7412,7 +7504,7 @@ function scheduledToday(memberId, date, startsMonday) {
     out.push({ kind: 'call', id: c.id, title: c.subject || ((c.callCategory || 'Call') + (c.callType ? ' (' + c.callType + ')' : '')), start,
       who: c.clientId ? nameOfClient(c.clientId) : (c.leadId ? nameOfLead(c.leadId) : ''), link: '', where: '' });
   });
-  storeList('workActivities').forEach((a) => {
+  tickRows('workActivities', 'owner', (a) => a.userId, memberId).forEach((a) => {
     if (!a || a.deletedAt || a.userId !== memberId || !activityOccursOn(a, date, startsMonday)) return;
     if (a.status === 'Cancelled') return;
     if (activityDoneOn(a, date)) return;
@@ -7517,12 +7609,11 @@ async function insuranceRenewalReminders(now) {
   /* The reminders come from the policies the Life, Health and General
      Insurance modules hold — one per policy in force — and never from the
      client record, so a client is not reminded twice for one premium. */
-  const clients = storeList('clients');
   const policies = storeList('insPolicies');
   let touched = false;
   for (const p of policies) {
     if (!p || p.deletedAt || p.status !== 'Active' || !/^\d{4}-\d{2}-\d{2}$/.test(String(p.insNextDueDate || ''))) continue;
-    const c = clients.find((x) => x && x.id === p.clientId && !x.deletedAt);
+    const c = tickRows('clients', 'id', tickById, p.clientId).find((x) => x && !x.deletedAt);
     if (!c) continue;
     const due = p.insNextDueDate, left = dayDiff(now.date, due);
     const step = insReminderStep(left);
@@ -7542,11 +7633,9 @@ async function insuranceRenewalReminders(now) {
     const when = left > 0 ? left + ' days before' : left === 0 ? 'on the due date' : -left + ' days into the grace period';
     reminderLog({ kind: 'insurance-renewal', channel: 'email', clientId: c.id, date: now.date, due, step, ok: r.ok, message: r.message });
     // On the client's Sent Mail tab and in its insurance history, like a letter sent from the page.
-    const comms = storeList('communications');
-    comms.push({ id: 'COM-' + crypto.randomBytes(6).toString('hex'), clientId: c.id, leadId: null, channel: 'Email', direction: 'Outbound',
+    appendRows('communications', [{ id: 'COM-' + crypto.randomBytes(6).toString('hex'), clientId: c.id, leadId: null, channel: 'Email', direction: 'Outbound',
       status: r.ok ? 'Sent' : r.held ? 'Held' : 'Not Sent', statusNote: r.message || '', subject, body, address,
-      at: new Date().toISOString(), by: 'server', module: 'CMS', recordId: c.id, label: 'Insurance Renewal Reminder (automatic)' });
-    store.communications = JSON.stringify(comms);
+      at: new Date().toISOString(), by: 'server', module: 'CMS', recordId: c.id, label: 'Insurance Renewal Reminder (automatic)' }]);
     p.history = (Array.isArray(p.history) ? p.history : []).concat([{ at: new Date().toISOString(), by: 'server', step: 'insRenewalAuto',
       label: 'Renewal reminder (' + when + ')', note: (r.ok ? 'Emailed to ' + address : 'Not sent: ' + (r.message || '')) + ' — premium due ' + fmtDay(due) }]);
     touched = true;
@@ -7574,34 +7663,33 @@ async function insuranceRenewalReminders(now) {
 const DJT_DAILY_AT = 9 * 60;
 function djtDayWork(memberId, date, startsMonday) {
   const out = [];
-  const clients = storeList('clients');
-  const clientOf = (id) => clients.find((c) => c && c.id === id) || null;
+  const clientOf = (id) => tickRows('clients', 'id', tickById, id)[0] || null;
   const who = (r) => (r.clientId ? nameOfClient(r.clientId) : (r.leadId ? nameOfLead(r.leadId) : (r.withName || '')));
-  storeList('tasks').forEach((t) => {
+  tickRows('tasks', 'assignTo', (t) => t.assignTo, memberId).forEach((t) => {
     if (!t || t.deletedAt || t.parentTaskId || t.assignTo !== memberId || t.dueDate !== date) return;
     const tt = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(t.taskTime || '')) ? t.taskTime : '';
     out.push({ src: 'DST', title: t.description || t.taskType || t.id, detail: [t.taskType, who(t)].filter(Boolean).join(' · '), time: tt,
       status: t.overallStatus || 'Not Started', done: t.overallStatus === 'Completed', cancelled: t.overallStatus === 'Cancelled' });
   });
-  storeList('meetings').forEach((m) => {
+  tickRows('meetings', 'owner', (m) => m.assignTo || m.createdBy, memberId).forEach((m) => {
     if (!m || m.deletedAt || (m.assignTo || m.createdBy) !== memberId || m.scheduledDate !== date) return;
     const at = clockMins(m.scheduledTime);
     out.push({ src: m.isArc ? 'ARC' : 'Meeting', title: m.subject || m.meetingType || 'Meeting', detail: [m.meetingType, who(m)].filter(Boolean).join(' · '),
       time: at === null ? '' : clockText(at), status: m.status || 'Scheduled', done: m.status === 'Completed', cancelled: m.status === 'Cancelled' });
   });
-  storeList('reviews').forEach((r) => {
+  tickRows('reviews', 'meetingDate', (r) => r.meetingDate, date).forEach((r) => {
     if (!r || r.deletedAt || r.meetingDate !== date) return;
     const c = clientOf(r.clientId);
     if (!c || c.rmName !== memberId) return;
     const closed = /^closed$/i.test(String(r.rmsStatus || ''));
     out.push({ src: 'RMS', title: r.reviewType || 'Portfolio Review', detail: c.cmsName || '', status: closed ? 'Completed' : 'Open', done: closed, cancelled: false });
   });
-  storeList('businessEntries').forEach((b) => {
+  tickRows('businessEntries', 'createdBy', (b) => b.createdBy, memberId).forEach((b) => {
     if (!b || b.deletedAt || b.createdBy !== memberId || String(b.createdAt || '').slice(0, 10) !== date) return;
     out.push({ src: 'DBT', title: (b.productCategory || 'Business') + (b.amount ? ' — ' + inr(b.amount) : ''), detail: [b.transactionType, who(b)].filter(Boolean).join(' · '),
       status: b.status || 'Not Started', done: b.status === 'Completed', cancelled: false });
   });
-  storeList('workActivities').forEach((a) => {
+  tickRows('workActivities', 'owner', (a) => a.userId, memberId).forEach((a) => {
     if (!a || a.deletedAt || a.userId !== memberId || !activityOccursOn(a, date, startsMonday)) return;
     const at = clockMins(a.plannedStart);
     const done = activityDoneOn(a, date);
@@ -7613,7 +7701,7 @@ function djtDayWork(memberId, date, startsMonday) {
 function djtDailyLetter(m, today, startsMonday) {
   const yday = addDays(today, -1);
   const was = djtDayWork(m.id, yday, startsMonday), now = djtDayWork(m.id, today, startsMonday);
-  const entry = storeList('djtEntries').find((e) => e && e.userId === m.id && e.date === yday) || {};
+  const entry = tickRows('djtEntries', 'user', (e) => e.userId, m.id).find((e) => e && e.userId === m.id && e.date === yday) || {};
   if (!was.length && !now.length && !entry.learning && !entry.breakdown && !entry.breakthrough) return null;
   const line = (w) => '  ' + (w.done ? '✓' : w.cancelled ? '✗' : '•') + ' ' + (w.time ? w.time + ' ' : '') + '[' + w.src + '] ' + w.title
     + (w.detail ? ' — ' + w.detail : '') + (w.done || w.cancelled ? '' : ' (' + w.status + ')');
@@ -7641,6 +7729,9 @@ async function djtDailyEmails(now) {
   const held = cfg.mailOutflow === false ? 'Email outflow is switched off' : '';
   const startsMonday = ((cfg.general || {}).weekStartsOn) !== 'Sunday';
   for (const m of activeMembers()) {
+    /* Already sent today: the letter is not worked out again. It used to be, for every person on
+       every tick from 09:00 to midnight, only to be thrown away at the claim below (15-12-2026). */
+    if (reminders.sent['djt-daily:' + m.id + ':' + now.date]) continue;
     const letter = djtDailyLetter(m, now.date, startsMonday);
     if (!letter) continue;
     if (!claim('djt-daily:' + m.id + ':' + now.date, now.date)) continue;
@@ -7653,9 +7744,12 @@ async function djtDailyEmails(now) {
 }
 
 let reminderRunning = false;
+let lastTick = null;   // when the last tick ran and how long it took, for /api/load-stats
 async function reminderTick(at) {
   if (reminderRunning) return;           // one tick at a time: a slow mail server must not overlap the next
   reminderRunning = true;
+  tickMemo = new Map();
+  const t0 = Date.now();
   try {
     const now = bizNow(at);
     await attendanceReminders(now);
@@ -7663,7 +7757,13 @@ async function reminderTick(at) {
     await insuranceRenewalReminders(now);
     await djtDailyEmails(now);
   } catch (e) { console.error('reminders:', e && e.message || e); }
-  finally { remindersWrite(); reminderRunning = false; }
+  finally {
+    flushNotes();
+    tickMemo = null;                     // nothing parsed is kept between ticks
+    appendCache.clear();
+    lastTick = { at: new Date().toISOString(), ms: Date.now() - t0 };
+    remindersWrite(); reminderRunning = false;
+  }
 }
 if (process.env.CRM_REMINDERS !== 'off' && process.env.CRM_REMINDERS !== 'manual') {
   setTimeout(() => reminderTick(), 5000);
