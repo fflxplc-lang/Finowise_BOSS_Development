@@ -507,6 +507,9 @@ function make(opts) {
     const v = viewer(user);
     return v.full || (!RULES[key] && key !== 'team' && key !== 'config' && key !== 'settings');
   }
-  return { viewer, filterRead, readStamp, guardWrite, mayDeleteStore, sees, opsOnly, RULES, memberOf };
+  /* One record, one person: would they be sent it? The same rule filterRead applies to a whole store
+     (used by the MySQL repository, db/repo.js, which narrows by SQL first and decides here). */
+  function seesRow(user, key, r) { const v = viewer(user); return sees(v, key, r, lookups()); }
+  return { viewer, filterRead, readStamp, guardWrite, mayDeleteStore, sees, seesRow, opsOnly, RULES, memberOf, CLIENT_MAPPED };
 }
 module.exports = { make };

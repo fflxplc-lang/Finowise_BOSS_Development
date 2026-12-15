@@ -102,6 +102,21 @@ const ENTITIES = {
   campaignTemplates: [], complianceItems: [],
 };
 
+/* The fields access.js reads an owner or a person from, as columns on the tables its rules cover
+   (migration 2). Columns a table already has are not added twice. */
+const OWNER_COLS = [['logged_by', 'loggedBy'], ['owner', 'owner'], ['imported_by', 'importedBy'], ['by_user', 'by'], ['sent_by', 'sentBy'],
+  ['assigned_by', 'assignedBy'], ['original_assignee', 'originalAssignee'], ['completed_by', 'completedBy'], ['record_module', 'recordModule'],
+  ['relationship_member', 'relationshipMember'], ['operations_member', 'operationsMember']];
+const OWNER_TABLES = ['leads', 'clients', 'reviews', 'tasks', 'queries', 'recommendations', 'meetings', 'callEntries', 'businessEntries',
+  'transactions', 'platformHoldings', 'platformSips', 'projects', 'communications', 'sdcResults', 'hrLearning', 'recordNotes', 'docSubmissions', 'docLinks'];
+/* The people a record names inside lists — kept in record_people. */
+function peopleOf(collection, r) {
+  if (!r || typeof r !== 'object') return [];
+  const out = new Set();
+  if (collection === 'tasks') (Array.isArray(r.assignHistory) ? r.assignHistory : []).forEach((h) => { if (h) [h.by, h.from, h.to].forEach((p) => p && typeof p === 'string' && out.add(p.slice(0, 191))); });
+  return Array.from(out);
+}
+
 /* Stores held as objects; each top-level entry is a row of object_entries. */
 const OBJECT_STORES = new Set(['config', 'settings', 'hrConfig', 'systemState']);
 
@@ -145,4 +160,4 @@ function entityTableSql(collection) {
     '\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci';
 }
 
-module.exports = { SAFE_BODY, genCol, COMMON, ENTITIES, OBJECT_STORES, FAMILY_RE, tableOf, columnsOf, entityTableSql, q, snake };
+module.exports = { OWNER_COLS, OWNER_TABLES, peopleOf, SAFE_BODY, genCol, COMMON, ENTITIES, OBJECT_STORES, FAMILY_RE, tableOf, columnsOf, entityTableSql, q, snake };

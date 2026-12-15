@@ -78,6 +78,10 @@ async function importStore(pool, key, text) {
       } else {
         await insertBatched(conn, 'INSERT INTO ' + S.q(c.table) + ' (seq, body) VALUES ', rows,
           (r) => ({ sql: '(?,?)', params: r, size: r[1].length + 32 }));
+        const people = [];
+        value.forEach((r, i) => S.peopleOf(key, r).forEach((p) => people.push([c.table, (i + 1) * SEQ_STEP, p])));
+        await insertBatched(conn, 'INSERT IGNORE INTO record_people (tbl, seq, person) VALUES ', people,
+          (p) => ({ sql: '(?,?,?)', params: p, size: p[2].length + 64 }));
       }
       records = rows.length;
     }
@@ -97,6 +101,7 @@ async function clearStore(conn, key) {
     else if (sk.table_name === 'list_rows' || sk.table_name === 'family_rows') await conn.query('DELETE FROM ' + sk.table_name + ' WHERE store_key = ?', [key]);
     else await conn.query('DELETE FROM ' + S.q(sk.table_name));
   }
+  if (S.ENTITIES[key]) await conn.query('DELETE FROM record_people WHERE tbl = ?', [S.tableOf(key)]);
   // A store keeps its table across runs; this also clears an entity table a crashed run left half-filled.
   if (S.ENTITIES[key]) await conn.query('DELETE FROM ' + S.q(S.tableOf(key)));
 }

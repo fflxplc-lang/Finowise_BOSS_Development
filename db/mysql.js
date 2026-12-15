@@ -41,7 +41,19 @@ function makePool(env, extra) {
 }
 
 /* Run fn(conn) inside one transaction: all of it lands, or none of it. */
+/* MySQL can still give up on a transaction that waited on another (deadlock, or a lock wait that ran
+   out of time). Nothing of it was written, so it is simply run again, a few times. */
+const RETRY = new Set(['ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT']);
 async function inTransaction(pool, fn) {
+  for (let attempt = 1; ; attempt++) {
+    try { return await inTransactionOnce(pool, fn); }
+    catch (e) {
+      if (!RETRY.has(e && e.code) || attempt >= 4) throw e;
+      await new Promise((r) => setTimeout(r, 5 * attempt + Math.floor(Math.random() * 10)));
+    }
+  }
+}
+async function inTransactionOnce(pool, fn) {
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();

@@ -81,6 +81,27 @@ const MIGRATIONS = [
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
     ].concat(Object.keys(S.ENTITIES).map(S.entityTableSql)),
   },
+  {
+    /* What the access rules (access.js RULES) read a record's owner from, as indexed columns on the
+       tables those rules cover; and record_people, the people a record names inside lists (a task's
+       reassignment history), which a column cannot hold. */
+    version: 2, name: 'owner columns and record_people',
+    sql: [
+      `CREATE TABLE IF NOT EXISTS record_people (
+        tbl VARCHAR(64) NOT NULL,
+        seq BIGINT NOT NULL,
+        person VARCHAR(191) NOT NULL,
+        PRIMARY KEY (tbl, person, seq),
+        KEY ix_row (tbl, seq)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
+    ].concat(...S.OWNER_TABLES.map((c) => {
+      const t = S.q(S.tableOf(c));
+      const add = S.OWNER_COLS.filter(([col]) => !S.columnsOf(c).some((x) => x.col === col));
+      // One ALTER per table: the table is rebuilt once, not once per column.
+      return add.length ? ['ALTER TABLE ' + t + ' ' + add.map(([col, field]) => 'ADD COLUMN ' + S.genCol(col, field)).join(', ') + ', ' +
+        add.map(([col]) => 'ADD KEY ' + S.q('ix_' + col) + ' (' + S.q(col) + ')').join(', ')] : [];
+    })),
+  },
 ];
 
 function checksum(m) { return crypto.createHash('sha256').update(m.sql.join('\n;\n')).digest('hex'); }
