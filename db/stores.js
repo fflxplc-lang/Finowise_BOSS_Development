@@ -66,12 +66,9 @@ async function insertBatched(conn, sqlHead, rows, rowSql) {
 /* Remove whatever MySQL holds for this store, wherever it was. */
 async function clearStore(conn, key) {
   const [[sk]] = await conn.query('SELECT kind, table_name FROM store_keys WHERE store_key = ?', [key]);
-  if (sk) {
-    if (sk.kind === 'blob') await conn.query('DELETE FROM blobs WHERE store_key = ?', [key]);
-    else if (sk.kind === 'object') await conn.query('DELETE FROM object_entries WHERE store_key = ?', [key]);
-    else if (isGeneric(sk.table_name)) await conn.query('DELETE FROM ' + sk.table_name + ' WHERE store_key = ?', [key]);
-    else await conn.query('DELETE FROM ' + S.q(sk.table_name));
-  }
+  if (sk && sk.kind === 'list' && !isGeneric(sk.table_name)) await conn.query('DELETE FROM ' + S.q(sk.table_name));
+  // The shared tables are cleared whatever store_keys says, so nothing left behind can stand in the way.
+  for (const t of ['blobs', 'object_entries', 'list_rows', 'family_rows']) await conn.query('DELETE FROM ' + t + ' WHERE store_key = ?', [key]);
   // A collection keeps its table whatever happened before; this also clears one a crashed run left half-filled.
   if (S.ENTITIES[key]) {
     await conn.query('DELETE FROM ' + S.q(S.tableOf(key)));
@@ -101,25 +98,28 @@ async function insertRows(conn, key, table, seqs, bodies, rows) {
 }
 
 /* Replace a store. Returns its meta. */
-async function writeWholeStore(conn, key, text, sh) {
+async function writeWholeStore(conn, key, text, sh, meta) {
   sh = sh || shape(key, text);
   await clearStore(conn, key);
-  let meta;
   if (sh.kind === 'blob') {
     await conn.query('INSERT INTO blobs (store_key, body) VALUES (?, ?)', [key, sh.text]);
-    meta = { kind: 'blob', table: 'blobs', count: 1 };
   } else if (sh.kind === 'object') {
     const rows = sh.entries.map((k, i) => [key, k, i, sh.bodies[i]]);
     await insertBatched(conn, 'INSERT INTO object_entries (store_key, entry_key, seq, body) VALUES ', rows,
       (e) => ({ sql: '(?,?,?,?)', params: e, size: e[3].length + e[1].length + 64 }));
-    meta = { kind: 'object', table: 'object_entries', entries: sh.entries.slice(), hashes: sh.bodies.map(hash), count: rows.length };
   } else {
-    const seqs = sh.bodies.map((_, i) => (i + 1) * SEQ_STEP);
-    await insertRows(conn, key, sh.table, seqs, sh.bodies, sh.rows);
-    meta = { kind: sh.kind, table: sh.table, seqs, hashes: sh.bodies.map(hash), ids: sh.rows.map(idOf), count: seqs.length };
+    await insertRows(conn, key, sh.table, wholeSeqs(sh.bodies.length), sh.bodies, sh.rows);
   }
   await setStoreKey(conn, key, sh.kind, sh.table, sh.canonical);
-  return meta;
+  return meta || wholeMeta(sh);
+}
+/* A store written whole gets the same sequence numbers every time, so its meta can be worked out
+   without writing it (db/diff-worker.js does, off the server's main thread). */
+const wholeSeqs = (n) => Array.from({ length: n }, (_, i) => (i + 1) * SEQ_STEP);
+function wholeMeta(sh) {
+  if (sh.kind === 'blob') return { kind: 'blob', table: 'blobs', count: 1 };
+  if (sh.kind === 'object') return { kind: 'object', table: 'object_entries', entries: sh.entries.slice(), hashes: sh.bodies.map(hash), count: sh.entries.length };
+  return { kind: sh.kind, table: sh.table, seqs: wholeSeqs(sh.bodies.length), hashes: sh.bodies.map(hash), ids: sh.rows.map(idOf), count: sh.bodies.length };
 }
 
 async function rebuild(pool, key) {
@@ -183,9 +183,10 @@ async function loadAll(pool) {
      { object: {set: [[entry, body]], removed: [entry]}, meta }
      { rows: {insert: [[seq, body, row]], update: [[seq, body, row]], remove: [seq]}, meta }
    and the meta the store will have once these are written. */
+const whole = (sh) => ({ whole: true, shape: sh, meta: wholeMeta(sh) });
 function diffStore(meta, key, text) {
   const sh = shape(key, text);
-  if (!meta || meta.kind !== sh.kind || meta.table !== sh.table) return { whole: true, shape: sh };
+  if (!meta || meta.kind !== sh.kind || meta.table !== sh.table) return whole(sh);
   if (sh.kind === 'blob') return { blob: sh.text, meta: { kind: 'blob', table: 'blobs', count: 1 }, shape: sh };
   if (sh.kind === 'object') {
     const newHashes = sh.bodies.map(hash);
@@ -195,7 +196,7 @@ function diffStore(meta, key, text) {
     if (!sameOrder) {
       const old = new Set(meta.entries), now = new Set(sh.entries);
       const removedOnly = sh.entries.every((e) => old.has(e)) && meta.entries.filter((e) => now.has(e)).every((e, i) => sh.entries[i] === e);
-      if (!removedOnly) return { whole: true, shape: sh };
+      if (!removedOnly) return whole(sh);
     }
     const oldIdx = new Map(meta.entries.map((e, i) => [e, i]));
     const set = [], removed = meta.entries.filter((e) => !sh.entries.includes(e));
@@ -229,7 +230,7 @@ function diffStore(meta, key, text) {
   for (let i = 0; i < match.length; i++) {
     if (match[i] < 0) continue;
     const s = meta.seqs[match[i]];
-    if (s <= prev) return { whole: true, shape: sh };              // reordered
+    if (s <= prev) return whole(sh);              // reordered
     seqs[i] = s; prev = s;
   }
   for (let i = 0; i < seqs.length;) {
@@ -238,7 +239,7 @@ function diffStore(meta, key, text) {
     const lo = i ? seqs[i - 1] : 0;
     const hi = j < seqs.length ? seqs[j] : lo + (j - i + 1) * SEQ_STEP;
     const step = Math.floor((hi - lo) / (j - i + 1));
-    if (step < 1) return { whole: true, shape: sh };               // no room between them
+    if (step < 1) return whole(sh);               // no room between them
     for (let k = i; k < j; k++) seqs[k] = lo + step * (k - i + 1);
     i = j;
   }
@@ -251,17 +252,25 @@ function diffStore(meta, key, text) {
   return { rows: { insert, update, remove }, meta: { kind: sh.kind, table: sh.table, seqs, hashes: newHashes, ids: newIds, count: seqs.length }, shape: sh };
 }
 
+/* A record-level write must touch exactly the rows it expects. If it does not, what this server last
+   wrote and what MySQL holds are out of step (which should not happen): the transaction is undone and
+   the caller rewrites the store whole, which is always right. */
+class OutOfStep extends Error {
+  constructor(key, want, got) { super(key + ': MySQL is out of step with this server (' + got + ' rows where ' + want + ' expected)'); this.code = 'OUT_OF_STEP'; this.storeKey = key; }
+}
+const expect = (n, key) => ([r]) => { if (r.affectedRows !== n) throw new OutOfStep(key, n, r.affectedRows); };
+
 /* Write one store's changes. Returns the number of records written. */
 async function applyDiff(conn, key, d) {
-  if (d.whole) return { meta: await writeWholeStore(conn, key, d.shape.text !== undefined ? d.shape.text : null, d.shape), whole: true };
+  if (d.whole) return { meta: await writeWholeStore(conn, key, d.shape.text !== undefined ? d.shape.text : null, d.shape, d.meta), whole: true };
   let n = 0;
   if (d.blob !== undefined) {
-    await conn.query('INSERT INTO blobs (store_key, body) VALUES (?, ?) ON DUPLICATE KEY UPDATE body = VALUES(body), row_version = row_version + 1', [key, d.blob]);
+    await conn.query('UPDATE blobs SET body = ?, row_version = row_version + 1 WHERE store_key = ?', [d.blob, key]).then(expect(1, key));
     n = 1;
   } else if (d.object) {
-    for (const k of d.object.removed) await conn.query('DELETE FROM object_entries WHERE store_key = ? AND entry_key = ?', [key, k]);
+    for (const k of d.object.removed) await conn.query('DELETE FROM object_entries WHERE store_key = ? AND entry_key = ?', [key, k]).then(expect(1, key));
     for (const [k, body, newPos] of d.object.set) {
-      if (newPos === null) await conn.query('UPDATE object_entries SET body = ?, row_version = row_version + 1 WHERE store_key = ? AND entry_key = ?', [body, key, k]);
+      if (newPos === null) await conn.query('UPDATE object_entries SET body = ?, row_version = row_version + 1 WHERE store_key = ? AND entry_key = ?', [body, key, k]).then(expect(1, key));
       else {
         const [[m]] = await conn.query('SELECT COALESCE(MAX(seq), -1) AS s FROM object_entries WHERE store_key = ?', [key]);
         await conn.query('INSERT INTO object_entries (store_key, entry_key, seq, body) VALUES (?,?,?,?)', [key, k, Number(m.s) + 1, body]);
@@ -275,11 +284,11 @@ async function applyDiff(conn, key, d) {
     const { insert, update, remove } = d.rows;
     for (let i = 0; i < remove.length; i += 1000) {
       const part = remove.slice(i, i + 1000).map((r) => r[0]);
-      await conn.query('DELETE FROM ' + T + ' WHERE seq IN (?)' + where, [part].concat(kp));
+      await conn.query('DELETE FROM ' + T + ' WHERE seq IN (?)' + where, [part].concat(kp)).then(expect(part.length, key));
       if (!gen) await conn.query('DELETE FROM record_people WHERE tbl = ? AND seq IN (?)', [t, part]);
     }
     for (const [seq, body, row] of update) {
-      await conn.query('UPDATE ' + T + ' SET body = ?, row_version = row_version + 1 WHERE seq = ?' + where, [body, seq].concat(kp));
+      await conn.query('UPDATE ' + T + ' SET body = ?, row_version = row_version + 1 WHERE seq = ?' + where, [body, seq].concat(kp)).then(expect(1, key));
       if (!gen) {
         await conn.query('DELETE FROM record_people WHERE tbl = ? AND seq = ?', [t, seq]);
         const ppl = S.peopleOf(key, row);
@@ -289,8 +298,8 @@ async function applyDiff(conn, key, d) {
     if (insert.length) await insertRows(conn, key, t, insert.map((r) => r[0]), insert.map((r) => r[1]), insert.map((r) => r[2]));
     n = insert.length + update.length + remove.length;
   }
-  await conn.query('UPDATE store_keys SET version = version + 1, canonical = ? WHERE store_key = ?', [d.shape.canonical, key]);
+  await conn.query('UPDATE store_keys SET version = version + 1, canonical = ? WHERE store_key = ? AND kind = ? AND table_name = ?', [d.shape.canonical, key, d.meta.kind, d.meta.table]).then(expect(1, key));
   return { meta: d.meta, records: n };
 }
 
-module.exports = { SEQ_STEP, hash, classify, shape, insertBatched, clearStore, writeWholeStore, rebuild, loadAll, diffStore, applyDiff, isGeneric };
+module.exports = { SEQ_STEP, hash, wholeMeta, classify, shape, insertBatched, clearStore, writeWholeStore, rebuild, loadAll, diffStore, applyDiff, isGeneric };

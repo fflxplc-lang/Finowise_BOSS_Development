@@ -207,7 +207,7 @@ if (STORAGE_MYSQL) {
     process.exit(1);
   }
   store = loaded.texts;
-  persister = require('./db/persist').makePersister({ pool: require('./db/mysql').makePool(process.env), store, meta: loaded.meta });
+  persister = require('./db/persist').makePersister({ pool: require('./db/mysql').makePool(process.env), store, meta: loaded.meta, inline: process.env.CRM_MYSQL_DIFF === 'inline' });
   console.log('Loaded ' + Object.keys(store).length + ' stores from MySQL in ' + (Date.now() - t0) + ' ms');
   /* A restart (every deploy) saves what is in hand first. */
   const stop = (sig) => {
