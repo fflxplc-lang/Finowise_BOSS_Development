@@ -51,6 +51,16 @@ print('plan: ' + ' | '.join('w%d %ds/%d' % (w, load[w], len(bins[w])) for w in r
       file=sys.stderr)
 SCHED
 
+
+# BOSS_STORAGE=mysql: each server keeps its data in a MySQL database of its own, made empty for each
+# suite (BOSS_MYSQL_USER / BOSS_MYSQL_PASSWORD may create and drop databases), instead of data.json.
+mysql_env(){
+  [ "${BOSS_STORAGE:-}" = mysql ] || return 0
+  local db="boss_t_$1"
+  MYSQL_PWD="${BOSS_MYSQL_PASSWORD:-}" mysql --user="${BOSS_MYSQL_USER:-root}" -e "DROP DATABASE IF EXISTS \`$db\`; CREATE DATABASE \`$db\` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci" || echo "WARN  could not make MySQL database $db"
+  echo "CRM_STORAGE=mysql CRM_MYSQL_DATABASE=$db CRM_MYSQL_USER=${BOSS_MYSQL_USER:-root} CRM_MYSQL_PASSWORD=${BOSS_MYSQL_PASSWORD:-}"
+}
+
 worker(){
   local w=$1
   local D="$WORK/w$w"
@@ -64,7 +74,8 @@ worker(){
     rm -rf "$D/store"; mkdir -p "$D/store"
     ( cd "$ROOT" && CRM_USERS_DB="$D/store/users.db" node scripts/user.js add test@finowise.test testpassword1 >/dev/null 2>&1
       cd "$ROOT" && CRM_USERS_DB="$D/store/users.db" node scripts/user.js role test@finowise.test admin >/dev/null 2>&1 )
-    ( cd "$ROOT" && PORT=$PORT \
+    local MENV; MENV=$(mysql_env "$PORT")
+    ( cd "$ROOT" && export $MENV >/dev/null && PORT=$PORT \
         CRM_DB_FILE="$D/store/data.json" \
         CRM_BUSINESS_TZ=UTC CRM_ATTENDANCE_ANY_DAY=1 CRM_REMINDERS=manual \
         CRM_CONNECTIONS_FILE="$D/store/connections.json" \

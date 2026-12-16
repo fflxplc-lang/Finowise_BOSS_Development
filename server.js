@@ -189,7 +189,36 @@ const COOKIE = 'finowise_session';
 // Load the whole store into memory once at boot; every request reads/writes this
 // object, and writeToDisk() persists it. Simple, and correct at this scale.
 let store = {};
-if (fs.existsSync(DB_FILE)) {
+/* WHERE THE DATA LIVES (16-12-2026). CRM_STORAGE=mysql: in MySQL (db/), loaded here as the server
+   starts and saved record by record as it changes (db/persist.js); data.json is neither read nor
+   written. Otherwise: data.json, as always. */
+const STORAGE_MYSQL = String(process.env.CRM_STORAGE || '').toLowerCase() === 'mysql';
+let persister = null;
+if (STORAGE_MYSQL) {
+  const t0 = Date.now();
+  let loaded;
+  try {
+    const out = require('child_process').execFileSync(process.execPath, [path.join(__dirname, 'db', 'load-sync.js')],
+      { env: process.env, maxBuffer: 4 * 1024 * 1024 * 1024, stdio: ['ignore', 'pipe', 'inherit'] });
+    loaded = JSON.parse(out.toString('utf8'));
+  } catch (e) {
+    // Never start on an empty store when the database is there but unreachable: stop, say why.
+    console.error('CRM_STORAGE=mysql but the stores could not be loaded from MySQL. Not starting. ' + (e && e.message || e));
+    process.exit(1);
+  }
+  store = loaded.texts;
+  persister = require('./db/persist').makePersister({ pool: require('./db/mysql').makePool(process.env), store, meta: loaded.meta });
+  console.log('Loaded ' + Object.keys(store).length + ' stores from MySQL in ' + (Date.now() - t0) + ' ms');
+  /* A restart (every deploy) saves what is in hand first. */
+  const stop = (sig) => {
+    persister.flushNow(60000).then((ok) => { if (!ok) console.error('mysql: stopping with ' + persister.pendingKeys().length + ' store(s) not saved'); process.exit(0); },
+      () => process.exit(1));
+    setTimeout(() => process.exit(1), 65000).unref();
+    console.log(sig + ': saving to MySQL before stopping');
+  };
+  process.once('SIGTERM', () => stop('SIGTERM'));
+  process.once('SIGINT', () => stop('SIGINT'));
+} else if (fs.existsSync(DB_FILE)) {
   try { store = JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); }
   catch (e) { console.error('Could not parse existing data.json — starting from an empty store. Original error:', e.message); }
 }
@@ -317,6 +346,7 @@ function forgetStaleFingerprints() {
 }
 function writeToDisk() {
   forgetStaleFingerprints();
+  if (persister) { persister.schedule(); return; }      // MySQL: only what changed, record by record
   if (writePending) { writeAgain = true; return; } // coalesce rapid back-to-back writes into one
   writePending = true;
   const tmpFile = DB_FILE + '.tmp';
@@ -2228,6 +2258,7 @@ const HISTORY_QUIET_FIELDS = new Set(['_mt', 'updatedAt', 'updatedBy']);
 function historyFile(d) { return path.join(HISTORY_DIR, (d || new Date()).toISOString().slice(0, 7) + '.jsonl'); }
 function historyCap(v) { const t = JSON.stringify(v === undefined ? null : v); return t && t.length > 20000 ? '[' + t.length + ' characters — too large to keep in the history]' : v; }
 function writeHistory(key, beforeText, afterValue, by, onlyIds, beforeParsed) {
+  if (persister) persister.noteWriter(key, by);
   try {
     if (HISTORY_SKIP.has(key) || HISTORY_SKIP_PREFIX.test(key)) return;
     const before = beforeParsed !== undefined ? beforeParsed : parseOr(beforeText === undefined ? 'null' : beforeText, null);
@@ -5454,6 +5485,7 @@ const buildStamp = currentBuild();
 app.get('/api/health', (req, res) => res.set('Cache-Control', 'no-store').json({
   ok: true, keys: Object.keys(store).length, version: storeVersion,
   build: currentBuild(), startedBuild: buildStamp, gate: BUILD_ID,
+  storage: persister ? persister.status() : { mode: 'json' },
 }));
 
 // Hands the browser the shared API key from the environment, so the secret
@@ -7930,6 +7962,6 @@ try { if (restoreDwtRemoved()) writeToDisk(); } catch (e) { console.error('Resto
 try { if (mergeBranches()) writeToDisk(); } catch (e) { console.error('Merging branch names failed:', e && e.message); }
 app.listen(PORT, HOST, () => {
   console.log(`BOSS server running on http://localhost:${PORT}`);
-  console.log(`Database file: ${DB_FILE}`);
+  console.log(persister ? 'Data: MySQL (' + require('./db/mysql').settings(process.env).database + ')' : `Database file: ${DB_FILE}`);
   console.log(API_KEY ? 'API key protection: ENABLED' : 'API key protection: DISABLED (set CRM_API_KEY env var before real deployment)');
 });

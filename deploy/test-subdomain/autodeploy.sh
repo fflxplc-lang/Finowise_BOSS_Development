@@ -50,6 +50,16 @@ log "deploying ${NEW:0:7} (was ${CUR:0:7})"
 mkdir -p $BACKUPS
 STAMP=$(date -u +%Y%m%d-%H%M%S)
 cp -a $HOME_DIR/data "$BACKUPS/$STAMP-before-${NEW:0:7}"
+# With the data in MySQL (CRM_STORAGE=mysql in app.env) the backup is a dump of the database too.
+# No backup, no deploy.
+if grep -q '^CRM_STORAGE=mysql' $HOME_DIR/app.env; then
+  MYDB=$(sed -n 's/^CRM_MYSQL_DATABASE=//p' $HOME_DIR/app.env)
+  if ! mysqldump --single-transaction --quick --no-tablespaces "$MYDB" | gzip > "$BACKUPS/$STAMP-before-${NEW:0:7}/mysql-$MYDB.sql.gz" \
+     || [ ! -s "$BACKUPS/$STAMP-before-${NEW:0:7}/mysql-$MYDB.sql.gz" ]; then
+    status "NOT DEPLOYED ${NEW:0:7} - the MySQL backup failed; ${CUR:0:7} still live"
+    exit 1
+  fi
+fi
 ls -1dt $BACKUPS/*/ 2>/dev/null | tail -n +21 | xargs -r rm -rf   # keep the last 20
 chown -R $U:$U $BACKUPS
 
@@ -59,6 +69,11 @@ if install_and_start "$NEW"; then
 else
   echo "$NEW" > $HOME_DIR/deploy-failed
   log "${NEW:0:7} failed; putting ${CUR:0:7} back"
+  # A build from before MySQL would start from the old data.json: never roll back to one while the data is in MySQL.
+  if grep -q '^CRM_STORAGE=mysql' $HOME_DIR/app.env && ! as_app git -C $APP cat-file -e "$CUR:db/load-sync.js" 2>/dev/null; then
+    status "CRITICAL: ${NEW:0:7} failed and ${CUR:0:7} cannot read MySQL - not rolled back"
+    exit 1
+  fi
   if install_and_start "$CUR"; then
     status "ROLLED BACK to ${CUR:0:7} - ${NEW:0:7} failed (see: journalctl -u finowise-test-deploy)"
   else
