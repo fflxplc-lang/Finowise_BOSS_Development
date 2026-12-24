@@ -128,7 +128,8 @@ suite(async t => {
     await t.step('5. "<client> ka KYC status kya hai": the client\'s KYC card, not the model', async () => {
       await fresh();
       const n = seen.length, a = await ask('Zzrqa Meenadevi ka KYC status kya hai');
-      if(!/\*\*Zzrqa Meenadevi\*\*/.test(a.content) || !/\*\*KYC status:\*\*/.test(a.content) || seen.length !== n) throw new Error(a.content.slice(0, 300));
+      /* one field asked for: that line only, from the record (24-12-2026) */
+      if(!/^\*\*Zzrqa Meenadevi — KYC status:\*\* /.test(a.content) || /\n|PAN|SIP|₹/.test(a.content) || seen.length !== n) throw new Error(a.content.slice(0, 300));
       return a.content.split('\n').filter(l => /KYC status/.test(l))[0];
     });
     await t.step('7. BOSS how-to answers from Setup\'s own names; a platform SOP keeps its route', async () => {

@@ -46,6 +46,14 @@ suite(async t => {
   const fresh = () => t.eval(async () => { aiCloseP(); navigate('dashboard'); ai.turns = []; aiClearDesk(); aiTogglePanel(); try { await aiRefreshStatus(true); } catch(e){} aiClearTurns(); });
   const ask = async (q) => { await t.eval(async (q) => { const el = document.getElementById('aiInput'); if(el){ el.disabled = false; el.value = q; } ai.draft = q; await aiSend(); }, q);
     return t.eval(() => { const x = ai.turns[ai.turns.length - 1] || {}; return {content: x.content || '', actions: (x.actions || []).map(a => a.label), sopDoc: x.sopDoc || null, inline: !!x.sopInline}; }); };
+  /* nomination has three branches (online / offline form / opt-out): the question stops at that fork first (24-12-2026) */
+  const viaFork = async (q, label) => {
+    await ask(q);
+    const items = await t.eval(() => (((ai.turns[ai.turns.length - 1] || {}).ui || {}).items || []).map(i => i.label));
+    if(items.join('|') !== '1. Add / change nominee — online|2. Add / change nominee — offline form|3. Opt out / delete nominee') throw new Error('no nomination fork: ' + JSON.stringify(items));
+    await t.eval(async (label) => { const ti = ai.turns.length - 1; const k = ai.turns[ti].ui.items.findIndex(i => i.label.includes(label)); await riaAct(ti, k); }, label);
+    return t.eval(() => { const x = ai.turns[ai.turns.length - 1] || {}; return {content: x.content || '', actions: (x.actions || []).map(a => a.label), sopDoc: x.sopDoc || null, inline: !!x.sopInline}; });
+  };
   const FILE = 'Nomination_SOP.pdf';
   const synthPdf = pages => t.eval((pages) => {
     const blocks = []; for(let i = 1; i <= pages; i++){ if(i > 1) blocks.push({t: 'pagebreak'}); blocks.push({t: 'band', text: 'ZZ Synthetic SOP — page ' + i}); }
@@ -59,7 +67,7 @@ suite(async t => {
     const reg = await t.eval(async () => (await riaSopLoad(true)).map(s => ({id: s.id, file: s.pdfFile, on: s.available, steps: s.steps.length, req: (s.requires || []).length, exc: (s.excludes || []).length, pages: s.pages})));
     if(reg.length !== N || N < 108 || reg.some(s => s.on) || !reg.some(s => s.file === 'Nomination_SOP.pdf') || reg.some(s => !(s.pages > 0))
       || !reg.find(s => s.id === 'huf-physical-kyc').req || !reg.find(s => s.id === 'individual-kyc-sop-change-of-address').exc) throw new Error(JSON.stringify(reg).slice(0, 400));
-    const r = await ask('nomination ka process kya hai');
+    const r = await viaFork('nomination ka process kya hai', 'offline form');
     if(r.sopDoc !== 'nomination-sop' || !/^\*\*📘 SOP: Nominee updation \/ addition \(CAMS nomination form\)\*\*/.test(r.content) || !/\n1\. Search "CAMS Nomination Form"/.test(r.content) || !/\n8\. Documents: self-attested PAN and Aadhaar/.test(r.content)
       || r.inline || BAD.test(r.content) || r.actions.some(l => BAD.test(l))) throw new Error(JSON.stringify(r).slice(0, 700));
     const staff = await t.eval(() => { const real = window.isAdmin; window.isAdmin = () => false; riaSopAnswer(riaSopById('nomination-sop')); window.isAdmin = real; return ai.turns[ai.turns.length - 1].content; });
@@ -84,7 +92,7 @@ suite(async t => {
   });
 
   await t.step('3. the deck inline under the steps: every page stacked on canvases, scrolling, read-only — and full view scrolls the same', async () => {
-    const r = await ask('nominee update kaise kare');
+    const r = await viaFork('nominee update kaise kare', 'offline form');
     if(!r.inline || r.sopDoc !== 'nomination-sop' || BAD.test(r.content) || r.actions.some(l => BAD.test(l)) || !/The SOP file itself is right below these steps/.test(r.content)) throw new Error('no inline guide: ' + JSON.stringify(r).slice(0, 500));
     for(let i = 0; i < 60; i++){ if(await t.eval(() => [...document.querySelectorAll('#aiTurns .ria-sopi canvas')].filter(c => c.width > 100).length >= 3)) break; await t.wait(200); }
     const v = await t.eval(async () => {

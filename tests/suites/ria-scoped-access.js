@@ -87,14 +87,14 @@ suite(async t => {
     const n = seen.length;
     await ask('aaradhya maurya ka date of birth kya hain');
     const a = await last();
-    if(!/^\*\*Aaradhya Maurya — Date of Birth:\*\* 15 Mar 2004/.test(a.text) || /not available|SOP/.test(a.text) || seen.length !== n) throw new Error(JSON.stringify({a, calls: seen.length - n}).slice(0, 500));
+    if(!/^\*\*Aaradhya Maurya — DOB:\*\* 15 Mar 2004/.test(a.text) || /not available|SOP/.test(a.text) || seen.length !== n) throw new Error(JSON.stringify({a, calls: seen.length - n}).slice(0, 500));
     return a.text.split('\n')[0].replace(/\*\*/g, '');
   });
 
   await t.step('3. as ZZ RM Mine: "aardhya maurya ka DOB kya hain?" (a letter short) → her, not every Maurya', async () => {
     await ask('aardhya maurya ka DOB kya hain?');
     const a = await last();
-    if(!/^\*\*Aaradhya Maurya — Date of Birth:\*\* 15 Mar 2004/.test(a.text) || /Vishal/.test(a.text) || a.ui) throw new Error(JSON.stringify(a).slice(0, 500));
+    if(!/^\*\*Aaradhya Maurya — DOB:\*\* 15 Mar 2004/.test(a.text) || /Vishal/.test(a.text) || a.ui) throw new Error(JSON.stringify(a).slice(0, 500));
     return a.text.split('\n')[0].replace(/\*\*/g, '');
   });
 
@@ -112,7 +112,7 @@ suite(async t => {
     const n = seen.length;
     await ask('ZZ Other Client ka DOB batao');
     const a = await last(), out = sent(n);
-    if(/01 Jan 1980|ABCPO3434O|9800003434/.test(a.text + out) || /\*\*ZZ Other Client — Date of Birth/.test(a.text) || /"id":"CMS-SC-O"/.test(out)) throw new Error(JSON.stringify({a, out: out.slice(0, 400)}));
+    if(/01 Jan 1980|ABCPO3434O|9800003434/.test(a.text + out) || /\*\*ZZ Other Client — (Date of Birth|DOB)/.test(a.text) || /"id":"CMS-SC-O"/.test(out)) throw new Error(JSON.stringify({a, out: out.slice(0, 400)}));
     return 'not found; nothing of it sent (' + (seen.length - n) + ' model calls)';
   });
 
@@ -123,7 +123,7 @@ suite(async t => {
     const a = await last();
     await ask('aaradhya maurya ka date of birth kya hain');
     const b = await last();
-    if(r.join() !== 'ZZ Other Client' || !/^\*\*ZZ Other Client — Date of Birth:\*\* 01 Jan 1980/.test(a.text) || /15 Mar 2004|Aaradhya Maurya — Date/.test(b.text)) throw new Error(JSON.stringify({r, a: a.text.slice(0, 200), b: b.text.slice(0, 200)}));
+    if(r.join() !== 'ZZ Other Client' || !/^\*\*ZZ Other Client — DOB:\*\* 01 Jan 1980/.test(a.text) || /15 Mar 2004|Aaradhya Maurya — Date/.test(b.text)) throw new Error(JSON.stringify({r, a: a.text.slice(0, 200), b: b.text.slice(0, 200)}));
     return 'sees ZZ Other Client only; Aaradhya not found';
   });
 
@@ -141,7 +141,7 @@ suite(async t => {
       window.CRM_PAGE_BUILD = real; ai.outdatedSaid = false;
       return {first, notes, bar, real: !!real};
     });
-    if(!r.real || r.notes !== 1 || !r.bar || !/BOSS was updated/.test(r.first[1] || '') || !/Aaradhya Maurya — Date of Birth/.test(r.first[2] || '')) throw new Error(JSON.stringify(r).slice(0, 600));
+    if(!r.real || r.notes !== 1 || !r.bar || !/BOSS was updated/.test(r.first[1] || '') || !/Aaradhya Maurya — DOB/.test(r.first[2] || '')) throw new Error(JSON.stringify(r).slice(0, 600));
     return 'one notice, the Upgrade! bar, and the answer after it';
   });
 

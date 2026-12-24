@@ -4965,11 +4965,11 @@ async function riaFund(names) {
 }
 async function riaFiiDii() {
   if (fiiDiiCache && Date.now() - fiiDiiCache.at < 3 * 3600 * 1000) return fiiDiiCache.v;
-  const r = await fetch(NSE_FIIDII_URL, { headers: { 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64)', Accept: 'application/json,text/plain,*/*', Referer: 'https://www.nseindia.com/' }, signal: AbortSignal.timeout(12000) });
-  let host = ''; try { host = new URL(r.url || NSE_FIIDII_URL).hostname; } catch (e) { host = ''; }
-  if (!NSE_HOSTS.test(host)) throw new Error('NSE redirected to an unexpected host');
+  /* NSE's API answers only a visitor holding its cookies: without the home-page visit first it says 401 / 403 (or sends
+     an HTML page), which is why "FII / DII: not available — NSE answered 401" was all the pulse ever showed (24-12-2026). */
+  const r = await nseGet(NSE_FIIDII_URL);
   if (!r.ok) throw new Error('NSE answered ' + r.status);
-  const j = await r.json();
+  let j; try { j = await r.json(); } catch (e) { throw new Error('NSE sent a page, not data'); }
   const rows = (Array.isArray(j) ? j : []).filter(x => x && x.category).slice(0, 6)
     .map(x => ({ category: String(x.category).slice(0, 20), date: String(x.date || '').slice(0, 20), buyValue: String(x.buyValue || ''), sellValue: String(x.sellValue || ''), netValue: String(x.netValue || '') }));
   if (!rows.length) throw new Error('NSE gave no FII / DII rows');
@@ -5081,15 +5081,26 @@ async function macroFetch(url, hosts, accept, cookie) {
   if (!hosts.test(host)) throw new Error('redirected to an unexpected host');
   return r;
 }
+/* One way into NSE for every NSE read (FII / DII, the index list). NSE hands its API out only to a visitor who has
+   opened the site once: on a 401 / 403, or an HTML page where JSON was asked for, take the cookies from the site's home
+   page and ask once more. The cookies are kept 10 minutes. Nothing about a client is ever sent. */
+let nseCookie = null;
+async function nseGet(url) {
+  const accept = 'application/json,text/plain,*/*';
+  const fresh = nseCookie && Date.now() - nseCookie.at < 10 * 60 * 1000 ? nseCookie.v : '';
+  let r = await macroFetch(url, NSE_HOSTS, accept, fresh);
+  const notJson = (x) => x.ok && !/json/i.test(x.headers.get('content-type') || '');
+  if (r.status === 401 || r.status === 403 || notJson(r)) {
+    const home = await macroFetch(new URL(url).origin + '/', NSE_HOSTS, 'text/html,*/*');
+    const ck = (typeof home.headers.getSetCookie === 'function' ? home.headers.getSetCookie() : []).map(x => String(x).split(';')[0]).filter(Boolean).join('; ');
+    if (ck) nseCookie = { at: Date.now(), v: ck };
+    r = await macroFetch(url, NSE_HOSTS, accept, ck || fresh);
+  }
+  return r;
+}
 async function nseNiftyValuation() {
   const c = macroAutoCache.nse; if (c && Date.now() - c.at < 3 * 3600 * 1000) return c.v;
-  let r = await macroFetch(NSE_INDICES_URL, NSE_HOSTS, 'application/json,text/plain,*/*');
-  if ((r.status === 401 || r.status === 403) && /nseindia\./.test(NSE_INDICES_URL)) {
-    // NSE hands its API out only to a visitor who has opened the site once: take its cookies from the home page and ask again
-    const home = await macroFetch('https://www.nseindia.com/', NSE_HOSTS, 'text/html,*/*');
-    const ck = (typeof home.headers.getSetCookie === 'function' ? home.headers.getSetCookie() : []).map(x => String(x).split(';')[0]).join('; ');
-    r = await macroFetch(NSE_INDICES_URL, NSE_HOSTS, 'application/json,text/plain,*/*', ck);
-  }
+  const r = await nseGet(NSE_INDICES_URL);
   if (!r.ok) throw new Error('NSE answered ' + r.status);
   const j = await r.json();
   const row = (Array.isArray(j && j.data) ? j.data : []).find(x => x && /^nifty\s*50$/i.test(String(x.index || x.indexSymbol || '').trim()));

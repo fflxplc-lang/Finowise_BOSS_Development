@@ -916,11 +916,10 @@ const timed = async (fn) => { const t0 = Date.now(); const r = await fn(); retur
           throw new Error(JSON.stringify(list));
         await click('#aiTurns .ria-sub', 'Priya Nair');
         const a = await lastBot();
-        const need = ['**Priya Nair — Date of Birth:** 02 Feb 1992 (Age: ' + ageOf('1992-02-02') + ' yrs) · **PAN:** ABCPN4444N', '**Client Personal & KYC Profile**',
-          '**Mobile no.:** 9811100003', '**Email ID:** priya.n@example.test', '**Branch:** Pune', '**KYC status:** KYC validated', '**Mandate status:** Mandate approved',
-          '**Nominee:** Ravi Nair (Spouse)', '**Address:** Pune, Maharashtra', '**Total AUM:**', '**Relationship manager:**'];
-        const missing = need.filter((x) => !a.text.includes(x));
-        if (missing.length || !a.text.startsWith(need[0]) || !a.actions.includes('Personal Profile & DOB / PAN') || !a.actions.includes('↗ Open Account') || seen.length !== n) throw new Error(JSON.stringify({ missing, text: a.text.slice(0, 400), calls: seen.length - n }));
+        /* jo maanga wahi do (24-12-2026): the two fields asked for and nothing else; the full card is one click away */
+        const need = ['**Priya Nair — DOB:** 02 Feb 1992 · **PAN:** ABCPN4444N'];
+        const missing = need.filter((x) => a.text !== x);
+        if (missing.length || /Client Personal & KYC Profile|AUM|Mobile|KYC/.test(a.text) || !a.actions.includes('👤 Full profile') || seen.length !== n) throw new Error(JSON.stringify({ missing, text: a.text.slice(0, 400), calls: seen.length - n }));
         return names.length + ' listed (' + names.map((x) => x.split(' · ')[0].replace(/^\d\. /, '')).join(', ') + '); picked Priya Nair → ' + need[0].replace(/\*\*/g, '');
       });
 
@@ -930,15 +929,15 @@ const timed = async (fn) => { const t0 = Date.now(); const r = await fn(); retur
         const second = list.ui.items[1].split(' · ')[0].replace(/^2\. /, '');
         await typeIn('2');
         const a = await lastBot();
-        if (!a.text.startsWith('**' + second + ' — Mobile:** 981110000') || !/\*\*Client Personal & KYC Profile\*\*/.test(a.text)) throw new Error(JSON.stringify({ second, text: a.text.slice(0, 300) }));
+        if (!/^\*\*[^*]+ — Mobile:\*\* 981110000\d$/.test(a.text) || !a.text.startsWith('**' + second + ' — Mobile:** 981110000') || /Client Personal & KYC Profile/.test(a.text)) throw new Error(JSON.stringify({ second, text: a.text.slice(0, 300) }));
         return '"2" → ' + a.text.split('\n')[0].replace(/\*\*/g, '');
       });
 
       await step('a unique client: "ZZ Ravi Kumar ka DOB aur PAN card no batao" → DOB and PAN at once', async () => {
         await typeIn('ZZ Ravi Kumar ka DOB aur PAN card no batao');
         const a = await lastBot();
-        const want = '**ZZ Ravi Kumar — Date of Birth:** 15 Mar 1960 (Age: ' + ageOf('1960-03-15') + ' yrs) · **PAN:** ABCPK1234Q';
-        if (!a.text.startsWith(want) || a.ui) throw new Error(a.text.slice(0, 300));
+        const want = '**ZZ Ravi Kumar — DOB:** 15 Mar 1960 · **PAN:** ABCPK1234Q';
+        if (a.text !== want || a.ui) throw new Error(a.text.slice(0, 300));
         return want.replace(/\*\*/g, '');
       });
 
@@ -1056,8 +1055,9 @@ const timed = async (fn) => { const t0 = Date.now(); const r = await fn(); retur
         await typeIn('Vishal Kumar Maurya');
         const a = await lastBot(); vCheck(a);
         await typeIn('Vishal Kumar Maurya ka date of birth batao');
-        const b = await lastBot(); vCheck(b);
-        if (!b.text.startsWith('**Vishal Kumar Maurya — Date of Birth:** 14 Aug 2001 (Age: ' + vAge + ' yrs)') || seen.length !== n) throw new Error(b.text.slice(0, 300));
+        const b = await lastBot();
+        /* one field asked for: the merged investor's DOB and nothing else (24-12-2026) */
+        if (b.text !== '**Vishal Kumar Maurya — DOB:** 14 Aug 2001' || seen.length !== n) throw new Error(b.text.slice(0, 300));
         return b.text.split('\n')[0].replace(/\*\*/g, '') + '; RM Shubham, KYC validated, mandate approved (E-Mandate), AUM ₹87,494';
       });
       await step('"Maurya ka DOB batao" with three Mauryas (one of them in three rows): each person once, by full name, with branch, PAN and DOB; clicking Vishal gives the merged profile', async () => {
@@ -1068,8 +1068,8 @@ const timed = async (fn) => { const t0 = Date.now(); const r = await fn(); retur
           || !items.some((x) => /^\d\. Vishal Kumar Maurya · Varanasi · 5014000001 · PAN: …852Z · Mob: …0001 · DOB 14 Aug 2001 · AUM /.test(x))
           || !items.some((x) => /Sunil Kumar Maurya · Lucknow/.test(x)) || !items.some((x) => /Anil Maurya · Delhi/.test(x)) || items.some((x) => /- ABCPM/.test(x))) throw new Error(JSON.stringify(list));
         await click('#aiTurns .ria-sub', 'Vishal Kumar Maurya');
-        const a = await lastBot(); vCheck(a);
-        if (!a.text.startsWith('**Vishal Kumar Maurya — Date of Birth:** 14 Aug 2001')) throw new Error(a.text.slice(0, 300));
+        const a = await lastBot();
+        if (a.text !== '**Vishal Kumar Maurya — DOB:** 14 Aug 2001') throw new Error(a.text.slice(0, 300));
         return items.map((x) => x.split(' · ')[0].replace(/^\d\. /, '')).join(', ') + ' → Vishal: DOB 14 Aug 2001, UCC 5014000001';
       });
       await step('"Varanasi branch ke clients ka date of birth wise data dikhao": the three-row investor once, with the DOB; the planner and Analytics count people, not rows', async () => {

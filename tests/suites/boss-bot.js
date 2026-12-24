@@ -172,12 +172,16 @@ suite(async t => {
   await t.step('a how-to question gets the SOP, and no records', async () => {
     const before = seen.length;
     await t.eval(async () => { aiCloseP(); navigate('dashboard'); ai.turns = []; aiTogglePanel(); await aiRefreshStatus(true);
-      document.getElementById('aiInput').value = 'Which documents are needed for transmission?'; await aiSend(); });
+      document.getElementById('aiInput').value = 'Which documents are needed for ARN registration?'; await aiSend(); });
     if(seen.length !== before + 1) throw new Error((seen.length - before) + ' model calls');
     const u = lastUser();
-    if(!u.includes('[nft-transmission]')) throw new Error('SOP not sent');
+    if(!u.includes('[arn-registration]')) throw new Error('SOP not sent');
     if(!u.includes('none read')) throw new Error('records were read for a how-to');
-    return 'SOP sent, no data';
+    /* a process with branches stops at its fork instead (24-12-2026): no model, no records */
+    const tr = await t.eval(async () => { document.getElementById('aiInput').value = 'Which documents are needed for transmission?'; await aiSend();
+      const x = ai.turns[ai.turns.length - 1]; return {n: ((x.ui || {}).items || []).length, c: x.content}; });
+    if(seen.length !== before + 1 || tr.n !== 2) throw new Error('transmission: ' + JSON.stringify(tr));
+    return 'SOP sent, no data; transmission → Demat / Non-Demat pills, no model';
   });
   await t.step('a fund question gets the recommended list, and no records', async () => {
     const before = seen.length;
@@ -198,7 +202,7 @@ suite(async t => {
   });
   await t.step('while it works it shows typing, then types the answer out', async () => {
     const r = await t.eval(async () => {
-      document.getElementById('aiInput').value = 'Which documents are needed for transmission?';
+      document.getElementById('aiInput').value = 'Which documents are needed for ARN registration?';
       const p = aiSend();
       const dots = !!document.querySelector('#aiTurns .ai-dots');
       let caret = false;
@@ -213,10 +217,13 @@ suite(async t => {
   });
   await t.step('a client named in the question is read without a plan', async () => {
     const before = seen.length;
-    await t.eval(async () => { document.getElementById('aiInput').value = 'What is the mandate status of Ramesh Kumar Bossbot?'; await aiSend(); });
+    await t.eval(async () => { document.getElementById('aiInput').value = 'What is pending on the mandate of Ramesh Kumar Bossbot?'; await aiSend(); });
     if(seen.length !== before + 1) throw new Error((seen.length - before) + ' model calls');
     if(!lastUser().includes('Pending Approval')) throw new Error('mandate status not in data');
-    return 'found by name';
+    /* one field asked for is answered from the record, that field only (24-12-2026) */
+    const f = await t.eval(async () => { document.getElementById('aiInput').value = 'What is the mandate status of Ramesh Kumar Bossbot?'; await aiSend(); return ai.turns[ai.turns.length - 1].content; });
+    if(seen.length !== before + 1 || !/^\*\*Ramesh Kumar Bossbot — Mandate:\*\* /.test(f) || /AUM|SIP|PAN/.test(f)) throw new Error('field: ' + f);
+    return 'found by name; "mandate status of …" alone → ' + f.replace(/\*\*/g, '');
   });
   t.section('taking you to the screen');
   await t.step('"show me X portfolio" opens that client on the Portfolio tab', async () => {

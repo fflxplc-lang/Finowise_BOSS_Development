@@ -109,12 +109,13 @@ suite(async t => {
       const routed = riaTotalAumIntent('What is the total firm AUM?');
       await riaTotalAumTurn();
       const turn = ai.turns.slice(was).pop() || {};
-      return {routed, text: turn.content || '', total: turn.aum && turn.aum.total, firm: money(turn.aum ? turn.aum.total : 0)};
+      return {routed, text: turn.content || '', explain: turn.explain || '', total: turn.aum && turn.aum.total, firm: money(turn.aum ? turn.aum.total : 0)};
     });
     if(!r.routed) throw new Error('the question was not routed to the total');
     if(Math.abs(r.total - dash) > 0.005) throw new Error('assistant ' + r.total + ' vs Dashboard ' + dash);
     if(r.text.indexOf('Total firm AUM: ' + r.firm) !== 0) throw new Error('answer begins: ' + r.text.slice(0, 80));
-    if(!/Data date:/.test(r.text) || !/Scope:/.test(r.text) || !/Notes:/.test(r.text)) throw new Error('date, scope or notes missing from the answer');
+    /* result first (24-12-2026): total, scope, source and date in the answer; how it was made up, and the notes, on "kaise nikala" */
+    if(!/Data date:/.test(r.text) || !/Scope:/.test(r.text) || /Made of:|Notes:/.test(r.text) || !/Made of:/.test(r.explain) || !/Notes:/.test(r.explain)) throw new Error('date, scope or notes in the wrong place: ' + JSON.stringify(r).slice(0, 600));
     if(/truncat|first 150/i.test(r.text)) throw new Error('the answer mentions a truncated table');
     if(chat.length) throw new Error(chat.length + ' call(s) went to the AI provider');
     return r.text.split('\n')[0] + ' — no provider call';

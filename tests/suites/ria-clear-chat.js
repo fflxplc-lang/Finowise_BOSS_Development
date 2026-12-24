@@ -371,7 +371,7 @@ suite(async t => {
     const n = seen.length;
     await ask('iska DOB batao');
     const a = await t.eval(() => String((ai.turns[ai.turns.length - 1] || {}).content || ''));
-    if(ac !== 'CMS-CC-A' || !/^\*\*ZZ Alpha Clientone — Date of Birth:\*\* 01 Jan 1980/.test(a) || seen.length !== n) throw new Error(JSON.stringify({ac, a: a.slice(0, 200), calls: seen.length - n}));
+    if(ac !== 'CMS-CC-A' || !/^\*\*ZZ Alpha Clientone — DOB:\*\* 01 Jan 1980/.test(a) || seen.length !== n) throw new Error(JSON.stringify({ac, a: a.slice(0, 200), calls: seen.length - n}));
     return 'activeClient CMS-CC-A; "iska DOB batao" → ' + a.split('\n')[0].replace(/\*\*/g, '');
   });
 
@@ -389,12 +389,13 @@ suite(async t => {
     await ask('ZZ Bravo Clienttwo ka AUM kya hai');
     const ac = await t.eval(() => ai.activeClient), d = lastData(n), out = sent(n);
     const shown = await t.eval(() => ai.turns.slice(-1)[0].content || '');
-    if(ac !== 'CMS-CC-B' || !(d.clients || []).some(c => c.id === 'CMS-CC-B') || (d.clients || []).some(c => c.id === 'CMS-CC-A') || /Total firm AUM|AUM in your scope/.test(shown)) throw new Error(JSON.stringify({ac, clients: (d.clients || []).map(c => c.id), shown: shown.slice(0, 200)}));
+    /* one field asked for: her AUM from the record, that line only (24-12-2026) — no model call, no firm total */
+    if(ac !== 'CMS-CC-B' || !/^\*\*ZZ Bravo Clienttwo — AUM:\*\* ₹/.test(shown) || seen.length !== n || /Total firm AUM|AUM in your scope|ZZ Alpha/.test(shown)) throw new Error(JSON.stringify({ac, clients: (d.clients || []).map(c => c.id), shown: shown.slice(0, 200)}));
     const n2 = seen.length;
     await ask('inka portfolio analysis do');
     const d2 = lastData(n2);
     if(((d2.clientPortfolioAnalysis || {}).client || {}).id !== 'CMS-CC-B') throw new Error('follow-up after the move: ' + JSON.stringify(d2.clientPortfolioAnalysis || null).slice(0, 300));
-    return 'activeClient CMS-CC-B; her dossier sent; "inka portfolio analysis do" → ZZ Bravo';
+    return 'activeClient CMS-CC-B; ' + shown.replace(/\*\*/g, '') + '; "inka portfolio analysis do" → ZZ Bravo';
   });
 
   await t.step('12d. Clear forgets the conversation’s client: "clients without mobile" reads the whole book; "iska portfolio analysis do" names nobody', async () => {

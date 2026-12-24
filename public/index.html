@@ -66643,6 +66643,9 @@ function aiSystemBrief(){
     house ? '\nTHE FIRM’S OWN NOTES AND SOPs\n'+house : '',
     '',
     'HOW TO ANSWER',
+    '  RESULT FIRST: open with the direct result — the figure, the answer, the checklist — in the first line. No background, no restating the question, no methodology paragraph and no closing summary unless the user asks for one ("kaise aaya", "kaise nikala", "how was this calculated", "why", "summary do"); then explain the method briefly.',
+    '  JO MAANGA WAHI DO: asked for one field of a client (DOB, PAN, mobile, AUM…), give that client\'s name and that field only — no AUM, SIP, KYC or other cards nobody asked for.',
+    '  A process with several branches (transmission, KYC, nomination, mandate, account opening, redemption / switch): ask which branch applies first, then give only that branch\'s steps and documents.',
     '  Answer in the language you were asked in — English or Hinglish. Be brief and concrete.',
     '  You are given only the records this user is permitted to see. Never invent a figure, a name, a date or a record.',
     '  If something needed is missing, say exactly what is missing and ask for it rather than filling the gap.',
@@ -67828,7 +67831,8 @@ async function riaTotalAumTurn(){
     ai.turns.push({role:'assistant', content: body.message || 'BOSS could not calculate AUM for your account, so nothing was estimated.'});
     return {};
   }
-  ai.turns.push({role:'assistant', content: riaAumText(body), aum: body});
+  const txt = riaAumText(body);
+  ai.turns.push({role:'assistant', content: txt.result, explain: txt.explain, aum: body});
   return {};
 }
 function riaAumText(b){
@@ -67843,8 +67847,10 @@ function riaAumText(b){
       + money(c.fromBossLedger) + ' from completed BOSS transactions (' + c.clientsUsingLedger + ' clients).',
     'Clients: ' + c.clientsInScope + ' in scope, ' + c.clientsWithAum + ' with AUM, ' + c.clientsWithoutAum + ' with none.',
   ];
-  if((b.notes || []).length) lines.push('', 'Notes:', ...b.notes.map(n=>'- ' + n));
-  return lines.join('\n');
+  /* result first: the total, its scope, source and date; how it was put together only on "kaise nikala" */
+  const how = lines.splice(4);
+  if((b.notes || []).length) how.push('', 'Notes:', ...b.notes.map(n=>'- ' + n));
+  return {result: lines.join('\n') + '\n\n_Ask "kaise nikala" for how this was calculated._', explain: '**How this AUM was calculated**\n' + how.join('\n')};
 }
 function aiLooksLikeReport(q){
   return /\breport\b|\bmis\b|\bexcel\b|\bxlsx\b|\bcsv\b|\bspreadsheet\b|\bbranch[- ]wise\b|\brm[- ]wise\b|\bdownload\b/i.test(q);
@@ -67887,6 +67893,14 @@ async function aiSend(){
   let out;
   try{
     const awaiting = !!(ai.flow && ai.flow.step==='await_value');
+    /* "kaise nikala / why / summary do" right after an answer that kept its method; a typed answer at an SOP fork; the name after "Which client?" for a form */
+    const explainQ = riaExplainIntent(q);
+    const treeTyped = explainQ ? null : riaTreeTyped(q);
+    const formTyped = explainQ || treeTyped ? null : riaFormTyped(q);
+    if(ai.flow && (ai.flow.step==='tree' || ai.flow.step==='form_client' || ai.flow.step==='form_lead') && !treeTyped && !formTyped) ai.flow = null;
+    if(explainQ || treeTyped || formTyped){
+      out = explainQ ? riaExplainAnswer(explainQ) : treeTyped ? (await riaTreeGo(ai.flow.id, treeTyped), {}) : formTyped;
+    } else {
     /* a question about the file just read stays on the file */
     const upQ = !awaiting && riaUpFollowUp(q);
     /* "What is DST?" — BOSS's own name for a module; a question that names a Dashboard card is read off that card */
@@ -67912,14 +67926,19 @@ async function aiSend(){
     const early = attQ ? riaAttAnswer(q) : vmQ ? await riaVmAnswer(vmQ) : glossQ ? (glossQ.howto ? riaHowToAnswer(glossQ.howto) : riaGlossaryAnswer(glossQ)) : dashQ ? riaDashAnswer(dashQ, q) : macroEarly || (resEarly ? await riaResRun(resEarly, q, true) : null);
     if(early){ out = early; }
     else {
-    let sopDoc = eng || upQ || diagC || awaiting || onboarding || q.length > 200 || !RIA_SOP_ASK.test(q) ? null : riaSopFor(q, await riaSopLoad());
+    /* "DBT create karna hai": Fresh or Existing, then the real form. "transmission documents": Demat or Non-Demat first, then the one checklist. */
+    const formQ = eng || upQ || diagC || awaiting || onboarding ? null : riaFormIntent(q);
+    const treeQ = eng || upQ || diagC || awaiting || onboarding || formQ ? null : riaTreeFor(q);
+    let sopDoc = eng || upQ || diagC || awaiting || onboarding || formQ || treeQ || q.length > 200 || !RIA_SOP_ASK.test(q) ? null : riaSopFor(q, await riaSopLoad());
     /* a guide whose PDF was added since the list was read (another tab, another admin): read the list again before answering */
     if(sopDoc && !sopDoc.available){ const alts = sopDoc.__alts; await riaSopLoad(true); sopDoc = riaSopById(sopDoc.id) || sopDoc; if(alts) sopDoc.__alts = alts; }
-    const nav = eng || upQ || diagC || sopDoc || awaiting || onboarding ? null : bossPageOpenIntent(q);
-    const desk = eng || nav || upQ || diagC || sopDoc ? null : await riaDeskHandle(q);
+    const nav = eng || upQ || diagC || sopDoc || awaiting || onboarding || formQ || treeQ ? null : bossPageOpenIntent(q);
+    const desk = eng || nav || upQ || diagC || sopDoc || formQ || treeQ ? null : await riaDeskHandle(q);
     /* stock / fund research by the engine (deep-dive, comparison, screener) — only once every existing route has passed */
-    const resQ = eng || nav || upQ || diagC || sopDoc || desk || awaiting || onboarding || resEarly ? null : await riaResIntent(q);
+    const resQ = eng || nav || upQ || diagC || sopDoc || desk || awaiting || onboarding || resEarly || formQ || treeQ ? null : await riaResIntent(q);
     out = eng ? await riaEngRun(eng, q)
+        : formQ ? riaFormAnswer(formQ)
+        : treeQ ? (await riaTreeGo(treeQ.id, treeQ.path), {})
         : upQ ? riaUpAnswer(q)
         : diagC ? riaDiagClientAnswer(diagC, q)
         : sopDoc ? riaSopAnswer(sopDoc)
@@ -67928,6 +67947,7 @@ async function aiSend(){
         : resQ ? await riaResRun(resQ, q)
         : riaTotalAumIntent(q) && !ai.forceClient ? await riaTotalAumTurn()
         : aiLooksLikeReport(q) ? await aiRunReport(q) : await bossRunChat(q);
+    }
     }
   }catch(e){ aiIgnoreStale(e); return; }
   if(conv !== (ai.conv || 0)) return;            // cleared meanwhile: the new conversation is not touched
@@ -68541,6 +68561,7 @@ const BOSS_ANSWER_RULES = `
 HOW RIA AI ANSWERS
   You are RIA AI: a senior wealth-management operations and planning expert (30+ years, CFP-level) for this firm.
   - For any question about the market, a chart or a technical read, apply the discipline of a Chartered Market Technician (CMT, the US charter): read the primary trend (200-day average, 52-week range), the secondary trend (50-day) and the short-term trend (20-day); ask for confirmation from independent signals (trend, momentum, volume, volatility) before leaning on one; treat a signal that the others contradict as unconfirmed; and always state the level at which the view is invalidated. Use only the indicators in <data>; never invent a pattern, count or divergence that is not computed there. Do not tell anyone you hold the charter.
+  - RESULT FIRST: the first line is the direct answer (the figure, the name, the checklist). Do not add background, a methodology paragraph or a closing summary unless the user asks "kaise aaya / kaise nikala / how was this calculated / why / summary do". Asked for one field, give that field only.
   - Answer from the <data> and the <sops> you are given. Quote figures exactly as they appear in <data>; never estimate one.
   - When <data> has clientPortfolioAnalysis, it is that one client's portfolio: open with "**📊 Portfolio Analysis: <name> (<id>)**", then total AUM and monthly SIP, branch and risk profile, the asset allocation (equity / debt / hybrid / gold / liquid, % and ₹), a table Scheme Name | Category | Folio | Current Value, and an advisory verdict for that client's risk profile (if not profiled, say risk profiling comes first). Speak of no other client.
   - Portfolio actions are only Hold, Reduce, Switch or Review. Never recommend "Buy" or "Sell" — not for an RMS client, an external or uploaded portfolio, a "kya buy / sell karu" question, nor a live-market read (give the read and how to stage money, without those words). Hold: a consistent quartile record that suits the client. Reduce: one holding above 25% of the portfolio, or mid / small cap for a client 55+ or with a goal within 3 years. Switch: Bottom quartile in 2 of the last 3 years, to the named top peer of the same section. Review: no scheme name or ISIN, too new, a mixed or weakening record, not in the sheet, or the policy and the sheet disagreeing.
@@ -72087,6 +72108,8 @@ async function riaRun(act, label){
   if(act && act.t==='onboard'){ riaPushUser(label); const ut = ai.turns[ai.turns.length - 1]; if(ut) ut.private = true; await riaOnboardAct(act); return riaDone(); }
   if(act.t==='menu'){ riaPushUser(label || 'Main Menu'); return riaShowMenu(); }
   if(act.t==='say') return riaAsk(act.text, label);
+  if(act.t==='tree'){ riaPushUser(label); await riaTreeGo(act.id, act.path || []); return riaDone(); }
+  if(act.t==='form'){ riaPushUser(label); await riaFormAct(act, label); return riaDone(); }
   if(act.t==='open'){ const o = bossOpen('cms ' + act.id + ' overview'); riaPushUser(label); riaPushBot(o ? {content:'Opened **' + o.label + '**.', opened:o} : {content:'That account is not one you can open.'}); return riaDone(); }
   if(act.t==='screen' && act.tab){ riaPushUser(label); try { navigate(act.view, act.tab); } catch(e){} riaPushBot({content: 'Opened **' + label.replace(/^↗\s*Open\s*/, '') + '**.'}); return riaDone(); }
   if(act.t==='screen'){ riaPushUser(label); bossOpenNow(label, {kind:'page', view: act.view}); return riaDone(); }
@@ -72095,7 +72118,7 @@ async function riaRun(act, label){
   if(act.t==='mode'){
     const topic = (ai.flow && ai.flow.topic) || act.topic || 'profile';
     if(act.by==='all'){ ai.flow = null; await riaAnswerGroup(topic, {by:'all'}); return riaDone(); }
-    ai.flow = {topic, step:'await_value', lookupBy: act.by};
+    ai.flow = {topic, step:'await_value', lookupBy: act.by, fields: (ai.flow && ai.flow.fields) || act.fields};
     const bot = {content:'Please enter **' + RIA_ASK_FOR[act.by] + '** to continue' + (act.by==='name' ? ' (a part of the name is enough).' : act.by==='pan' ? ' (the full PAN, or its last 4 characters).' : '.')};
     if(act.by==='branch') bot.ui = {kind:'list', items: riaBranchChips().map(b=>({label: b.label, act:{t:'value', value: b.value}}))};
     riaPushBot(bot);
@@ -75875,7 +75898,7 @@ const RIA_FOLLOW_PRONOUN = /\b(iska|iski|iske|inka|inki|inke|inhe|inko|unhe|unko
 /* Words about a client's own record. "Suggest", "fund", "analysis", "strategy" are about advice in general
    ("give me suggestion of bucket strategy"): without a pronoun they do not make a follow-up. */
 const RIA_CLIENT_ATTR = /\b(portfolio|holdings?|aum|sips?|kyc|nominee|pan|dob|date of birth|age|address|bank|details?|mandate|transactions?|mobile|email)\b/i;
-function riaSetActiveClient(c){ if(c && c.id){ ai.activeClient = c.id; ai.subject = 'client'; } }
+function riaSetActiveClient(c){ if(c && c.id){ ai.activeClient = c.id; ai.subject = 'client'; ai.lastPick = null; } }
 /* A stock / fund / market research question (02-12-2026): price, technicals, valuation, a comparison, the market. Such a
    question is about the security, not about a client — no client is pulled in unless one is named, or a pronoun / the
    words client / portfolio / holdings point at one. Firm process words (policy, SOP, steps …) keep the SOP route first. */
@@ -75929,6 +75952,465 @@ function bossBranchPortfolio(br){
   return {branch: br.label.replace(/ branch$/, ''), totalClients: rows.length, totalAum: Math.round(rows.reduce((n, r)=>n + r.aum, 0)), totalSip: Math.round(rows.reduce((n, r)=>n + r.sip, 0)),
     topClients: rows.slice(0, 10).map(r=>({id: r.c.id, name: clientDisplayName(r.c), aum: Math.round(r.aum)}))};
 }
+/* =====================================================================
+   RESULT FIRST, ASK AT THE FORK, JO MAANGA WAHI DO (24-12-2026)
+
+   Live testing on TEST found four habits to break:
+   - A one-field question ("Rohan ka DOB") came back with the whole
+     profile card: AUM, SIP, KYC, PAN and all. It is now the one line
+     asked for, name and field. The card comes only on "details / profile".
+   - "iska PAN do" right after a "which client?" list fell back to the
+     client before the list. A list now clears the client in hand, and a
+     pronoun with no single client asks "which client?" with pills.
+   - A multi-path SOP (transmission, KYC, nomination, mandate…) was dumped
+     whole. It now stops at each fork with a few pills (RIA_TREES) and ends
+     on the one checklist for the branch chosen.
+   - "DBT create karna hai" explained DBT. It now asks Fresh / Existing and
+     opens the real form, with the client filled in when one is named.
+   Answers lead with the result. The method, where an answer has one, is
+   kept on the turn (turn.explain) and shown only on "kaise nikala / how
+   was this calculated / why / summary do".
+   --------------------------------------------------------------------- */
+
+/* ---- 1. one field, nothing else ---- */
+const RIA_FIELD_EXTRA = [['kyc', /\b(kyc|kra)\b/i], ['mandate', /\bmandates?\b/i], ['aum', /\baum\b/i], ['sip', /\bsips?\b/i],
+  ['rm', /\b(rm|relationship manager)\b/i], ['branch', /\bbranch\b/i]];
+/* words that make it more than a lookup: an analysis, a report, a process, a change, a list */
+const RIA_FIELD_NOT = /\b(portfolio|analysis|analy[sz]e|report|pdf|excel|suggest\w*|recommend\w*|funds?|schemes?|rebalanc\w*|charts?|graph|summary|list|wise|history|transactions?|txns?|process|procedure|steps?|kaise|kese|how|why|kyun|documents?|docs|registration|register|update|updation|change|modify|correction|badal\w*|banao|create|open|kholo|form|clients|investors|customers|sabhi|saare|all|total|how many|compare|pending|expir\w*|due|signals?|hold|reduce|switch|strategy|plan|goals?)\b/i;
+const RIA_AGE_RE = /\b(age|umar|umra)\b/i, RIA_DOB_WORD_RE = /\b(dob|d\.o\.b|date of birth|birth ?day|birth ?date|janam|janm)\b/i;
+function riaSurgicalFields(q){
+  const t = String(q || '');
+  if(!t.trim() || RIA_PERSONAL_RE.test(t) || RIA_FIELD_NOT.test(t) || t.trim().split(/\s+/).length > 12) return null;
+  let f = riaAskedFields(t).concat(RIA_FIELD_EXTRA.filter(([, re])=>re.test(t)).map(([k])=>k));
+  /* "iski umar kitni hai": the age, not the date */
+  if(RIA_AGE_RE.test(t)){ f = f.filter(k=>k!=='dob' || RIA_DOB_WORD_RE.test(t)); f.push('age'); }
+  /* "Varanasi branch ka AUM" is a branch question, not a field of one client */
+  if(f.includes('branch') && typeof riaBranchInQuestion==='function' && riaBranchInQuestion(t)) return null;
+  return f.length ? [...new Set(f)] : null;
+}
+/* the CMS box each field is kept in: Setup › Field security decides who may see it */
+const RIA_FIELD_CMS = {dob:'dob', age:'dob', pan:'pan', mobile:'mobile', email:'email', address:'mailingStreet', bank:'bankName', iin:'canIinNo',
+  kyc:'kycStatus', mandate:'mandateStatus', nominee:'numberOfNominee', occupation:'profession'};
+function riaFieldHidden(k){
+  const key = RIA_FIELD_CMS[k];
+  if(!key || typeof cmsFieldsFlatAll!=='function' || typeof fieldVisible!=='function') return false;
+  const def = cmsFieldsFlatAll().find(f=>f.k===key);
+  return !!def && !fieldVisible('CMS', def);
+}
+function riaFieldValue(c, k){
+  const dob = riaDob(c), age = dob ? calcAge(dob) : null, nom = riaNomineeOf(c), rel = riaNomineeRelOf(c);
+  const v = {
+    dob: ['DOB', dob ? riaDate(dob) : 'not on file'], age: ['Age', age!==null ? age + ' yrs' : 'not on file (no DOB recorded)'],
+    pan: ['PAN', c.pan || 'not on file'], mobile: ['Mobile', c.mobile || 'not on file'], email: ['Email', c.email || 'not on file'],
+    address: ['Address', riaAddressOf(c) || 'not on file'],
+    nominee: ['Nominee', nom ? 'Registered — ' + nom + (rel ? ' (' + rel + ')' : '') : 'No nominee registered'],
+    iin: ['IIN / UCC', [c.canIinNo, c.uccNo].filter(Boolean).join(' / ') || 'not on file'],
+    anniversary: ['Anniversary', riaDate(c.anniversaryDate || c.anniversary) || 'not on file'],
+    occupation: ['Occupation', c.profession || c.occupation || 'not on file'],
+    bank: ['Bank', [c.bankName, (c.ifsc || c.ifscCode) ? 'IFSC ' + (c.ifsc || c.ifscCode) : '', c.accNo ? 'A/c ending ' + String(c.accNo).slice(-4) : ''].filter(Boolean).join(' · ') || 'not on file'],
+    risk: ['Risk profile', c.riskProfile || c.iseqCategory || 'not on file'],
+    kyc: ['KYC status', RIA_SEGMENTS.kyc.of(c)],
+    mandate: ['Mandate', RIA_SEGMENTS.mandate.of(c) + (c.mandateType ? ' (' + c.mandateType + ')' : '')],
+    aum: ['AUM', money(numVal(riaAum(c)))], sip: ['Monthly SIP', money(numVal(riaSip(c)))],
+    rm: ['RM', riaRmOf(c)[0] || 'Not assigned'], branch: ['Branch', c.branch || c.branchName || 'not on file']};
+  return v[k] || null;
+}
+/* "**Rohan Kulkarni — DOB:** 30 Aug 1987": the field asked for and nothing else. The turn is private —
+   never sent to a model with a later question — and carries no download. */
+function riaAnswerField(c, fields){
+  riaSetActiveClient(c);
+  const role = (typeof roleOf==='function' && roleOf(me())) || 'this role';
+  const parts = (fields || []).map(k=>{ const v = riaFieldValue(c, k); if(!v) return null;
+    return [v[0], riaFieldHidden(k) ? '_not shown — Setup › Field security hides ' + v[0] + ' from the ' + role + ' role_' : v[1]]; }).filter(Boolean);
+  if(!parts.length) return riaAnswerClient('personal', c, []);
+  const content = parts.map((p, i)=>i===0 ? '**' + clientDisplayName(c) + ' — ' + p[0] + ':** ' + p[1] : '**' + p[0] + ':** ' + p[1]).join(' · ');
+  riaPushBot({content, deskClient: c.id, fieldOnly: fields.slice(), private: true,
+    actions:[{label:'👤 Full profile', act:{t:'topic', topic:'personal', clientId: c.id}}, {label:'☰ Main Menu', act:{t:'menu'}}]});
+}
+
+/* ---- 2. a pronoun with no single client in hand: ask, never guess ---- */
+function riaAskWhichClient(q, fields){
+  const pend = (ai.lastPick || []).map(riaPersonById).filter(c=>c && bossCanSeeClient(c));
+  const scr = ai.context && ai.context.module==='CMS' && ai.context.recordId ? riaPersonById(ai.context.recordId) : null;
+  const list = pend.length ? pend : (scr && bossCanSeeClient(scr) ? [scr] : []);
+  const pending = {topic: fields ? 'field' : 'chat', fields: fields || [], pendingQuestion: fields ? null : q};
+  if(list.length){
+    riaAskWhich(list, '', pending, 'Which client? Pick one — “' + q + '” is answered for that client only:');
+    return {};
+  }
+  ai.flow = Object.assign({step:'await_value', lookupBy:'name'}, pending);
+  riaPushBot({content:'Which client? No single client is selected in this conversation, so nothing is shown yet. Type the client\'s name, or look them up another way:',
+    actions: RIA_MODES.slice(0, 4).map(([by, l])=>({label:'By ' + l, act:{t:'mode', by, topic: pending.topic, fields: pending.fields}})).concat([{label:'☰ Main Menu', act:{t:'menu'}}])});
+  return {};
+}
+
+/* ---- 3. multi-path SOPs: stop at the fork ----
+   Each tree asks one question at a time (ask + opts). An option's kw lets a question that already names the
+   branch skip that fork ("demat transmission with nominee"). A leaf is one of:
+     reg:  a guide in the SOP registry (sop-registry.json) — shown as the SOP route shows it, with its deck;
+     sop:  a guide in BOSS_SOPS — its steps, documents and TAT; dKey picks one branch of its documents;
+     docs / steps / tat / note: written here, for what neither guide splits.
+   Rules that differ from one DP / RTA to another carry a note to confirm the current form. */
+const RIA_TREE_ASK = /\b(sop|process|procedure|steps?|kaise|kese|how|documents?|documentation|docs|checklist|form|chahiye|required|requirements?|karna|karwana|karein|kare|karte|claim|opening|kholna|register|registration)\b/i;
+const RIA_T_CONFIRM = 'Thresholds and formats follow SEBI and the depository / RTA\'s current rules — confirm the current form with the DP / RTA before submitting.';
+const RIA_T_TRANS_STEPS = t => ['camsonline.com → Service Requests → Transmission → download the Transmission Request Form', 'Fill it as form ' + t, 'Attach the documents below (self-attested; originals for verification)', 'Submit at the nearest CAMS office (or the AMC\'s branch)'];
+const RIA_TREES = {
+  transmission: {match: /\b(transmission|transmis\w*|death claim|deceased|death of|died|guzar\w*|demise|maut|mrityu|nidhan)\b/i,
+    title: 'Transmission (death of a holder)', ask: 'Where are the deceased holder\'s investments held?',
+    opts: [
+      {label: 'Demat Account', kw: /\bdemat\b(?!\s*(?:nahi|nahin|not))/i, ask: 'How was the demat account held?', opts: [
+        {label: 'Sole holder — with nominee', kw: /\b(with|registered)\s+nominee|nominee\s+(hai|registered|tha|thi)\b/i, title: 'Demat transmission — sole holder, nominee registered',
+          docs: ['Transmission Request Form (TRF) signed by the nominee', 'Death certificate (copy attested by a notary / gazetted officer)', 'Client Master List (CML) of the nominee\'s own demat account', 'KYC of the nominee (PAN + address proof), if not already KYC-compliant'],
+          steps: ['Nominee opens / uses a demat account in their own name (any DP)', 'Fill the TRF with the deceased\'s DP ID – Client ID and the ISINs / quantities', 'Submit the TRF with the documents to the deceased\'s DP', 'DP verifies and moves the securities to the nominee\'s account; the deceased\'s account is closed'],
+          note: RIA_T_CONFIRM},
+        {label: 'Sole holder — without nominee (legal heir)', kw: /\b(without|no|bina)\s+nominee|nominee\s+(nahi|nahin|not)|legal heir/i, ask: 'Value of the holdings in the account?', opts: [
+          {label: 'Up to ₹5 lakh', kw: /\b(up ?to|below|under|less than|kam)\b.{0,12}5\s*(l|lakh|lac)/i, title: 'Demat transmission — legal heir, holdings up to ₹5 lakh',
+            docs: ['Transmission Request Form (TRF) signed by the claimant', 'Death certificate (attested copy)', 'Client Master List (CML) of the claimant\'s demat account', 'KYC of the claimant', 'Affidavit of the legal heirs (on stamp paper, notarised)', 'Indemnity bond by the claimant', 'NOC from all other legal heirs (or a family settlement deed / legal heirship certificate)'],
+            steps: ['Claimant opens / uses a demat account in their own name', 'Fill the TRF; attach the documents below', 'Submit to the deceased\'s DP; DP moves the securities after verification'], note: RIA_T_CONFIRM},
+          {label: 'Above ₹5 lakh', kw: /\b(above|over|more than|zyada|se upar)\b.{0,12}5\s*(l|lakh|lac)/i, title: 'Demat transmission — legal heir, holdings above ₹5 lakh',
+            docs: ['Transmission Request Form (TRF) signed by the claimant', 'Death certificate (attested copy)', 'Client Master List (CML) of the claimant\'s demat account', 'KYC of the claimant',
+              'Succession certificate, probate of the will or letter of administration (court-issued)', 'NOC from the other legal heirs, where the DP asks for it'],
+            steps: ['Obtain the court document (succession certificate / probate / letter of administration)', 'Fill the TRF; attach the documents below', 'Submit to the deceased\'s DP; DP moves the securities after verification'], note: RIA_T_CONFIRM}]},
+        {label: 'Joint holder — survivor(s)', kw: /\b(joint|survivor|surviving)\b/i, title: 'Demat transmission — joint account, surviving holder(s)',
+          docs: ['Transmission Request Form (TRF) signed by the surviving holder(s)', 'Death certificate (attested copy)', 'Client Master List (CML) of the survivors\' demat account (same holders, less the deceased)', 'KYC of the surviving holder(s), if not already compliant'],
+          steps: ['Survivor(s) open / use a demat account in the surviving names', 'Fill the TRF; attach the documents below', 'Submit to the DP; the securities move to the survivors\' account'], note: RIA_T_CONFIRM}]},
+      {label: 'Non-Demat (SOA / Mutual Fund)', kw: /\b(non[- ]?demat|soa|statement of account|mutual funds?|mf|folio|units?|physical)\b/i, ask: 'Who is claiming the units?', opts: [
+        {label: 'Sole holder — nominee registered (T3)', kw: /\b(with|registered)\s+nominee|nominee\s+(hai|registered|tha|thi)|\bnominee claim/i, title: 'MF transmission — to the registered nominee (form T3)',
+          docs: ['Death certificate', 'PAN of the nominee (guardian\'s, if the nominee is a minor)', 'KYC of the nominee', 'Cancelled cheque with the nominee\'s name printed', 'Bank statement / passbook', 'Annexure-1 bank attestation', 'Birth certificate, if the nominee is a minor'],
+          steps: RIA_T_TRANS_STEPS('T3 (nominee)'), sop: 'nft-transmission', tatOnly: true},
+        {label: 'Sole holder — no nominee (legal heir, T3)', kw: /\b(without|no|bina)\s+nominee|nominee\s+(nahi|nahin|not)|legal heir/i, title: 'MF transmission — to the legal heir(s) (form T3)',
+          sop: 'nft-transmission', dKey: 'T3', steps: RIA_T_TRANS_STEPS('T3 (legal heir)'),
+          note: 'Above ₹5 lakh the AMC / RTA may ask for a succession certificate, probate or letter of administration in place of the indemnity — confirm with the RTA.'},
+        {label: '1st holder died — joint holder survives (T2)', kw: /\b(first|1st)\s+holder|joint holder surviv|surviving joint/i, sop: 'nft-transmission', dKey: 'T2', steps: RIA_T_TRANS_STEPS('T2'), reg: 'transmission-of-units-on-death-of-unit-holder', title: 'MF transmission — 1st holder deceased, joint holder survives (form T2)'},
+        {label: '2nd / 3rd joint holder died (T1)', kw: /\b(second|2nd|third|3rd)\s+(joint\s+)?holder/i, sop: 'nft-transmission', dKey: 'T1', steps: RIA_T_TRANS_STEPS('T1'), title: 'MF transmission — deceased 2nd / 3rd joint holder removed (form T1)'},
+        {label: 'HUF — Karta died', kw: /\b(huf|karta)\b/i, ask: 'What happens to the HUF?', opts: [
+          {label: 'New Karta continues (T4)', kw: /\bnew karta|change of karta\b/i, sop: 'nft-transmission', dKey: 'T4', steps: RIA_T_TRANS_STEPS('T4'), title: 'MF transmission — change of Karta (form T4)'},
+          {label: 'HUF dissolved (T5)', kw: /\bdissol\w*/i, sop: 'nft-transmission', dKey: 'T5', steps: RIA_T_TRANS_STEPS('T5'), title: 'MF transmission — HUF dissolved (form T5)'}]}]}]},
+  mandate: {match: /\b(mandates?|e-?mandate|emandate|nach|ach)\b/i, not: /\b(report|kitne|kitni|how many|pending hai|status kya)\b/i,
+    title: 'Bank mandate', ask: 'Which mandate work is it?', opts: [
+      {label: 'E-mandate (Aadhaar / net banking)', kw: /\b(e-?mandate|emandate|aadhaar|aadhar|net ?banking|debit card|online)\b/i, ask: 'On which platform?', opts: [
+        {label: 'Freedom LifeX software (NSE NMF)', kw: /\b(freedom|lifex|nmf)\b/i, sop: 'mandate-register'},
+        {label: 'NSE MF — Finowise software', kw: /\bfinowise\b/i, reg: 'mandate-registration-e-mandate-aadhar-card-1'},
+        {label: 'NFLX Advisory Khoj', kw: /\b(nflx|advisory ?khoj)\b/i, reg: 'final-aadhar-sop-with-logo-br'}]},
+      {label: 'Physical mandate (signed form)', kw: /\b(physical|offline|paper|form)\b/i, ask: 'On which platform?', opts: [
+        {label: 'Freedom LifeX software (upload)', kw: /\b(freedom|lifex|upload)\b/i, sop: 'mandate-physical-upload'},
+        {label: 'NSE — Finowise platform', kw: /\bfinowise\b/i, reg: 'physical-mandate-sop'},
+        {label: 'NFLX Advisory Khoj', kw: /\b(nflx|advisory ?khoj)\b/i, reg: 'final-physical-mandate-sop'}]},
+      {label: 'Status / retrigger the approval link', kw: /\b(status|retrigger|re-?trigger|resend|link)\b/i, title: 'Mandate status & approval-link retrigger (NSE NMF)', sop: 'mandate-nse-ach', also: 'mandate-retrigger'},
+      {label: 'Change the default bank mandate', kw: /\b(change|badal\w*|default)\b/i, reg: 'change-of-bank-mandate-offline-sop'}]},
+  kyc: {match: /\b(kyc|kra|ekyc|e-kyc|ckyc)\b/i, not: /\b(kitne|kitni|how many|pending hain|report)\b/i,
+    title: 'KYC', ask: 'What needs to be done?', opts: [
+      {label: 'Fresh KYC (new investor)', kw: /\b(fresh|new|naya|nayi|first|ekyc|e-kyc|digilocker|physical|offline)\b/i, ask: 'How will the KYC be done?', opts: [
+        {label: 'Online eKYC (Aadhaar / Digilocker)', kw: /\b(online|ekyc|e-kyc|digilocker|aadhaar|aadhar)\b/i, sop: 'kyc-fresh-ekyc'},
+        {label: 'Physical / offline KYC', kw: /\b(physical|offline|paper)\b/i, sop: 'kyc-physical', reg: 'individual-kyc-sop-change-of-address'}]},
+      {label: 'Check KYC status (CVL KRA)', kw: /\b(status|check|inquiry|enquiry)\b/i, ask: 'What does CVL KRA show?', opts: [
+        {label: 'Not available', kw: /\bnot available\b/i, title: 'KYC status: Not available', steps: ['The client has never done MF KYC → do a Fresh KYC (online eKYC or physical)'], jump: ['kyc', [0]]},
+        {label: 'Hold / Rejected', kw: /\b(hold|reject\w*)\b/i, title: 'KYC status: Hold / Rejected', sop: 'kyc-physical', lead: 'POI / POA or photo was unclear → do a Physical KYC:'},
+        {label: 'Registered', kw: /\bregistered\b/i, ask: 'Registered with which address proof?', opts: [
+          {label: 'Aadhaar as address proof', kw: /\baadhaa?r\b/i, sop: 'kyc-validation', lead: 'Registered with Aadhaar → KYC Validation (mobile + email, Aadhaar):'},
+          {label: 'Other proof (ration card, bank statement…)', kw: /\b(other|ration|bank statement)\b/i, sop: 'kyc-physical', lead: 'Registered with another POA → Physical KYC first, then KYC Validation:'}]},
+        {label: 'Validated', kw: /\bvalidated\b/i, title: 'KYC status: Validated', steps: ['Nothing to do — proceed to onboarding (IIN / UCC registration)']},
+        {label: 'Not checked yet', kw: /\b(check|kaise dekhe|how to check)\b/i, sop: 'kyc-status-check', noNotes: true}]},
+      {label: 'Modify KYC details', kw: /\b(modif\w*|change|update|updation|correction|badal\w*)\b/i, ask: 'What has to change?', opts: [
+        {label: 'Mobile / Email', kw: /\b(mobile|email|e-mail|phone)\b/i, ask: 'How?', opts: [
+          {label: 'Online — MF Central (mobile)', kw: /\bmf ?central\b.*\bmobile\b|\bmobile\b.*\bmf ?central\b/i, reg: 'change-of-mobile-no-through-mf-central-sop-online'},
+          {label: 'Online — MF Central (email)', kw: /\bmf ?central\b.*\bemail\b|\bemail\b.*\bmf ?central\b/i, reg: 'change-of-email-id-through-mf-central-sop-online'},
+          {label: 'Online — CAMS digital', kw: /\bcams\b.*\b(online|digital)\b/i, sop: 'nft-mobile-email'},
+          {label: 'Offline — CAMS form', kw: /\b(offline|form|physical)\b/i, reg: 'contact-email-updation-sop'}]},
+        {label: 'Address / name (KRA modification)', kw: /\b(address|name|naam)\b/i, reg: 'individual-kyc-sop-change-of-address', sop: 'kyc-physical'},
+        {label: 'Client details on the NSE IIN', kw: /\b(iin|nse|ucc)\b/i, sop: 'iin-modify'},
+        {label: 'Aadhaar / PAN correction', kw: /\b(aadhaa?r|pan)\b/i, ask: 'Which one?', opts: [
+          {label: 'Aadhaar update (UIDAI)', kw: /\baadhaa?r\b/i, sop: 'nft-aadhaar-update'},
+          {label: 'PAN correction (NSDL / Protean)', kw: /\bpan\b/i, sop: 'nft-pan-correction', reg: 'pan-updation-sop'}]}]},
+      {label: 'Minor / NRI / Non-individual', kw: /\b(minor|nri|huf|company|trust|partnership|llp|society|non[- ]?individual)\b/i, ask: 'Which investor type?', opts: [
+        {label: 'Minor', kw: /\bminor\b/i, sop: 'kyc-minor'},
+        {label: 'NRI', kw: /\bnri\b/i, sop: 'kyc-nri'},
+        {label: 'HUF', kw: /\bhuf\b/i, sop: 'kyc-non-individual', dKey: 'HUF', reg: 'huf-physical-kyc'},
+        {label: 'Company / firm / trust / society', kw: /\b(company|partnership|llp|trust|society)\b/i, ask: 'Which entity?', opts:
+          ['Partnership', 'LLP', 'Company', 'Trust', 'Society'].map(k=>({label: k, kw: new RegExp('\\b' + k + '\\b', 'i'), sop: 'kyc-non-individual', dKey: k}))}]}]},
+  nomination: {match: /\b(nominee|nomination|nominate)\b/i, not: /\b(kitne|kitni|how many|report)\b/i,
+    title: 'Nomination', ask: 'What has to be done with the nomination?', opts: [
+      {label: 'Add / change nominee — online', kw: /\b(online|edge|digital)\b/i, ask: 'Where?', opts: [
+        {label: 'CAMS Edge 360', kw: /\bedge\b/i, reg: 'change-add-nominee-online-sop'},
+        {label: 'camsonline.com (opt-in / opt-out page)', kw: /\bcamsonline\b/i, sop: 'nft-nominee'},
+        {label: 'On the NSE IIN', kw: /\b(iin|nse)\b/i, sop: 'iin-modify'}]},
+      {label: 'Add / change nominee — offline form', kw: /\b(offline|form|physical|paper)\b/i, reg: 'nomination-sop'},
+      {label: 'Opt out / delete nominee', kw: /\b(opt[- ]?out|delete|deletion|remove|hatana|hatao)\b/i, reg: 'nomination-opt-out-sop'}]},
+  redemption: {match: /\b(redemption|redeem|withdraw\w*|swp|stp|switch(?!\s+(signals?|karna\s+chahiye|suggest))|nikalna|nikasi)\b/i, not: /\b(report|kitne|kitni|how many|cancel\w*|band|signals?|suggest\w*|which|kis|kaunsa|kaun)\b/i,
+    title: 'Redemption / Switch / SWP / STP', ask: 'Which transaction?', opts: [
+      {label: 'Redemption', kw: /\b(redemption|redeem|withdraw\w*|nikalna|nikasi)\b/i, ask: 'On which platform?', opts: [
+        {label: 'Freedom LifeX software (NSE NMF)', kw: /\b(freedom|lifex|nmf|nse)\b/i, sop: 'txn-redemption'},
+        {label: 'NJ Partner Desk — online', kw: /\bnj\b.*\bonline\b|\bonline\b.*\bnj\b/i, reg: 'nj-online-redemption-process-sop'},
+        {label: 'NJ — offline slip', kw: /\bnj\b.*\b(offline|slip|form)\b/i, reg: 'nj-redemption-offline-sop'}]},
+      {label: 'Switch', kw: /\bswitch\b/i, ask: 'On which platform?', opts: [
+        {label: 'Freedom LifeX software (NSE NMF)', kw: /\b(freedom|lifex|nmf|nse)\b/i, title: 'Switch — Freedom LifeX software (NSE NMF)', steps: ['Transaction in Existing Folio → New Transaction → Start Switch', 'Switch type, amount / units, target scheme', 'Client approves the link; check My Order']},
+        {label: 'NJ — offline slip', kw: /\bnj\b/i, reg: 'nj-switch-offline-sop'}]},
+      {label: 'SWP', kw: /\bswp\b/i, ask: 'On which platform?', opts: [
+        {label: 'Freedom LifeX software (NSE NMF)', kw: /\b(freedom|lifex|nmf|nse)\b/i, title: 'SWP — Freedom LifeX software (NSE NMF)', steps: ['Transaction in Existing Folio → New Transaction → Start SWP', 'Amount, frequency, start & end date', 'Client approves the link; check My Order']},
+        {label: 'NJ — offline slip', kw: /\bnj\b/i, reg: 'nj-swp-transaction-offline-sop'}]},
+      {label: 'STP', kw: /\bstp\b/i, ask: 'On which platform?', opts: [
+        {label: 'Freedom LifeX software (NSE NMF)', kw: /\b(freedom|lifex|nmf|nse)\b/i, title: 'STP — Freedom LifeX software (NSE NMF)', steps: ['Transaction in Existing Folio → New Transaction → Start STP', 'Target scheme, amount, frequency, dates', 'Client approves the link; check My Order']},
+        {label: 'NJ E-Wealth — demat account', kw: /\bnj\b.*\bdemat\b/i, reg: 'sop-nj-e-wealth-account-demat-stp-registration-online'},
+        {label: 'NJ E-Wealth — MF (non-demat) account', kw: /\bnj\b.*\bnon[- ]?demat\b/i, reg: 'sop-nj-e-wealth-mf-account-non-demat-stp-registration-online'}]}]},
+  opening: {match: /\b(account\s+(opening|open|kholna|khulwana|banana)|onboard(ing)?|client registration|online registration|new (client|investor) (registration|onboarding)|(iin|ucc) (creation|registration|banana))\b/i,
+    title: 'Account opening / onboarding', ask: 'Who is the investor?', opts: [
+      {label: 'Resident individual — single', kw: /\b(single|individual|resident)\b/i, ask: 'On which platform?', opts: [
+        {label: 'Freedom LifeX software (NSE NMF)', kw: /\b(freedom|lifex|nmf)\b/i, sop: 'onboard-individual'},
+        {label: 'NSE MF — AdvisoryKhoj', kw: /\b(advisory ?khoj|finowise)\b/i, reg: 'finowise-individual-single-moh'},
+        {label: 'NJ E-Wealth', kw: /\bnj\b/i, reg: 'onboarding-nj-e-wealth-mf-ac-single'},
+        {label: 'Anand Rathi', kw: /\banand ?rathi\b/i, reg: 'individual-account-opening'}]},
+      {label: 'Joint (anyone or survivor)', kw: /\b(joint|survivor)\b/i, ask: 'On which platform?', opts: [
+        {label: 'Freedom LifeX software', kw: /\b(freedom|lifex)\b/i, sop: 'onboard-anyone-survivor'},
+        {label: 'NSE MF — AdvisoryKhoj', kw: /\b(advisory ?khoj|finowise)\b/i, reg: 'finowise-individual-anyone-or-survior-moh'},
+        {label: 'Anand Rathi', kw: /\banand ?rathi\b/i, reg: 'joint-account-open'}]},
+      {label: 'Minor', kw: /\bminor\b/i, ask: 'On which platform?', opts: [
+        {label: 'Freedom LifeX software', kw: /\b(freedom|lifex)\b/i, sop: 'onboard-minor'},
+        {label: 'NSE MF — AdvisoryKhoj', kw: /\b(advisory ?khoj|finowise)\b/i, reg: 'finowise-on-behalf-of-minor'},
+        {label: 'Anand Rathi', kw: /\banand ?rathi\b/i, reg: 'minior-account-opening'}]},
+      {label: 'NRI', kw: /\b(nri|nre|nro)\b/i, ask: 'Which account / platform?', opts: [
+        {label: 'Freedom LifeX software (NRE / NRO)', kw: /\b(freedom|lifex)\b/i, sop: 'onboard-nri'},
+        {label: 'NRE — AdvisoryKhoj', kw: /\bnre\b/i, reg: 'finowise-nre-onboarding'},
+        {label: 'NRO — AdvisoryKhoj', kw: /\bnro\b/i, reg: 'finowise-nro-onboarding'},
+        {label: 'Anand Rathi', kw: /\banand ?rathi\b/i, reg: 'nri-account-opening'}]},
+      {label: 'HUF', kw: /\bhuf\b/i, ask: 'On which platform?', opts: [
+        {label: 'Freedom LifeX software', kw: /\b(freedom|lifex)\b/i, sop: 'onboard-huf'},
+        {label: 'NJ E-Wealth (physical)', kw: /\bnj\b/i, reg: 'sop-huf-onboarding-nj-platform-ppt'}]}]},
+  bank: {match: /\bbank\b.{0,30}\b(change|update|badal\w*|addition|add)\b|\b(change|update|badal\w*)\b.{0,30}\bbank\b/i, not: /\bmandate\b/i,
+    title: 'Bank account change', ask: 'How will the change be made?', opts: [
+      {label: 'Online — MF Central', kw: /\b(mf ?central|online)\b/i, reg: 'change-of-bank-ac-through-mf-central-sop-online'},
+      {label: 'Online — CAMS digital', kw: /\bcams\b/i, title: 'Bank change — CAMS digital', steps: ['camsonline.com → MF Investors → View More → Change of Bank Mandate → Digital Bank Mandate Change', 'PAN, mobile OTP → AMC → verify → folio → new bank → Submit']},
+      {label: 'Offline — physical form', kw: /\b(offline|physical|form)\b/i, reg: 'change-of-bank-sop', title: 'Bank change — offline form', docs: ['Bank change form', 'PAN copy (1st holder / each joint holder / any one survivor)', 'New bank proof', 'Old bank proof (cheque or last 3 months\' statement)', 'In-person verification form']}]},
+};
+/* The tree a question opens, and how far down its own words already take it. */
+function riaTreeFor(q){
+  const t = String(q || '');
+  if(t.length > 200 || !RIA_TREE_ASK.test(t)) return null;
+  for(const [id, tr] of Object.entries(RIA_TREES)){
+    if(!tr.match.test(t) || (tr.not && tr.not.test(t))) continue;
+    const path = []; let n = tr;
+    while(n.opts){
+      const hit = n.opts.map((o, i)=>o.kw && o.kw.test(t) ? i : -1).filter(i=>i >= 0);
+      if(hit.length !== 1) break;
+      path.push(hit[0]); n = n.opts[hit[0]];
+    }
+    return {id, path};
+  }
+  return null;
+}
+function riaTreeNode(id, path){ let n = RIA_TREES[id]; for(const i of (path || [])){ n = n && n.opts ? n.opts[i] : null; } return n || null; }
+const riaBossSop = id => (typeof BOSS_SOPS!=='undefined' ? BOSS_SOPS : []).find(s=>s.id===id) || null;
+/* A fork: its question, and one pill per branch. Typing a branch's name (or its number) also takes it. */
+function riaTreeAsk(id, path){
+  const tr = RIA_TREES[id], n = riaTreeNode(id, path);
+  const crumbs = (path || []).map((i, k)=>riaTreeNode(id, path.slice(0, k + 1)).label);
+  ai.flow = {step:'tree', id, path: (path || []).slice()};
+  riaPushBot({content: '**📘 ' + tr.title + (crumbs.length ? ' › ' + crumbs.join(' › ') : '') + '**\n' + n.ask,
+    ui:{kind:'list', items: n.opts.map((o, i)=>({label: (i + 1) + '. ' + o.label, act:{t:'tree', id, path: (path || []).concat([i])}}))},
+    actions: (path && path.length ? [{label:'↩ Back', act:{t:'tree', id, path: path.slice(0, -1)}}] : []).concat([{label:'☰ Main Menu', act:{t:'menu'}}])});
+}
+/* A leaf: the one checklist for the branch chosen — no other branch's documents. */
+async function riaTreeLeaf(id, path){
+  ai.flow = null;
+  const n = riaTreeNode(id, path), tr = RIA_TREES[id];
+  if(n.reg && !n.docs && !n.steps && !n.sop){
+    await riaSopLoad();
+    const s = riaSopById(n.reg);
+    if(s){ riaSopAnswer(s, []); const t = ai.turns[ai.turns.length - 1]; if(t) t.tree = {id, path}; return; }
+  }
+  const sop = n.sop ? riaBossSop(n.sop) : null;
+  let docs = n.docs || null;
+  if(!docs && sop && sop.d){
+    if(Array.isArray(sop.d)) docs = sop.d;
+    else { const k = Object.keys(sop.d).find(x=>n.dKey && (x===n.dKey || x.indexOf(n.dKey + ' ')===0)); docs = k ? sop.d[k] : null; }
+  }
+  const steps = n.steps || (sop ? sop.s : []);
+  const also = n.also ? riaBossSop(n.also) : null;
+  const tat = sop && sop.tat;
+  const title = n.title || (sop ? sop.t : n.label);
+  const L = ['**📘 ' + title + '**'];
+  if(sop && sop.p) L.push('_' + sop.p + '_');
+  if(n.lead) L.push(n.lead);
+  if(steps && steps.length) L.push('', '**Steps**', ...steps.map((x, i)=>(i + 1) + '. ' + x));
+  if(also) L.push('', '**' + also.t + '**', ...also.s.map((x, i)=>(i + 1) + '. ' + x));
+  if(docs && docs.length) L.push('', '**Documents**', ...docs.map(x=>'- ' + x));
+  if(tat) L.push('', '**TAT:** ' + tat);
+  if(n.note) L.push('', '_' + n.note + '_');
+  const actions = [];
+  if(n.jump) actions.push({label:'➡ ' + riaTreeNode(n.jump[0], n.jump[1]).label, act:{t:'tree', id: n.jump[0], path: n.jump[1]}});
+  if(n.reg){ await riaSopLoad(); const s = riaSopById(n.reg); if(s) actions.push({label:'📘 SOP file: ' + s.title, act:{t:'soppick', id: s.id}}); }
+  actions.push({label:'↩ Back', act:{t:'tree', id, path: path.slice(0, -1)}}, {label:'☰ Main Menu', act:{t:'menu'}});
+  const explain = sop && !n.noNotes && (sop.f || []).length ? '**Why / notes — ' + sop.t + '**\n' + sop.f.map(x=>'- ' + x).join('\n') : '';
+  riaPushBot({content: L.join('\n'), actions, tree: {id, path}, explain: explain || undefined, sopIds: [n.sop, n.also].filter(Boolean)});
+}
+async function riaTreeGo(id, path){
+  const n = riaTreeNode(id, path);
+  if(!n) return;
+  if(n.opts) riaTreeAsk(id, path); else await riaTreeLeaf(id, path);
+}
+/* A typed answer at a fork: the option's number, or words that pick exactly one option. */
+function riaTreeTyped(q){
+  const f = ai.flow; if(!f || f.step!=='tree') return null;
+  const n = riaTreeNode(f.id, f.path); if(!n || !n.opts) return null;
+  const num = /^\s*(\d{1,2})\s*\.?\s*$/.exec(q);
+  if(num && n.opts[Number(num[1]) - 1]) return f.path.concat([Number(num[1]) - 1]);
+  const t = String(q || ''), low = riaNorm(t);
+  const hit = n.opts.map((o, i)=>(o.kw && o.kw.test(t)) || riaNorm(o.label)===low ? i : -1).filter(i=>i >= 0);
+  return hit.length===1 ? f.path.concat([hit[0]]) : null;
+}
+
+/* ---- 4. guided form opening: Fresh or Existing, then the real form ---- */
+const RIA_FORM_CREATE = /\b(create|creation|banao|banana|banani|banane|bana\s+do|new|naya|nayi|naye|add|entry|enter|register|apply|raise|log|fill|bharna|bharo|daalna|dalna|karna\s+hai|karni\s+hai|karne\s+hai|chahiye|record\s+karo|edit|modify|update)\b/i;
+const RIA_FORM_OPEN = /\b(open|kholo|kholna|khol|launch)\b/i;
+const RIA_FORMS = [
+  {id:'dbt', re: /\b(dbt|daily business tracker|business entry)\b/i, module:'Business', label:'DBT', fresh:'Fresh DBT (New)', existing:'Existing DBT / Existing Client',
+    store: () => DB.businessEntries || [], rowLabel: e => [e.dbtType || 'DBT', e.productCategory || e.product || '', e.amount ? money(numVal(e.amount)) : '', e.loggedDate ? riaDate(e.loggedDate) : '', e.status || ''].filter(Boolean).join(' · '),
+    openFresh: cid => openBusinessForm(null, cid || ''), openRec: id => openBusinessForm(id)},
+  {id:'txn', re: /\b(transaction entry|transaction form|new transaction|transaction (create|add|banao|entry|karna)|txn entry|transactions? tracker entry)\b/i, module:'Transactions', label:'Transaction', fresh:'New Transaction', existing:'Existing Transaction',
+    store: () => DB.transactions || [], rowLabel: t => [t.transactionType || '', t.schemeId ? schemeName(t.schemeId) : (t.schemeName || ''), t.amount ? money(numVal(t.amount)) : '', t.status || '', riaDate(t.initiatedDate || t.createdAt)].filter(Boolean).join(' · '),
+    openFresh: cid => openTransactionForm(null, cid || ''), openRec: id => openTransactionForm(id)},
+  {id:'sip', re: /\b(sip (registration|entry|form)|new sip|sip (create|add|banao|register|record)|register (a |new )?sip)\b/i, module:'Transactions', label:'SIP registration', fresh:'New SIP entry', existing:'Existing SIP transaction',
+    store: () => (DB.transactions || []).filter(t=>/sip/i.test(t.transactionType || '')), rowLabel: t => [t.transactionType || '', t.schemeId ? schemeName(t.schemeId) : (t.schemeName || ''), t.amount ? money(numVal(t.amount)) : '', t.status || ''].filter(Boolean).join(' · '),
+    openFresh: cid => { openTransactionForm(null, cid || ''); riaPresetSelect('f_transactionType', /\bsip\b/i); }, openRec: id => openTransactionForm(id)},
+  {id:'client', re: /\b(client onboarding|onboard(ing)? (a |new )?client|new client|client (create|add|banao|entry|form)|client profile (edit|update)|add (a )?client|client master)\b/i, module:'CMS', label:'Client (CMS)', fresh:'New client (fresh onboarding)', existing:'Existing client — edit profile',
+    openFresh: () => openClientForm(null), openClient: c => openClientForm(c.id)},
+  {id:'mandate', re: /\b(mandate (form|entry|record|update|details)|mandate (status )?update)\b/i, module:'CMS', label:'Mandate (client record)', existingOnly: true, existing:'Client\'s mandate details',
+    openClient: c => { openClientForm(c.id); setTimeout(()=>{ const el = document.getElementById('f_mandateStatus') || document.getElementById('f_mandateType'); if(el && el.scrollIntoView) el.scrollIntoView({block:'center'}); }, 50); }},
+  {id:'lead', re: /\b(lead|lms)\b/i, module:'LMS', label:'Lead (LMS)', fresh:'New lead', existing:'Existing lead',
+    openFresh: () => openLeadForm(), openRec: id => openLeadForm(id), leads: true},
+  {id:'task', re: /\b(dst|service task|task)\b/i, module:'DST', label:'Task (DST)', fresh:'New task', existing:'Existing task',
+    store: () => (DB.tasks || []).filter(t=>!/complete|done|closed|cancel/i.test(String(t.overallStatus || t.status || ''))), rowLabel: t => [t.title || t.taskType || 'Task', t.dueDate ? 'due ' + riaDate(t.dueDate) : '', t.overallStatus || t.status || ''].filter(Boolean).join(' · '),
+    openFresh: cid => openTaskForm(null, cid || ''), openRec: id => openTaskForm(id)},
+  {id:'review', re: /\b(rms|review)\b/i, module:'RMS', label:'Review (RMS)', fresh:'New review', existing:'Existing review',
+    store: () => DB.reviews || [], rowLabel: r => [r.reviewType || r.meetingCategory || 'Review', r.meetingDate ? riaDate(r.meetingDate) : '', r.status || ''].filter(Boolean).join(' · '),
+    openFresh: cid => openReviewForm(null, cid || ''), openRec: id => openReviewForm(id)},
+  {id:'meeting', re: /\b(meeting)\b/i, module:'Meetings', label:'Meeting', fresh:'Schedule a new meeting', existing:'Existing meeting',
+    store: () => DB.meetings || [], rowLabel: m => [m.title || m.meetingType || 'Meeting', m.scheduledDate ? riaDate(m.scheduledDate) : '', m.status || ''].filter(Boolean).join(' · '),
+    openFresh: cid => openMeetingForm(null, cid || ''), openRec: id => openMeetingForm(id)},
+  {id:'leave', re: /\b(leave|chutti|chhutti)\b/i, label:'Leave', direct: () => hrOpenLeaveRequest()},
+  {id:'dwt', re: /\b(dwt|daily working tracker)\b/i, label:'DWT', page:'dwt'},
+  {id:'djt', re: /\b(djt|daily job tracker)\b/i, label:'DJT', page:'djt'},
+];
+function riaPresetSelect(id, re){
+  setTimeout(()=>{ const el = document.getElementById(id); if(!el || !el.options) return; const o = [...el.options].find(x=>re.test(x.value || x.textContent)); if(o){ el.value = o.value; el.dispatchEvent(new Event('change', {bubbles:true})); } }, 0);
+}
+/* "DBT create karna hai", "DBT banao", "open DBT for Priya": the form to open. A how-to ("DBT kaise banate hain")
+   stays a question, "DBT dikhao" stays the page. */
+function riaFormIntent(q){
+  const t = String(q || '');
+  if(t.length > 160 || /\b(kaise|kese|how|kya hai|what is|process|steps?|sop|kitne|kitni|how many|list|report|total|pending|summary|why)\b/i.test(t)) return null;
+  const create = RIA_FORM_CREATE.test(t), open = RIA_FORM_OPEN.test(t);
+  if(!create && !open) return null;
+  const form = RIA_FORMS.find(f=>f.re.test(t));
+  if(!form) return null;
+  const named = typeof bossClientsNamedIn==='function' ? bossClientsNamedIn(t) : [];
+  /* "open DBT" alone is the page; "open DBT for Priya" is her DBT */
+  if(!create && !named.length) return null;
+  return {form, named, q: t};
+}
+function riaFormMay(form, what){ return !form.module || typeof can!=='function' || can(form.module, what); }
+function riaFormAnswer(intent){
+  const f = intent.form;
+  if(f.direct || f.page){
+    if(f.page){ bossOpenNow(intent.q, {kind:'page', view: f.page}); return {}; }
+    try { f.direct(); } catch(e){}
+    riaPushBot({content:'Opened the **' + f.label + '** form.'});
+    return {};
+  }
+  const c = intent.named.length===1 ? intent.named[0] : null;
+  const items = [];
+  if(!f.existingOnly) items.push({label: '1. ' + f.fresh + (c && !f.leads && f.id!=='client' ? ' — for ' + clientDisplayName(c) : ''), act:{t:'form', id: f.id, mode:'fresh', clientId: c ? c.id : ''}});
+  items.push({label: (items.length + 1) + '. ' + f.existing + (c ? ' — ' + clientDisplayName(c) : ''), act:{t:'form', id: f.id, mode:'existing', clientId: c ? c.id : '', names: intent.named.length > 1 ? intent.named.map(x=>x.id) : null}});
+  ai.flow = null;
+  riaPushBot({content:'**' + f.label + '** — fresh or existing?', ui:{kind:'list', items}, actions:[{label:'☰ Main Menu', act:{t:'menu'}}]});
+  return {};
+}
+async function riaFormAct(act, label){
+  const f = RIA_FORMS.find(x=>x.id===act.id); if(!f) return;
+  if(act.mode==='fresh'){
+    if(!riaFormMay(f, 'create')){ riaPushBot({content:'Your account cannot create a **' + f.label + '** (it needs ' + f.module + ' create).'}); return; }
+    const c = act.clientId ? riaPersonById(act.clientId) : null;
+    f.openFresh(c && bossCanSeeClient(c) ? c.id : '');
+    riaPushBot({content:'Opened the fresh **' + f.label + '** form' + (c ? ' for **' + clientDisplayName(c) + '**' : '') + '.'});
+    return;
+  }
+  if(act.mode==='rec'){
+    if(!riaFormMay(f, 'edit') && !riaFormMay(f, 'view')){ riaPushBot({content:'Your account cannot open this ' + f.label + '.'}); return; }
+    f.openRec(act.recId);
+    riaPushBot({content:'Opened **' + f.label + ' ' + act.recId + '**.'});
+    return;
+  }
+  /* existing: the exact client first */
+  if(f.leads){
+    ai.flow = {step:'form_lead', id: f.id};
+    riaPushBot({content:'Which lead? Type the lead\'s name.', actions:[{label:'☰ Main Menu', act:{t:'menu'}}]});
+    return;
+  }
+  const names = (act.names || []).map(riaPersonById).filter(c=>c && bossCanSeeClient(c));
+  const c = act.clientId ? riaPersonById(act.clientId) : null;
+  if(!c){
+    if(names.length){
+      riaPushBot({content:'Which client?', ui:{kind:'list', items: names.map((x, i)=>({label:(i + 1) + '. ' + riaClientLine(x), act:{t:'form', id: f.id, mode:'existing', clientId: x.id}}))}});
+      return;
+    }
+    ai.flow = {step:'form_client', id: f.id};
+    riaPushBot({content:'Which client? Type the client\'s name.', actions:[{label:'☰ Main Menu', act:{t:'menu'}}]});
+    return;
+  }
+  return riaFormForClient(f, c);
+}
+function riaFormForClient(f, c){
+  ai.flow = null;
+  if(!bossCanSeeClient(c)){ riaPushBot({content:'That client is not one your account can open.'}); return; }
+  riaSetActiveClient(c);
+  if(f.openClient){
+    if(!riaFormMay(f, 'edit')){ riaPushBot({content:'Your account cannot edit **' + clientDisplayName(c) + '** (it needs CMS edit).'}); return; }
+    f.openClient(c);
+    riaPushBot({content:'Opened **' + clientDisplayName(c) + '** — ' + f.existing + '.'});
+    return;
+  }
+  const ids = riaIdsOf(c);
+  const recs = f.store().filter(r=>r && !r.deletedAt && ids.includes(r.clientId))
+    .sort((a, b)=>String(b.loggedDate || b.initiatedDate || b.meetingDate || b.scheduledDate || b.createdAt || '').localeCompare(String(a.loggedDate || a.initiatedDate || a.meetingDate || a.scheduledDate || a.createdAt || '')));
+  if(recs.length===1){ f.openRec(recs[0].id); riaPushBot({content:'Opened **' + clientDisplayName(c) + '**\'s ' + f.label + ' — ' + f.rowLabel(recs[0]) + '.'}); return; }
+  if(!recs.length){
+    riaPushBot({content:'**' + clientDisplayName(c) + '** has no ' + f.label + ' yet.', ui:{kind:'list', items:[{label:'1. ' + f.fresh + ' — for ' + clientDisplayName(c), act:{t:'form', id: f.id, mode:'fresh', clientId: c.id}}]}, actions:[{label:'☰ Main Menu', act:{t:'menu'}}]});
+    return;
+  }
+  riaPushBot({content:'**' + clientDisplayName(c) + '** — ' + riaN(recs.length) + ' ' + f.label + ' records. Which one?',
+    ui:{kind:'list', items: recs.slice(0, 20).map((r, i)=>({label:(i + 1) + '. ' + r.id + ' · ' + f.rowLabel(r), act:{t:'form', id: f.id, mode:'rec', recId: r.id}}))},
+    actions:[{label:'+ ' + f.fresh, act:{t:'form', id: f.id, mode:'fresh', clientId: c.id}}, {label:'☰ Main Menu', act:{t:'menu'}}]});
+}
+/* the name typed after "Which client?" / "Which lead?" */
+function riaFormTyped(q){
+  const fl = ai.flow; if(!fl || (fl.step!=='form_client' && fl.step!=='form_lead')) return null;
+  const f = RIA_FORMS.find(x=>x.id===fl.id); if(!f){ ai.flow = null; return null; }
+  if(fl.step==='form_lead'){
+    const n = riaNorm(q), ls = ((typeof analyticsRecords==='function' && analyticsRecords('leads')) || DB.leads || []).filter(l=>l && !l.deletedAt);
+    const hits = ls.filter(l=>{ const nm = riaNorm(leadName(l.id)); return nm && n.split(' ').every(w=>nm.includes(w)); });
+    if(!hits.length){ riaPushBot({content:'No lead you can see matches **' + q + '**. Type the name again.'}); return {}; }
+    ai.flow = null;
+    if(hits.length===1){ if(!riaFormMay(f, 'edit')){ riaPushBot({content:'Your account cannot edit leads.'}); return {}; } openLeadForm(hits[0].id); riaPushBot({content:'Opened the lead **' + leadName(hits[0].id) + '**.'}); return {}; }
+    riaPushBot({content:'Which lead?', ui:{kind:'list', items: hits.slice(0, 20).map((l, i)=>({label:(i + 1) + '. ' + leadName(l.id) + ' · ' + l.id, act:{t:'form', id:'lead', mode:'rec', recId: l.id}}))}});
+    return {};
+  }
+  const who = riaNameHits(q);
+  if(!who){ riaPushBot({content:'No client you can see matches **' + q + '**. Type the name again.'}); return {}; }
+  if(who.list.length===1){ riaFormForClient(f, who.list[0]); return {}; }
+  riaPushBot({content:'Which client?', ui:{kind:'list', items: who.list.slice(0, RIA_PICK_MAX).map((x, i)=>({label:(i + 1) + '. ' + riaClientLine(x), act:{t:'form', id: f.id, mode:'existing', clientId: x.id}}))}});
+  return {};
+}
+
+/* ---- 5. "kaise nikala / why / summary do": the method behind the last answer ---- */
+const RIA_EXPLAIN_RE = /^\s*(?:(?:ye|yeh|yah|ya|this|it|iska|isko|is|that|woh|wo)\s+)?(?:kaise\s+(?:aaya|aya|nikala|nikla|nikali|calculate\s+(?:kiya|hua|kia)|bana|hua)|how\s+(?:was|is|did)\s+(?:this|it|you)\s+(?:calculated|computed|derived|get\s+this|arrive)|how\s+did\s+you\s+(?:get|calculate|arrive at)\s+(?:this|it|that)|why|kyun|kyu|kyon|summary\s+(?:do|dijiye|batao|chahiye)|explain(?:\s+(?:this|it|karo|kijiye))?|samjhao|detail\s+mein\s+batao)\s*\??\s*$/i;
+function riaExplainIntent(q){
+  if(!RIA_EXPLAIN_RE.test(String(q || ''))) return null;
+  const prev = ai.turns.slice(0, -1).reverse().find(t=>t.role==='assistant');
+  return prev && prev.explain ? prev : null;
+}
+function riaExplainAnswer(prev){
+  riaPushBot({content: prev.explain, private: !!prev.private});
+  return {};
+}
 async function riaDeskHandle(q){
   if(/^\s*(☰|menu|main menu|start|help|hi|hello|namaste)\s*[.!]?\s*$/i.test(q)){ ai.flow = null; riaPushBot({ui:{kind:'menu', open:null}}); return {}; }
   /* "Add new client: Name: …, Mobile: …, PAN: …": a draft, read on this page only. */
@@ -75948,6 +76430,9 @@ async function riaDeskHandle(q){
       /* The waiting question, asked again for the client picked — not the number typed. */
       if(f.topic==='chat' && f.pendingQuestion){ ai.forceClient = c.id; return (await bossRunChat(f.pendingQuestion)) || {}; }
       riaAnswerClient(f.topic || 'personal', c, f.fields); return {}; }
+    /* "iska PAN do" while the list is waiting: the same list again, for this question */
+    if(RIA_FOLLOW_PRONOUN.test(q) && cands.length){ const sf = riaSurgicalFields(q);
+      riaAskWhich(cands, f.said || '', sf ? {topic:'field', fields: sf} : {topic:'chat', fields: [], pendingQuestion: q}, 'Which client? Pick one — \u201c' + q + '\u201d is answered for that client only:'); return {}; }
     ai.flow = null;
   }
   if(ai.flow && ai.flow.step==='await_value'){
@@ -75961,7 +76446,8 @@ async function riaDeskHandle(q){
   const plainDobList = slice && slice.source==='clients' && slice.dobMode && !slice.period && !slice.age && !slice.amounts.length && !slice.status.length && !slice.cityWord;
   if(slice && !plainDobList){ ai.flow = null; riaAnswerFilter(slice); return {}; }
   /* A list of people ("Varanasi branch ke clients ka DOB wise data") before one person. */
-  const group = /\b(clients|customers|investors|branch|branches|sabhi|saare|sab|all|list|wise|report)\b/i.test(q);
+  const surgical = riaSurgicalFields(q);
+  const group = /\b(clients|customers|investors|branches|sabhi|saare|sab|all|list|wise|report)\b/i.test(q) || (/\bbranch\b/i.test(q) && !(surgical && surgical.includes('branch')));
   const dob = group ? riaDobIntent(q) : null;
   if(dob){ ai.flow = null; await riaAnswerGroup('dob', dob.by==='all' ? {by:'all'} : {by:'branch', value: dob.value}); return {}; }
   if(riaBareName(q) && !(typeof bossPageOpenIntent==='function' && bossPageOpenIntent(q))){ ai.flow = {topic:'personal', step:'await_value', lookupBy:'name'}; await riaResolve(q); return {}; }
@@ -75976,21 +76462,26 @@ async function riaDeskHandle(q){
       /* One client: personal data is answered here; any other question goes on
          to the usual answer with that client's records, and no other's. */
       riaSetActiveClient(who.list[0]);
+      /* "Rohan ka DOB", "Priya ka PAN", "Meena ka KYC status": that one field, nothing else */
+      if(surgical){ ai.flow = null; riaAnswerClient('field', who.list[0], surgical); return {}; }
       /* "Meena ka KYC status kya hai": the client's KYC card, here — a longer question goes on to the usual answer. */
       if(topic==='kyc' && q.trim().split(/\s+/).length <= 9 && /\b(status|kya|hai|hain|done|pending|complete\w*|validated|registered|approved|batao|bataiye)\b/i.test(q)){ ai.flow = null; riaAnswerClient(topic, who.list[0], []); return {}; }
       if(topic!=='personal'){ ai.forceClient = who.list[0].id; return null; }
       ai.flow = null; riaAnswerClient(topic, who.list[0], fields); return {};
     }
-    riaAskWhich(who.list, who.said, {topic, fields, pendingQuestion: q});
+    riaAskWhich(who.list, who.said, surgical ? {topic:'field', fields: surgical} : {topic, fields, pendingQuestion: q});
     return {};
   }
   /* "iska DOB batao", "inka portfolio analysis do": the client this conversation is about. */
   const prev = group ? null : riaFollowUpClient(q);
+  if(prev && surgical){ ai.flow = null; riaAnswerClient('field', prev, surgical); return {}; }
   if(prev){
     const fields = riaAskedFields(q), personal = fields.length > 0 || RIA_PERSONAL_RE.test(q);
     if(personal && !/\b(portfolio|analysis|suggest\w*|funds?|rebalanc\w*|aum)\b/i.test(q)){ ai.flow = null; riaAnswerClient('personal', prev, fields); return {}; }
     ai.forceClient = prev.id; return null;
   }
+  /* a pronoun and a field, and no single client in this conversation: ask which — never guess */
+  if(!group && surgical && RIA_FOLLOW_PRONOUN.test(q)) return riaAskWhichClient(q, surgical);
   return null;
 }
 /* Clients a question names. Every word of a name in the question picks
@@ -76002,7 +76493,8 @@ const RIA_NOT_NAMES = new Set(('the and for what how can are was with this that 
   + 'email mail address nominee status kyc mandate sip sips portfolio holdings holding transaction transactions report pdf summary list all branch chart analysis risk tax '
   + 'fund funds scheme schemes value total aum account bank iin ucc janam age anniversary occupation about info information jankari wala wali sab sabhi from need want '
   + 'which who whose when where why does did has have just also only send open check find get see view latest today new old more less than market zone policy plan '
-  + 'goal goals review reviews meeting meetings task tasks lead leads query queries ticket tickets switch buy sell hold safe risky bucket gab huf trust legacy projection future').split(' '));
+  + 'goal goals review reviews meeting meetings task tasks lead leads query queries ticket tickets switch buy sell hold safe risky bucket gab huf trust legacy projection future '
+  + 'iske inka inki inke inhe inko unhe unko uske unke his her him same umar umra age kaun kaunsa kitna kitni').split(' '));
 function riaNameHits(q){
   const qn = riaNorm(q), qw = qn.split(' ').filter(Boolean);
   const branches = new Set(riaVisible().flatMap(c=>riaNorm(c.branch).split(' ')));
@@ -76059,10 +76551,12 @@ async function riaResolve(value, soft){
 /* "Found 4 clients matching 'Priya'": every one, by full name, to click —
    or to answer with its number. The question waits until one is picked. */
 const RIA_PICK_MAX = 40;
-function riaAskWhich(hits, said, pending){
+function riaAskWhich(hits, said, pending, prompt){
   const list = hits.slice(0, RIA_PICK_MAX);
-  ai.flow = Object.assign({step:'disambiguate_client', candidates: list.map(c=>c.id)}, pending);
-  riaPushBot({content:'Found **' + riaN(hits.length) + ' clients** matching \u2018' + said + '\u2019. Click the exact client (by full name) to continue:'
+  ai.flow = Object.assign({step:'disambiguate_client', candidates: list.map(c=>c.id), said}, pending);
+  /* a list means no single client is in hand: "iska PAN" now waits for the pick, never falls back to the client before */
+  ai.activeClient = null; ai.lastPick = list.map(c=>c.id);
+  riaPushBot({content:(prompt || 'Found **' + riaN(hits.length) + ' clients** matching \u2018' + said + '\u2019. Click the exact client (by full name) to continue:')
       + (hits.length > list.length ? ' (the first ' + list.length + '; type more of the name to narrow it)' : ''),
     ui:{kind:'list', items: list.map((c, i)=>({label: (i + 1) + '. ' + riaClientLine(c), act:{t:'client', id: c.id, topic: pending.topic, fields: pending.fields, question: pending.pendingQuestion}}))},
     actions:[{label:'☰ Main Menu', act:{t:'menu'}}]});
@@ -76144,6 +76638,7 @@ function riaPersonalCard(c){
     ['Total AUM', money(numVal(riaAum(c)))], ['Monthly SIP', money(numVal(riaSip(c)))]];
 }
 function riaAnswerClient(topic, c, fields){
+  if(topic==='field') return riaAnswerField(c, fields || []);
   riaSetActiveClient(c);
   if(topic==='personal' || topic==='dob'){
     const rows = riaPersonalCard(c), lead = riaLeadLine(c, fields);
