@@ -1394,6 +1394,8 @@ app.use((req, res, next) => {
   // and only files that are really in public/.
   if (isPublicCodeFile(req)) return next();
   if (isClientLinkRequest(req)) return next();
+  // Option C+ loopback callbacks from RIYA carry X-RIYA-Boss-Assertion and are HMAC-verified inside boss-riya-bridge.js.
+  if (req.path.startsWith('/api/internal/ria/') && req.headers['x-riya-boss-assertion']) return next();
   if (req.path.startsWith('/api/')) return res.status(401).json({ error: 'not signed in' });
   res.redirect('/login?next=' + encodeURIComponent(req.originalUrl));
 });
@@ -2228,7 +2230,7 @@ function compOffGuard(before, after) {
 const BUILD_ID = (() => {
   const h = crypto.createHash('sha1');
   ['server.js', 'public/index.html', 'public/client-import.js', 'public/multi-asset.js', 'public/client-merge.js', 'public/import-compare.js', 'public/book-aum.js', 'public/import-templates.js', 'public/import-management.js', 'public/marketing-creatives.js', 'public/systematic-plans.js', 'public/rta-import.js', 'public/insurance-flow.js', 'public/pagination.js', 'public/record-notes.js', 'public/skill-center.js', 'public/skill-center.css', 'public/sdc-video-library.js', 'skill-center-server.js', 'lms-videos.js', 'public/review/review-report.js',
-    /* this copy's own page scripts */ 'public/boss-calls.js', 'public/ria-quartiles.js', 'public/appraisal-engine.js', 'access.js', 'chat.js', 'calls.js']
+    /* this copy's own page scripts */ 'public/boss-calls.js', 'public/boss-riya-chat.js', 'boss-riya-bridge.js', 'public/ria-quartiles.js', 'public/appraisal-engine.js', 'access.js', 'chat.js', 'calls.js']
     .forEach((f) => { try { h.update(fs.readFileSync(path.join(__dirname, f))); } catch (e) { /* a file that is not there is not part of the build */ } });
   return h.digest('hex').slice(0, 12);
 })();
@@ -4661,29 +4663,34 @@ async function riaEngineKeys() {
   if (h.status === 200 && h.body && Array.isArray(h.body.stores)) riaEngineStoreKeys = h.body.stores;
   return riaEngineStoreKeys || RIA_ENGINE_DEFAULT_STORES;
 }
-/* The person's clients (aumScopeFor; an account whose scope is the whole firm sees the whole firm here, as it does in the CRM). */
+/* The person's clients — unified with access.js (fixes P0 #2 scope divergence:
+   no firm_wide_admin_only override, honors isOps, relationshipMember, operationsMember). */
 function riaEngineScope(user) {
   const s = aumStores();
-  const sc = aumScopeFor(user, s);
-  if (!sc.refuse) return sc;
-  if (sc.refuse === 'firm_wide_admin_only') return { kind: 'firm', label: 'Firm-wide', clients: s.clients.filter(c => c && !c.deletedAt) };
-  return sc;
+  const v = access.viewer(user);
+  if (v.none) return { refuse: 'no_access', message: 'You do not have permission to view client portfolios.' };
+  const clients = s.clients.filter(c => c && !c.deletedAt && access.seesRow(user, 'clients', c));
+  const label = v.full ? 'Firm-wide' : (v.scopes && v.scopes.length ? v.scopes.join('+') : 'Scoped');
+  return { kind: v.full ? 'firm' : 'scoped', label, clients };
 }
-/* Only what the person may see: their clients, and the rows of every other store that point at one of them. */
+/* Only what the person may see: their clients, and matching rows of every other store.
+   Multi-asset assetRows.* rows are pre-filtered to the caller's authorized clients. */
 function riaEngineStores(keys, clients) {
   const ids = new Set(clients.map(c => c.id));
   const out = { clients };
   const clientOf = (r) => (r && (r.clientId || (r._c && r._c.clientId) || r.client_id)) || null;
   const want = keys.filter(k => k !== 'clients');
   const expand = [];
-  /* a multi-asset upload keeps its scheme rows under assetRows.<upload id>; its rows name no client id (the engine
-     matches them to a client by PAN, as the page does), so they go as they are and only the person's clients are read from them */
   if (want.includes('assetUploads') && !want.some(k => k.startsWith('assetRows'))) want.push('assetRows.*');
   want.forEach(k => { if (k.endsWith('*')) Object.keys(store).filter(x => x.startsWith(k.slice(0, -1))).forEach(x => expand.push(x)); else expand.push(k); });
   expand.forEach(k => {
     if (store[k] === undefined) return;
     let v; try { v = JSON.parse(store[k]); } catch (e) { return; }
-    if (Array.isArray(v)) v = v.filter(r => { const c = clientOf(r); return !c || ids.has(c); });
+    if (Array.isArray(v)) {
+      if (k.startsWith('assetRows.')) v = bossRiyaBridgeMod.filterAssetRowsForClients(v, clients);
+      else if (k === 'schemes' || k === 'assetUploads') v = v.filter(r => r && !r.deletedAt);
+      else if (k !== 'team') v = v.filter(r => { const c = clientOf(r); return c && ids.has(c); });
+    }
     /* staff records: only who they are and their branch — never salary, ID or bank fields */
     if (k === 'team' && Array.isArray(v)) v = v.map(t => ({ id: t && t.id, name: t && (t.name || t.fullName || ''), branch: t && (t.branch || '') }));
     out[k] = v;
@@ -7929,6 +7936,20 @@ var sdcServer = require('./skill-center-server').install({ app, checkApiKey, sig
   dataDir: MEDIA_ROOT, s3: null, cluster: null, preload: null, putList, writeToDisk });
 require('./lms-videos').install({ app, express, checkApiKey, signedInUser, storeList, store, writeToDisk, writeHistory, publishChange,
   isPartnerSide: () => false, s3: null, dataDir: MEDIA_ROOT }).useSkillCenter(sdcServer);
+/* OPTION C+ RIYA INTEGRATION BRIDGE:
+   Exposes unified access.js-scoped /api/internal/ria/* direct business data APIs,
+   fixes missing POST /api/clients/pan-match, and proxies /api/ria/v1/* to the single
+   RIYA Master Gateway (127.0.0.1:8000) with HMAC user assertions. Leaves Employee Chat & Calls untouched. */
+const bossRiyaBridgeMod = require('./boss-riya-bridge');
+bossRiyaBridgeMod.mount(app, {
+  store, access, findUserById, signedInUser, checkApiKey,
+  riaEngineCall, RiaBuiltin, sdcServer, baseDir: __dirname,
+  writeHistory, publishChange,
+  readStoreArr: storeList,
+  writeStoreArr: putList,
+  bookAum: require('./public/book-aum'),
+  getServerPort: () => PORT,
+});
 app.use((req, res, next) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') return next();
   const p = req.path;

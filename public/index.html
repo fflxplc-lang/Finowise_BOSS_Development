@@ -16,6 +16,7 @@
      module of its own; it only defines functions, and BOSS calls them. -->
 <script src="/multi-asset.js"></script>
 <script src="/boss-calls.js" defer></script>
+<script src="/boss-riya-chat.js" defer></script>
 <!-- The Live AUM book, as RIA AI's total AUM reads it (the server require()s the same file). -->
 <script src="/book-aum.js"></script>
 <!-- Merge Clients: duplicate detection, the merge, and the names a merged
@@ -3800,7 +3801,15 @@ html.dark #aiTurns .ria-tile:hover{border-color:var(--teal,#5EC2DE)!important;bo
   font-size:18px!important;margin:0 0 9px!important;transition:transform .2s ease}
 #aiTurns .ria-tile:hover .ria-badge{transform:scale(1.08)}
 .ria-badge.amber{background:#FEF3C7;color:#D97706}.ria-badge.blue{background:#E0E7FF;color:#4338CA}.ria-badge.emerald{background:#D1FAE5;color:#059669}
-.ria-badge.violet{background:#EDE9FE;color:#7C3AED}.ria-badge.teal{background:#CCFBF1;color:#0F766E}.ria-badge.rose{background:#FFE4E6;color:#E11D48}
+.ria-badge.violet{background:#EDE9FE;color:#7C3AED}.ria-badge.teal{background:#CCFBF1;color:#0F766E}.ria-badge.rose{background:#FFE4E6;color:#E11D48}.ria-badge.sky{background:#E0F2FE;color:#0284C7}.ria-badge.indigo{background:#E0E7FF;color:#3730A3}
+.ria-mode-switch{display:inline-flex;align-items:center;gap:4px;background:rgba(15,23,42,.06);border:1px solid var(--line,#e2e8f0);border-radius:999px;padding:3px;margin:8px 14px 4px;align-self:flex-start}
+.ria-mode-tab{appearance:none;border:0;background:transparent;color:var(--muted,#475569);font-size:12px;font-weight:700;padding:6px 14px;border-radius:999px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;transition:all .18s ease}
+.ria-mode-tab:hover{color:var(--navy,#164B5E)}
+.ria-mode-tab.active{background:var(--navy,#164B5E);color:#fff;box-shadow:0 2px 8px rgba(22,75,94,.24)}
+.ria-mode-note{font-size:11px;color:var(--muted,#64748b);margin:0 14px 6px}
+.ria-handoff-row{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 2px}
+.ria-handoff-btn{appearance:none;background:var(--card,#fff);border:1px solid var(--line,#cbd5e1);color:var(--navy,#164B5E);font-size:11.5px;font-weight:600;padding:4px 9px;border-radius:8px;cursor:pointer}
+.ria-handoff-btn:hover{background:rgba(22,75,94,.08);border-color:var(--navy,#164B5E)}
 .ria-sub-panel{background:var(--card,#fff);border:1px solid var(--line,#E5E7EB);border-radius:14px;padding:14px;margin:10px 0 12px;animation:riaFadeInUp .25s ease}
 .ria-sub-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 12px}
 .ria-sub-title{font-size:13.5px;font-weight:700;color:var(--navy,#164B5E);display:flex;align-items:center;gap:7px}
@@ -37226,7 +37235,7 @@ function pdfRender(blocks, opts){
           if(ch.badge){ const t = riaMacroT(ch.badge.x), bv = Number(ch.badge.y);
             if(t != null && isFinite(bv)){ const c = bv > 0 ? tone.above : tone.below; dot(X(t), Y(bv), 3.2, c);
               const w = pdfTextWidth(pdfText(ch.badge.label), 7.4, true) + 12; pill(ch.badge.label, Math.min(PDF_W - PDF_MARGIN - w, X(t) - w + 8), Math.max(yb, Math.min(yt - 14, bv > 0 ? Y(bv) + 8 : Y(bv) - 20)), c, 7.4); } }
-        } else {
+    } else {
           const tone = {high: RED, low: GREEN, mid: PDF_C.muted};
           (ch.boxes || []).forEach(bx=>{ const a = riaMacroT(bx.from), e = riaMacroT(bx.to); if(a == null || e == null || e < t0 || a > t1) return;
             const xa = X(a), xe = X(e), c = tone[bx.tone] || tone.mid, w = Math.max(2, xe - xa);
@@ -40520,7 +40529,7 @@ function navigate(view, arg){
   }
   render();
   /* not while RIA AI is answering: the page it opened is drawn with its answer */
-  if(typeof ai !== 'undefined' && ai.open && !ai.busy && typeof aiDrawPanel === 'function') aiDrawPanel();
+  if(!window._skipAiDrawInRender && typeof ai !== 'undefined' && ai.open && !ai.busy && typeof aiDrawPanel === 'function') aiDrawPanel();
 }
 
 async function boot(){
@@ -40648,10 +40657,19 @@ async function boot(){
      ever being told what it is. */
   await apiLoadSecretState();
   appBooted = true;
-  /* A link straight into the Skill Development Center (/?view=skills, which
-     the /learning address leads to) opens it. */
-  { const q = new URLSearchParams(location.search), want = q.get('view'), course = q.get('course') || '';
-    if(want === 'skills'){ history.replaceState(null, '', location.pathname); navigate('skills', course); } }
+  /* Deep links into Skill Development Center (/?view=skills&course=...) and
+     safe CRM/task/report records (/?view=cms&id=...&drill=aum|sip, dst, rms). */
+  { const q = new URLSearchParams(location.search), want = q.get('view'), course = q.get('course') || '', recId = q.get('id') || '', drill = q.get('drill') || '';
+    const allowedDeepViews = new Set(['cms','lms','lng','rms','dst','queries','transactions','skills','reports','portfolio','dwt','djt','meetings','calls','mailbox']);
+    if(want === 'skills'){ history.replaceState(null, '', location.pathname); navigate('skills', course); }
+    else if(want && allowedDeepViews.has(want)){
+      history.replaceState(null, '', location.pathname);
+      navigate(want, recId || undefined);
+      if(want === 'cms' && recId && (drill === 'aum' || drill === 'sip')){
+        setTimeout(()=>{ try { if(typeof mdClientBook === 'function') mdClientBook(recId, drill); } catch(e){} }, 120);
+      }
+    }
+  }
   render();
   bootReport();
   /* Saves that never reached the server before the page was last closed. */
@@ -42398,7 +42416,7 @@ function render(){
   else if(currentView==='hrincentive') c.innerHTML = viewHrIncentive();
   else if(currentView==='hrappraisal') c.innerHTML = viewHrAppraisal();
   else { currentView='dashboard'; c.innerHTML = viewDashboard(); } // unknown view (e.g. a stale bookmark) falls back to Dashboard instead of crashing or showing stale content
-  seAlignTables();
+  seAlignTables(c);
   // The page was just rebuilt from values, so the number fields have their
   // plain digits back. Group them again.
   numInPaint(c);
@@ -42415,7 +42433,7 @@ function render(){
   syncFqWatch();
   // The assistant lives outside the page the app rebuilds, so a redraw must
   // put it back rather than leave a stale copy or lose an open conversation.
-  if(typeof aiDrawPanel === 'function') aiDrawPanel();
+  if(!window._skipAiDrawInRender && typeof aiDrawPanel === 'function') aiDrawPanel();
   if(typeof paintAppearanceTokens === 'function') paintAppearanceTokens();
   /* A link that still carries a member id opens their card over the list. */
   if(window._openProfileAfterDraw){
@@ -42502,12 +42520,13 @@ function alignTableHeads(root){
     if(tbl.__alignedRow === row) return;
     tbl.__alignedRow = row;
     const same = v => v==='start' ? 'left' : v==='end' ? 'right' : v;
+    const writes = [];
     ths.forEach((th,i)=>{
-      // Whatever the cell actually resolves to, however it got there: a class,
-      // an inline style, or the browser's own default.
+      // Batch all style reads before writes to avoid N forced style recalculations.
       const want = same(getComputedStyle(row.cells[i]).textAlign);
-      if(same(getComputedStyle(th).textAlign) !== want) th.style.textAlign = want;
+      if(same(getComputedStyle(th).textAlign) !== want) writes.push([th, want]);
     });
+    for(const [th, want] of writes) th.style.textAlign = want;
   });
 }
 /* The 7 Events callers know it by its old name. */
@@ -57970,9 +57989,14 @@ function dwtScrollToFocus(){
   if(!box || box._dwtPlaced) return;
   box._dwtPlaced = true;
   const st = dwtState(), key = st.weekStart + '|' + st.userId, kept = window._dwtScroll;
-  if(kept && kept.w === key){ box.scrollTop = kept.top; return; }
-  const row = document.getElementById('dwtgFocusRow'), headH = (box.querySelector('thead') || {}).offsetHeight || 0;
-  if(row) box.scrollTop = Math.max(0, row.offsetTop - headH);
+  const apply = () => {
+    if(!document.body.contains(box)) return;
+    if(kept && kept.w === key){ box.scrollTop = kept.top; return; }
+    const row = document.getElementById('dwtgFocusRow'), headH = (box.querySelector('thead') || {}).offsetHeight || 0;
+    if(row) box.scrollTop = Math.max(0, row.offsetTop - headH);
+  };
+  if(typeof requestAnimationFrame === 'function') requestAnimationFrame(apply);
+  else apply();
 }
 /* One click handler for every block. Planned and Actual are no longer two tabs (03-12-2026): a DWT
    activity opens one dialog with its plan and its actual together; a block read from another module
@@ -61406,7 +61430,7 @@ async function runDripJourneys(){
             status = r.ok ? 'Delivered' : 'Failed';
             error = r.ok ? null : (r.message||'The mail server refused it.');
           }catch(e){ status = 'Failed'; error = 'Could not reach the mail service — '+e.message; }
-        } else {
+    } else {
           status = 'Not Sent';
           error = channel==='Email' ? (mailChannel.message||'No email connector is set up.')
                                     : 'No '+channel+' delivery is wired up yet.';
@@ -66570,8 +66594,30 @@ function toggleConnector(id){
    ===================================================================== */
 const AI_PANEL_KEY = '_aiPanel';
 const AI_CONNECTOR_IDS = ['bossai','claude','gemini'];
-const ai = {open:false, busy:false, turns:[], context:null, draft:'', selection:null, activeClient:null, upload:null, subject:null,
+const ai = {open:false, busy:false, turns:[], chatTurns:[], taskTurns:[], workspaceMode:(function(){ /* the person's own choice; with none, the classic desk until RIYA answers (aiRefreshStatus) */ try { const m = localStorage.getItem('boss_riya_workspace_mode'); return m==='chat'?'chat':'task'; } catch(e){ return 'task'; } })(), chatFlow:null, taskFlow:null, context:null, draft:'', selection:null, activeClient:null, upload:null, subject:null,
             status:null, statusAt:0, report:null, error:null};
+function aiSwitchMode(next){
+  const target = next === 'task' ? 'task' : 'chat';
+  if(ai.busy) return;
+  if(ai.workspaceMode === 'task'){ ai.taskTurns = ai.turns; ai.taskFlow = ai.flow || null; }
+  else { ai.chatTurns = ai.turns; ai.chatFlow = ai.flow || null; }
+  ai.workspaceMode = target;
+  if(target === 'task'){ ai.turns = ai.taskTurns || []; ai.flow = ai.taskFlow || null; }
+  else { ai.turns = ai.chatTurns || []; ai.flow = ai.chatFlow || null; }
+  ai.error = null; ai.scrollAnchor = null;
+  try { localStorage.setItem('boss_riya_workspace_mode', target); } catch(e){}
+  if(window.bossRiyaChat && typeof window.bossRiyaChat.setMode === 'function') window.bossRiyaChat.setMode(target);
+  aiDrawPanel();
+}
+function aiHandoffToChat(prompt){
+  const q = String(prompt || '').trim();
+  if(!q || ai.busy) return;
+  aiSwitchMode('chat');
+  const el = document.getElementById('aiInput');
+  if(el) el.value = q;
+  ai.draft = q;
+  aiSend();
+}
 
 function iconSparkle(){
   return `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -66597,11 +66643,23 @@ function aiBlockedReason(){
   return 'The connected model is not answering. Everything else in BOSS carries on as normal.';
 }
 async function aiRefreshStatus(force){
-  if(!force && ai.status && Date.now()-ai.statusAt < 60000) return ai.status;
-  try{
-    const res = await fetch('/api/ai/status', {headers: apiHeaders()});
-    ai.status = res.ok ? await res.json() : {connectors:[]};
-  }catch(e){ ai.status = {connectors:[]}; }
+  // Never freeze a failed/unconnected status for 60s; check BOSS + RIYA in parallel for fast startup.
+  const riyaOk = !!(ai.riyaStatus && ai.riyaStatus.ok);
+  if(!force && ai.status && riyaOk && Date.now()-ai.statusAt < 60000) return ai.status;
+  const pBoss = fetch('/api/ai/status', {headers: apiHeaders(), cache:'no-store'})
+    .then(res => res.ok ? res.json() : {connectors:[]})
+    .catch(() => ({connectors:[]}));
+  const pRiya = (window.bossRiyaChat && typeof window.bossRiyaChat.checkHealth === 'function')
+    ? window.bossRiyaChat.checkHealth(!!force || !riyaOk).catch(() => ({ok:false}))
+    : Promise.resolve(ai.riyaStatus || {ok:false});
+  const [st, rs] = await Promise.all([pBoss, pRiya]);
+  ai.status = st || {connectors:[]};
+  if(window.bossRiyaChat && typeof window.bossRiyaChat.checkHealth === 'function') ai.riyaStatus = rs || {ok:false};
+  /* RIYA is live and the person has not picked a mode: open in Chat Mode, RIYA's own; an empty desk only, never mid-conversation */
+  let chosen = null; try { chosen = localStorage.getItem('boss_riya_workspace_mode'); } catch(e){}
+  if(ai.riyaStatus && ai.riyaStatus.ok && !chosen && ai.workspaceMode === 'task' && !ai.turns.length && !ai.busy){
+    ai.workspaceMode = 'chat'; ai.turns = ai.chatTurns || []; ai.flow = ai.chatFlow || null;
+  }
   ai.statusAt = Date.now();
   return ai.status;
 }
@@ -67093,7 +67151,10 @@ function aiCloseP(){ ai.open = false; aiDrawPanel(); }
    sign-in and permissions are not conversation state. */
 function aiClearTurns(){
   ai.conv = (ai.conv || 0) + 1;
-  ai.turns = []; ai.report = null; ai.error = null;
+  ai.turns = [];
+  if(ai.workspaceMode === 'task'){ ai.taskTurns = []; ai.taskFlow = null; ai.homeCat = null; }
+  else { ai.chatTurns = []; ai.chatFlow = null; }
+  ai.report = null; ai.error = null;
   ai.forceClient = null; ai.selection = null; ai.selectionEl = null; ai.activeClient = null; ai.upload = null; ai.subject = null; ai.staged = null; ai.stageErr = null;
   ai.scrollAnchor = null; ai.phase = ''; ai.busy = false; ai.draft = '';
   const el = document.getElementById('aiInput'); if(el) el.value = '';
@@ -67157,7 +67218,8 @@ function aiDrawPanel(){
   /* Where the reader was, before the panel is drawn again. */
   const was = document.getElementById('aiTurns');
   const keepTop = was ? was.scrollTop : null;
-  const conn = aiPickConnector();
+  const riyaOnline = !!(window.bossRiyaChat && ai.riyaStatus && ai.riyaStatus.ok);
+  const conn = aiPickConnector() || (riyaOnline ? { id: 'riya-option-c-plus', reach: 'private' } : null);
   const blocked = !conn;
   const sel = ai.selection;
   host.innerHTML = `
@@ -67176,19 +67238,34 @@ function aiDrawPanel(){
           <button class="btn sm ghost" onclick="aiCloseP()" aria-label="Close the assistant">✕</button>
         </div>
       </div>
+      <div class="ria-mode-switch" role="tablist" aria-label="RIYA Workspace Mode">
+        <button type="button" role="tab" aria-selected="${ai.workspaceMode!=='task'}" class="ria-mode-tab${ai.workspaceMode!=='task'?' active':''}" onclick="aiSwitchMode('chat')">💬 Chat Mode</button>
+        <button type="button" role="tab" aria-selected="${ai.workspaceMode==='task'}" class="ria-mode-tab${ai.workspaceMode==='task'?' active':''}" onclick="aiSwitchMode('task')">⚡ Task Mode</button>
+      </div>
+      <div class="ria-mode-note">${!(ai.riyaStatus && ai.riyaStatus.ok) ? (ai.workspaceMode==='task' ? 'Short, clickable &amp; guided workflow.' : 'RIYA is not connected on this server, so RIA AI answers here.') : ai.workspaceMode==='task' ? 'Same full RIYA — short, clickable &amp; guided workflow.' : 'Full RIYA Chat — reasoning, research, agents, MCPs &amp; memory.'}</div>
       <div class="ai-where">
         ${conn
-          ? `<span class="badge ${conn.reach==='private'?'ok':'warn'}">${conn.reach==='private'
+          ? `<span class="badge ${conn.reach==='private'?'ok':'warn'}">${conn.id==='riya-option-c-plus'
+              ? 'RIYA Option C+ connected — primary AI gateway online'
+              : conn.reach==='private'
               ? 'Your own model — nothing leaves your infrastructure'
               : 'A public API, privacy verified by an administrator'}</span>`
           : `<span class="badge danger">Not available</span>`}
       </div>
-      ${blocked? `<div class="ai-blocked">${esc(aiBlockedReason())}</div>` : ''}
+      ${blocked? `<div class="ai-blocked">${esc(aiBlockedReason())} <button type="button" class="btn sm ghost" style="margin-left:8px" onclick="aiRefreshStatus(true).then(()=>aiDrawPanel())">Retry</button></div>` : ''}
       <div class="ai-turns" id="aiTurns">
         ${ai.turns.length? ai.turns.map(t=>aiTurnHtml(t)).join('')
-          : `<div class="ai-hint">${riaMenuHtml(ai.homeCat || null, -1)}
-              <p class="small-note" style="margin:10px 0 0">It can see exactly what you can see, and nothing else. It cannot change a record — it drafts, explains, and builds reports you download.</p>
-            </div>`}
+          : (ai.workspaceMode==='task'
+              ? `<div class="ai-hint">${riaMenuHtml(ai.homeCat || null, -1)}
+                  <p class="small-note" style="margin:10px 0 0">Click any option above, or type below for a short &amp; clickable RIYA answer. Need deep analysis? Switch to <b>Chat Mode</b> anytime.</p>
+                </div>`
+              : `<div class="ai-hint">
+                  <p style="margin:4px 0 8px"><b>${esc(riaGreeting())}</b> Ask anything directly — markets, stocks, mutual funds, client records, SOPs, research, or coding.</p>
+                  <div class="ria-handoff-row">
+                    <button type="button" class="ria-handoff-btn" onclick="aiSwitchMode('task')">⚡ Open Task Mode (Clickable Options)</button>
+                  </div>
+                  <p class="small-note" style="margin:10px 0 0">It can see exactly what you can see, and nothing else.${ai.riyaStatus && ai.riyaStatus.ok ? ' Full RIYA Agents, Skills, MCPs &amp; Memory are active.' : ' RIYA is not connected on this server, so RIA AI answers.'}</p>
+                </div>`)}
         ${ai.busy && !ai.turns.some(t=>t.live)? `<div class="ai-turn ai-bot"><div class="ai-bubble ai-thinking"><span class="ai-dots" aria-hidden="true"><i></i><i></i><i></i></span>${esc(ai.phase || 'RIA AI is thinking')}</div></div>`:''}
         ${ai.error? `<div class="ai-turn ai-bot"><div class="ai-bubble ai-err">${esc(ai.error)}</div></div>`:''}
       </div>
@@ -67207,15 +67284,15 @@ function aiDrawPanel(){
           <span class="ria-attach-ico">${riaUpIcon(ai.staged.kind)}</span><span class="ria-attach-name">${esc(ai.staged.name)}</span>
           <span class="ria-attach-type ria-ft-${esc(String(ai.staged.kind || '').toLowerCase())}">${esc(String(ai.staged.kind || '').toUpperCase())}</span><span class="ria-attach-meta">${esc(riaUpSize(ai.staged.size))}</span>
           <button type="button" class="ria-attach-x" onclick="riaUpUnstage()" title="Remove the file" aria-label="Remove the attached file">✕</button></div>` : ''}${ai.stageErr ? `<div class="ria-attach-err" id="riaAttachErr">⚠ ${esc(ai.stageErr)}</div>` : ''}</div>` : ''}
-        <textarea id="aiInput" rows="2" placeholder="${ai.staged ? 'Ask about this file — or press Enter for the full review…' : blocked && !riaUpTyping() ? 'The assistant is not available' : 'Ask in English or Hinglish…'}"
-          ${blocked && !riaUpTyping()?'disabled':''} onkeydown="aiComposeKey(event)">${esc(ai.draft||'')}</textarea>
+        <textarea id="aiInput" rows="2" placeholder="${ai.staged ? 'Ask about this file — or press Enter for the full review…' : (blocked && ai.workspaceMode!=='task' && !riaUpTyping()) ? 'The assistant is not available' : ai.workspaceMode==='task' ? 'Enter Investor Name / ID, or ask a short task…' : 'Ask in English or Hinglish…'}"
+          ${(blocked && ai.workspaceMode!=='task' && !riaUpTyping())?'disabled':''} onkeydown="aiComposeKey(event)">${esc(ai.draft||'')}</textarea>
         <div class="ria-composer-bar">
           <div class="ria-composer-tools">
             <input type="file" id="riaUpFile" accept=".xlsx,.xls,.csv,.pdf,application/pdf,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden onchange="riaUpRead(this)">
             <button type="button" class="ria-tool ria-up-btn" ${ai.busy?'disabled':''} onclick="riaUpPick()" title="Attach statement (.xlsx, .csv, .pdf)" aria-label="Attach a statement (.xlsx, .xls, .csv, .pdf)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M12 18v-6"/><path d="m9 15 3-3 3 3"/></svg><span>Attach</span></button>
-            <button type="button" class="ria-tool ria-menu-btn" ${blocked||ai.busy?'disabled':''} onclick="riaShowMenu()" title="Quick prompts — main menu" aria-label="Main menu">☰</button>
+            <button type="button" class="ria-tool ria-menu-btn" ${ai.busy?'disabled':''} onclick="riaShowMenu()" title="Quick prompts — main menu" aria-label="Main menu">☰</button>
           </div>
-          <button type="button" class="ria-send" id="aiSendBtn" ${(blocked && !riaUpTyping())||ai.busy?'disabled':''} onclick="aiSend()"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg><span>Send</span></button>
+          <button type="button" class="ria-send" id="aiSendBtn" ${(blocked && ai.workspaceMode!=='task' && !riaUpTyping())||ai.busy?'disabled':''} onclick="aiSend()"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg><span>Send</span></button>
         </div>
       </div>
       <div class="ai-foot">Answers are generated. Check anything you are going to act on — and nothing here changes a BOSS record.</div>
@@ -67298,7 +67375,7 @@ function riaExpandShort(text){
   const low = src.toLowerCase(), done = new Set();
   Object.keys(RIA_SHORT_FORMS).forEach(k=>{ if(low.indexOf(RIA_SHORT_FORMS[k].toLowerCase()) >= 0) done.add(k); });
   return src.split('\n').map(line=>{
-    if(/^\s*\|/.test(line) || /^\s*#/.test(line) || /https?:\/\//.test(line)) return line;
+    if(/^\s*\|/.test(line) || /^\s*#/.test(line) || /https?:\/\/|\/api\/sops\/pdf\/|\/\?view=/.test(line)) return line;
     return line.replace(RIA_SHORT_RE, (m, pre, code)=>{
       if(done.has(code)) return m;
       done.add(code);
@@ -67306,10 +67383,111 @@ function riaExpandShort(text){
     });
   }).join('\n');
 }
+function aiIsSafeAppDeepLink(url){
+  return /^\/\?view=(?:cms|lms|lng|rms|dst|queries|transactions|skills|reports|portfolio|dwt|djt|meetings|calls|mailbox)(?:&[A-Za-z0-9_=%.\-]{1,180})*$/.test(String(url || ''));
+}
+function aiNormalizeInternalUrl(url){
+  let u = String(url || '').trim();
+  u = u.replace(/^https?:\/\/(?:api\.riya\.local|riya\.local|127\.0\.0\.1(?::\d+)?|localhost(?::\d+)?)(\/(?:api\/sops\/pdf\/|\?view=)[^\s)]*)$/i, '$1');
+  return u;
+}
+function aiIsSafeSopPdfLink(url){
+  return /^\/api\/sops\/pdf\/[A-Za-z0-9%._()&+\- ]{1,240}\.pdf$/i.test(String(url || '')) && String(url || '').indexOf('..') < 0;
+}
+if(!window._riaAppLinkHandlerBound){
+  window._riaAppLinkHandlerBound = true;
+  document.addEventListener('click', async function(ev){
+    const sopA = ev.target && ev.target.closest ? ev.target.closest('a.ria-sop-link') : null;
+    if(sopA && !ev.metaKey && !ev.ctrlKey && !ev.shiftKey && !ev.altKey && ev.button === 0){
+      ev.preventDefault();
+      const rawFile = sopA.getAttribute('data-sop-pdf') || '';
+      if(!rawFile) return;
+      try {
+        if(typeof riaSopLoad === 'function') await riaSopLoad(false);
+        const list = (typeof riaSopList === 'function') ? riaSopList() : [];
+        let hit = list.find(x => x && String(x.pdfFile || '') === rawFile);
+        if(!hit && typeof riaSopLoad === 'function'){
+          await riaSopLoad(true);
+          const fresh = (typeof riaSopList === 'function') ? riaSopList() : [];
+          hit = fresh.find(x => x && String(x.pdfFile || '') === rawFile);
+        }
+        if(hit && hit.id && typeof riaSopView === 'function'){
+          riaSopView(hit.id);
+    } else {
+          // Authenticated fallback blob open if registry entry lookup fails
+          const r = await fetch('/api/sops/pdf/' + encodeURIComponent(rawFile), {headers: (typeof apiHeaders === 'function' ? apiHeaders() : {}), credentials: 'same-origin', cache: 'no-store'});
+          if(!r.ok){ if(typeof toast === 'function') toast('Could not open SOP guide (HTTP ' + r.status + ')'); return; }
+          const blob = await r.blob();
+          const objUrl = URL.createObjectURL(blob);
+          window.open(objUrl, '_blank', 'noopener,noreferrer');
+          setTimeout(()=>URL.revokeObjectURL(objUrl), 60000);
+        }
+      } catch(e){ if(typeof toast === 'function') toast('Could not open SOP guide: ' + (e.message || e)); }
+      return;
+    }
+    const a = ev.target && ev.target.closest ? ev.target.closest('a.ria-app-link') : null;
+    if(!a || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) return;
+    const href = a.getAttribute('href') || '';
+    if(!aiIsSafeAppDeepLink(href)) return;
+    ev.preventDefault();
+    try {
+      const u = new URL(href, location.origin);
+      const view = u.searchParams.get('view');
+      const recId = u.searchParams.get('id') || u.searchParams.get('course') || '';
+      const drill = u.searchParams.get('drill') || '';
+      if(view && typeof navigate === 'function'){
+        navigate(view, recId || undefined);
+        if(view === 'cms' && recId && (drill === 'aum' || drill === 'sip') && typeof mdClientBook === 'function'){
+          setTimeout(()=>{ try { mdClientBook(recId, drill); } catch(e){} }, 100);
+        }
+      }
+    } catch(e) {}
+  });
+}
 function aiFormat(text){
   text = riaExpandShort(text);
-  /* **bold**, and _italic_ when the underscores stand at word edges (so a file name like Value_Matrix_x.pdf is left alone) */
-  const inline = t => esc(t).replace(/\*\*([^*\n]+)\*\*/g,'<b>$1</b>').replace(/(^|[\s(])_([^_\n]+?)_(?=$|[\s).,;:!?])/g, '$1<i>$2</i>');
+  /* Safe inline Markdown: http(s) links, verified /api/sops/pdf/*.pdf (opens built-in read-only viewer), same-origin /?view=... deep links; strips dead # links */
+  const inline = t => {
+    const links = [];
+    let s = String(t || '').replace(/\[([^\]]{1,120})\]\(([^)\s]+)\)/g, (m, label, rawUrl) => {
+      const url = aiNormalizeInternalUrl(rawUrl);
+      if(aiIsSafeSopPdfLink(url)){
+        const encoded = url.replace(/^\/api\/sops\/pdf\//i, '');
+        let decoded = encoded;
+        try { decoded = decodeURIComponent(encoded); } catch(e) {}
+        const idx = links.length;
+        links.push('<a href="' + esc(url) + '" class="ria-md-link ria-sop-link" data-sop-pdf="' + esc(decoded) + '" title="Open read-only SOP PDF viewer">' + esc(label) + '</a>');
+        return '\x00LINK' + idx + '\x00';
+      }
+      if(/^https?:\/\//i.test(url)){
+        const idx = links.length;
+        links.push('<a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer" class="ria-md-link">' + esc(label) + '</a>');
+        return '\x00LINK' + idx + '\x00';
+      }
+      if(aiIsSafeAppDeepLink(url)){
+        const idx = links.length;
+        links.push('<a href="' + esc(url) + '" class="ria-md-link ria-app-link" data-ria-app-link="1">' + esc(label) + '</a>');
+        return '\x00LINK' + idx + '\x00';
+      }
+      if(/^#/.test(url) || /^(?:javascript|data|vbscript):/i.test(url) || url === 'about:blank'){
+        return label;
+      }
+      return m;
+    });
+    const codes = [];
+    s = s.replace(/`([^`\n]+)`/g, (m, c) => {
+      const idx = codes.length;
+      codes.push('<code class="ria-md-code">' + esc(c) + '</code>');
+      return '\x00CODE' + idx + '\x00';
+    });
+    s = esc(s)
+      .replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')
+      .replace(/(^|[\s(])\*([^*\n]+?)\*(?=$|[\s).,;:!?])/g, '$1<i>$2</i>')
+      .replace(/(^|[\s(])_([^_\n]+?)_(?=$|[\s).,;:!?])/g, '$1<i>$2</i>');
+    s = s.replace(/\x00CODE(\d+)\x00/g, (m, i) => codes[+i] || '');
+    s = s.replace(/\x00LINK(\d+)\x00/g, (m, i) => links[+i] || '');
+    return s;
+  };
   const lines = String(text||'').split('\n'), out = [];
   let buf = [];
   const flush = () => { if(buf.length){ out.push(buf.map(inline).join('<br>')); buf = []; } };
@@ -67317,7 +67495,20 @@ function aiFormat(text){
   const isSep = l => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l);
   const cells = l => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c=>c.trim());
   const numeric = c => /^[-+]?(₹|Rs\.?\s*)?[-+]?[\d,]+(\.\d+)?\s*(%|L|Cr|K)?(\/mo)?$/i.test(c.replace(/\*\*/g, ''));
+  const cleanLatex = s => String(s || '')
+    .replace(/\\text\{([^}]*)\}/g, '$1')
+    .replace(/\\times/g, '×')
+    .replace(/\\cdot/g, '·')
+    .replace(/\\div/g, '÷')
+    .replace(/\\frac\{([^}]*)\}\{([^}]*)\}/g, '($1 / $2)')
+    .replace(/\\%/g, '%')
+    .replace(/\\,/g, ' ')
+    .trim();
   for(let i = 0; i < lines.length; i++){
+    if(/^\s*\$\$(.+)\$\$\s*$/.test(lines[i])){ flush(); const m = lines[i].match(/^\s*\$\$(.+)\$\$\s*$/); out.push('<div class="ria-md-math" style="margin:6px 0"><code class="ria-md-code">' + esc(cleanLatex(m[1])) + '</code></div>'); continue; }
+    if(/^\s*(?:---+|___+|\*\*\*+)\s*$/.test(lines[i])){ flush(); out.push('<hr class="ria-md-hr" style="border:0;border-top:1px solid rgba(148,163,184,0.28);margin:10px 0">'); continue; }
+    const bq = lines[i].match(/^\s*>\s?(.*)$/);
+    if(bq){ flush(); const qLines = [bq[1]]; while(i + 1 < lines.length && /^\s*>\s?/.test(lines[i + 1])){ i++; qLines.push(lines[i].replace(/^\s*>\s?/, '')); } out.push('<blockquote class="ria-md-bq" style="border-left:3px solid #38bdf8;margin:6px 0;padding:4px 10px;opacity:0.95">' + qLines.map(inline).join('<br>') + '</blockquote>'); continue; }
     const hd = lines[i].match(/^\s*(#{1,4})\s+(.+?)\s*#*\s*$/);
     if(hd){ flush(); out.push('<div class="ria-md-h" style="font-weight:700;font-size:' + (hd[1].length <= 2 ? '1.08em' : '1em') + ';margin:2px 0 6px">' + inline(hd[2]) + '</div>'); continue; }
     if(isRow(lines[i]) && i + 1 < lines.length && isSep(lines[i + 1])){
@@ -67874,6 +68065,100 @@ async function aiPageOutdated(){
     return !!(theirs && theirs !== mine);
   }catch(e){ return false; }
 }
+function riaGetActiveBossClient(){
+  try {
+    const scr = typeof aiContextOf==='function' ? aiContextOf() : ai.context;
+    const onScreen = scr && scr.module==='CMS' && scr.recordId && scr.recordId !== ai.droppedRecord ? scr.recordId : null;
+    const id = ai.activeClient || onScreen || null;
+    if(id && typeof riaPersonById==='function'){
+      const pc = riaPersonById(id);
+      if(pc && (typeof bossCanSeeClient!=='function' || bossCanSeeClient(pc))) return pc;
+    }
+  } catch(e){}
+  return null;
+}
+function riaLiveMandateSnapshot(c){
+  if(!c) return '';
+  const nm = clientDisplayName(c);
+  const code = c.uccNo || c.canIinNo || (typeof clientCode==='function' ? clientCode(c) : '') || c.id;
+  const st = (typeof RIA_SEGMENTS!=='undefined' && RIA_SEGMENTS.mandate) ? RIA_SEGMENTS.mandate.of(c) : (c.mandateStatus || 'Not recorded');
+  const hist = Array.isArray(c.blueprintHistory) ? c.blueprintHistory : [];
+  const mEvt = hist.slice().reverse().find(h => h && /mandate/i.test(String(h.state || '')));
+  const mDate = c.mandateDate || c.mandateApprovedDate || (mEvt && mEvt.at) || '';
+  const accRaw = String(c.accNo || c.bankAccNo || '').replace(/\D/g, '');
+  const sips = (DB.platformSips||[]).filter(s=>riaIdsOf(c).includes(s.clientId) && !s.deletedAt);
+  const sipM = numVal(riaSip(c));
+  const lines = [
+    '**Live BOSS Mandate Status — ' + nm + ' (`' + code + '`)**',
+    '- **Mandate Status:** ' + st,
+    '- **Mandate Completed / Date:** ' + (mDate ? riaDate(mDate) : 'Not recorded yet (mandate not completed in BOSS)'),
+    '- **Mandate Type:** ' + (c.mandateType || 'Not recorded'),
+    '- **Onboarding Stage:** ' + (c.cmsStage || c.stage || '—') + (c.dateOfOnboarding ? ' · Onboarded: ' + riaDate(c.dateOfOnboarding) : ''),
+    '- **KYC Status:** ' + (c.kycStatus || '—') + ' · **Account Activated:** ' + (c.accountActivated || '—'),
+    '- **Bank Details:** ' + ([c.bankName, c.ifsc ? 'IFSC ' + c.ifsc : '', accRaw.length >= 4 ? 'A/c ****' + accRaw.slice(-4) : ''].filter(Boolean).join(' · ') || 'Not recorded'),
+    '- **Active SIPs:** ' + (sips.length ? sips.length + ' (' + money(sipM) + '/mo)' : 'None on file'),
+    '',
+    '---',
+    '',
+  ];
+  return lines.join('\n');
+}
+function riaSmartChatActions(q, replyText, c){
+  const qLow = String(q || '').toLowerCase();
+  const t = qLow + ' ' + String(replyText || '').toLowerCase();
+  const isMandate = /\b(mandat(?:e|ory)|e-?mandate|nach|enach|autopay|auto-?debit)\b/i.test(qLow);
+  const isMarket = /\b(nifty|sensex|bank\s*nifty|vix|stock|share|hdfc|icici|reliance|tcs|market|gainer|loser|mood|valuation|p\/e)\b/i.test(qLow);
+  const isSop = /\b(sop|transmission|zip-\d+|procedure|process|cheque|euin|bounce|fatca|iin)\b/i.test(qLow);
+  const isKyc = /\b(kyc|ckyc|kra|fatca|iin|ucc|onboarding|nominee)\b/i.test(qLow);
+  const isPortfolio = /\b(portfolio|holding|aum|sip|folio|tax|ltcg|stcg|capital\s*gain|transaction|txn|redeem)\b/i.test(qLow);
+  const chips = [];
+  // Priority 1: Explicit Market Pulse query -> ONLY market chips (never pollute with unrelated client chips)
+  if(isMarket && !isMandate && !isPortfolio){
+    chips.push({label:'📊 Live Indices Snapshot', act:{t:'say', text:'Aaj ka live market summary short mein do: NIFTY 50, Sensex, Bank Nifty, India VIX'}});
+    chips.push({label:'🔍 HDFC vs ICICI', act:{t:'say', text:'HDFC Bank vs ICICI Bank short comparison do'}});
+    chips.push({label:'🚀 NSE Gainers & Losers', act:{t:'say', text:'Aaj ke NSE top gainers aur losers short table mein dikhao'}});
+    chips.push({label:'📉 Market Mood & P/E', act:{t:'say', text:'Market mood aur index P/E valuation short mein batao'}});
+  }
+  // Priority 2: Explicit SOP query -> ONLY SOP chips (never pollute with unrelated client chips)
+  else if(isSop && !isMandate && !isPortfolio){
+    chips.push({label:'📚 All SOPs (Task Mode)', act:{t:'menu'}});
+    chips.push({label:'🔁 Transmission SOP (PDF)', act:{t:'say', text:'client ka transmisson karnekeliye kya karnahe'}});
+    chips.push({label:'🧾 IIN & FATCA SOP (PDF)', act:{t:'say', text:'HOW TO APPROVE IIN & FATCA LINK SOP steps'}});
+    chips.push({label:'🏦 Cheque Upload SOP (PDF)', act:{t:'say', text:'how to upload cheque SOP steps'}});
+  }
+  // Priority 3: Client-specific actions when a client is active
+  else if(c){
+    if(isMandate || isKyc){
+      chips.push({label:'🏦 Mandate Status', act:{t:'topic', topic:'mandate', clientId:c.id}});
+      chips.push({label:'🪪 KYC & IIN Status', act:{t:'topic', topic:'kyc', clientId:c.id}});
+      chips.push({label:'📅 Active SIPs', act:{t:'topic', topic:'sip', clientId:c.id}});
+      chips.push({label:'🔄 Transactions', act:{t:'topic', topic:'txn', clientId:c.id}});
+      chips.push({label:'↗ Open ' + clientDisplayName(c), act:{t:'open', id:c.id}});
+    } else if(isPortfolio){
+      chips.push({label:'📊 Current Portfolio', act:{t:'topic', topic:'holdings', clientId:c.id}});
+      chips.push({label:'💼 Investment Summary', act:{t:'topic', topic:'summary', clientId:c.id}});
+      chips.push({label:'🧾 Tax Report', act:{t:'topic', topic:'tax', clientId:c.id}});
+      chips.push({label:'🗂️ Folio Details', act:{t:'topic', topic:'folio', clientId:c.id}});
+      chips.push({label:'↗ Open ' + clientDisplayName(c), act:{t:'open', id:c.id}});
+    }
+  } else if(isMandate){
+    chips.push({label:'🏦 Check Client Mandate', act:{t:'start_lookup', topic:'mandate', label:'Mandate Status'}});
+    chips.push({label:'🪪 Check Client KYC', act:{t:'start_lookup', topic:'kyc', label:'KYC & IIN Status'}});
+    chips.push({label:'📅 Check Client SIPs', act:{t:'start_lookup', topic:'sip', label:'SIP Status'}});
+    chips.push({label:'🔍 Search Investor', act:{t:'start_lookup', topic:'menu_client', label:'Investor Search'}});
+  } else if(isKyc || isPortfolio){
+    chips.push({label:'🔍 Search Investor', act:{t:'start_lookup', topic:'menu_client', label:'Investor Search'}});
+    if(isKyc) chips.push({label:'🪪 Check KYC Status', act:{t:'start_lookup', topic:'kyc', label:'KYC & IIN Status'}});
+    if(isPortfolio) chips.push({label:'📊 Current Portfolio', act:{t:'start_lookup', topic:'holdings', label:'Current Portfolio'}});
+    if(isPortfolio) chips.push({label:'🧾 Tax Report', act:{t:'start_lookup', topic:'tax', label:'Tax Report'}});
+  }
+  if(chips.length && chips.length < 7){
+    chips.push({label:'⚡ Task Mode Menu', act:{t:'menu'}});
+  }
+  // Deduplicate labels and cap at 6 clean chips
+  const seen = new Set();
+  return chips.filter(x => { if(seen.has(x.label)) return false; seen.add(x.label); return true; }).slice(0, 6);
+}
 async function aiSend(){
   const el = document.getElementById('aiInput');
   const q = (el ? el.value : ai.draft || '').trim();
@@ -67883,6 +68168,16 @@ async function aiSend(){
   ai.error = null;
   ai.turns.push({role:'user', content:q});
   aiAnchorTurn(ai.turns.length - 1);
+  const awaitingFast = !!(ai.flow && ai.flow.step==='await_value');
+  const navFast = awaitingFast ? null : bossPageOpenIntent(q);
+  if(navFast){
+    /* Instant local screen navigation: skip /api/health round-trip and redundant busy/render redraws. */
+    window._skipAiDrawInRender = true;
+    try { bossOpenNow(q, navFast); } finally { window._skipAiDrawInRender = false; }
+    aiDrawPanel();
+    ai.scrollAnchor = null;
+    return;
+  }
   ai.busy = true; aiDrawPanel();
   const conv = ai.conv || 0;
   if(!ai.outdatedSaid && await aiPageOutdated()){
@@ -67892,7 +68187,9 @@ async function aiSend(){
   }
   let out;
   try{
-    const awaiting = !!(ai.flow && ai.flow.step==='await_value');
+    /* Option C+: route through RIYA Master Gateway when bridge is online (RIYA is primary intelligence;
+       keeps instant screen navigation client-side and falls back gracefully if RIYA is offline). */
+    const awaiting = awaitingFast;
     /* "kaise nikala / why / summary do" right after an answer that kept its method; a typed answer at an SOP fork; the name after "Which client?" for a form */
     const explainQ = riaExplainIntent(q);
     const treeTyped = explainQ ? null : riaTreeTyped(q);
@@ -67901,6 +68198,33 @@ async function aiSend(){
     if(explainQ || treeTyped || formTyped){
       out = explainQ ? riaExplainAnswer(explainQ) : treeTyped ? (await riaTreeGo(ai.flow.id, treeTyped), {}) : formTyped;
     } else {
+    /* Task Mode greeting/menu trigger: typing "hi" / "hello" / "menu" shows ALL clickable main options instantly */
+    if(ai.workspaceMode === 'task' && !awaiting && !ai.staged && /^(?:hi+|hello+|hey+|hlo|namaste|good\s*(?:morning|afternoon|evening)|happy\s*(?:morning|afternoon|evening)|menu|main\s*menu|start|options?|help|show\s*(?:menu|options))[\s!.?]*$/i.test(q)){
+      ai.busy = false; ai.flow = null;
+      riaPushBot({content:'Hi! Choose any option below to continue (everything is clickable):', ui:{kind:'menu', open:null}});
+      aiAnchorTurn(ai.turns.length - 1);
+      aiDrawPanel();
+      ai.scrollAnchor = null;
+      return;
+    }
+    if(window.bossRiyaChat && !awaiting && !(ai.staged)){
+      const isTaskMode = ai.workspaceMode === 'task';
+      const activeClientObj = isTaskMode ? riaGetActiveBossClient() : null;
+      const wantsMandateCheck = isTaskMode && /\b(mandat(?:e|ory)|e-?mandate|nach|enach|autopay|auto-?debit)\b/i.test(q);
+      const qForRiya = (wantsMandateCheck && activeClientObj)
+        ? q + '\n[BOSS Active Client Context: ' + clientDisplayName(activeClientObj) + ' (' + activeClientObj.id + ')]'
+        : q;
+      const riyaReply = await window.bossRiyaChat.tryHandleChat(qForRiya, { mode: isTaskMode ? 'task' : 'auto' });
+      if(riyaReply !== null){
+        if(conv !== (ai.conv || 0)) return;
+        const prefix = (wantsMandateCheck && activeClientObj) ? riaLiveMandateSnapshot(activeClientObj) : '';
+        const finalText = prefix + riyaReply;
+        const smartActions = isTaskMode ? riaSmartChatActions(q, riyaReply, activeClientObj) : [];
+        ai.turns.push({role:'assistant', content: finalText, via:'riya_option_c_plus', actions: smartActions.length ? smartActions : undefined});
+        out = { ok: true, content: finalText };
+      }
+    }
+    if(!out){
     /* a question about the file just read stays on the file */
     const upQ = !awaiting && riaUpFollowUp(q);
     /* "What is DST?" — BOSS's own name for a module; a question that names a Dashboard card is read off that card */
@@ -67947,6 +68271,7 @@ async function aiSend(){
         : resQ ? await riaResRun(resQ, q)
         : riaTotalAumIntent(q) && !ai.forceClient ? await riaTotalAumTurn()
         : aiLooksLikeReport(q) ? await aiRunReport(q) : await bossRunChat(q);
+    }
     }
     }
   }catch(e){ aiIgnoreStale(e); return; }
@@ -71929,39 +72254,56 @@ function riaKpisSvgHtml(ch){
    the same way, and so is "Varanasi branch ke clients ka DOB wise data".
    ===================================================================== */
 const RIA_LOOKUP_TOPICS = {
+  menu_client: 'Client Options & Quick Actions',
   kyc:      'KYC & Account Opening Status',
   mandate:  'Mandate Status',
   txn:      'Transaction Status',
   sip:      'SIP Status',
   redeem:   'Redemption Status',
-  holdings: 'Holdings & Portfolio Valuation',
+  holdings: 'Current Portfolio & Valuation',
+  summary:  'Investment Summary',
+  folio:    'Folio Details',
+  tax:      'Tax Report / Capital Gains',
   dob:      'Date of Birth (DOB) & Client Profile List',
   tasks:    'Open Tasks',
   profile:  'Client Profile',
   personal: 'Personal Details (DOB, PAN, Mobile, Email)',
 };
 const RIA_MENU = [
-  {id:'most', icon:'⭐', title:'Most Asked', blurb:'KYC, mandate, transactions, SIPs, redemptions',
-   subs:[['kyc'], ['mandate'], ['txn'], ['sip'], ['redeem'], ['q:How do I register an e-Mandate? What is the process?', 'Register e-Mandate']]},
-  {id:'status', icon:'🔎', title:'Check Status', blurb:'Any investor: KYC, mandate, IIN, SIPs, holdings, DOB',
-   subs:[['kyc'], ['mandate'], ['txn'], ['sip'], ['holdings'], ['dob'], ['tasks'], ['q:What is the KYC process for a new investor? Steps and documents.', 'Register e-Mandate / KYC Process']]},
-  {id:'reports', icon:'📄', title:'Statements & Reports', blurb:'Valuation, branch / DOB lists, SIP book, capital gains',
-   subs:[['holdings', 'Portfolio Valuation & PDF'], ['dob', 'Branch-wise Client / DOB Report'], ['sip', 'SIP Book Report'],
-     ['q:tax harvesting capital gain report', 'Capital Gain / Tax Harvesting Report'], ['q:complete risk analysis and future projection with pdf', 'Risk & Projection PDF']]},
-  {id:'advisory', icon:'📈', title:'Portfolio & Advisory', blurb:'Analysis, switches, risk, buckets, projections',
+  {id:'search', icon:'👤', title:'Investor Search', blurb:'Search client by Name, PAN, Mobile, UCC or Branch',
+   subs:[['mode:name', '1. Investor Name (Recommended)'], ['mode:pan', '2. Investor PAN Number (Masked)'], ['mode:mobile', '3. Investor Mobile Number'], ['mode:ucc', '4. UCC / IIN / Client ID'], ['mode:branch', '5. Branch / RM Name'], ['mode:all', '6. All Visible Clients']]},
+  {id:'status', icon:'🔎', title:'Check Status', blurb:'KYC, mandate, transactions, SIP, redemptions, tasks',
+   subs:[['kyc'], ['mandate'], ['txn'], ['sip'], ['redeem'], ['tasks'], ['dob']]},
+  {id:'market', icon:'📊', title:'Market Pulse (Live)', blurb:'NIFTY, Sensex, Bank Nifty, VIX, stocks & MF check',
+   subs:[['q:Aaj ka live market summary short mein do: NIFTY 50, Sensex, Bank Nifty, India VIX', 'Live Indices Snapshot'], ['q:HDFC Bank vs ICICI Bank short comparison do', 'HDFC Bank vs ICICI Bank'], ['q:Aaj ke NSE top gainers aur losers short table mein dikhao', 'NSE Gainers & Losers'], ['q:Market mood aur index P/E valuation short mein batao', 'Market Mood & Valuation']]},
+  {id:'statements', icon:'📄', title:'Statements', blurb:'Account holdings, SIP book, folio details & tax report',
+   subs:[['holdings', 'Account Statement / Holdings'], ['sip', 'SIP Book Statement'], ['folio', 'Folio Details'], ['tax', 'Tax Report / Capital Gains'], ['dob', 'Branch / DOB Client List']]},
+  {id:'reports', icon:'📑', title:'Reports', blurb:'Portfolio valuation, investment summary & PDF reports',
+   subs:[['holdings', 'Portfolio Valuation & PDF'], ['summary', 'Investment Summary'], ['dob', 'Branch-wise Client / DOB Report'],
+     ['tax', 'Capital Gain / Tax Harvesting Report'], ['q:complete risk analysis and future projection with pdf', 'Risk & Projection PDF']]},
+  {id:'portfolio', icon:'💼', title:'Portfolio', blurb:'Current holdings, summary, transactions, SIP & folios',
+   subs:[['holdings', 'Current Portfolio'], ['summary', 'Investment Summary'], ['txn', 'Transactions'], ['sip', 'SIP Status'], ['folio', 'Folio Details'], ['tax', 'Tax Report / Capital Gains']]},
+  {id:'advisory', icon:'📈', title:'Advisory', blurb:'Analysis, switches, risk metrics, buckets & projections',
    subs:[['q:complete portfolio analysis', 'Complete Portfolio Analysis'], ['q:hold reduce switch portfolio analysis', 'Hold / Reduce / Switch'],
      ['q:risky to safe switch', 'Risky-to-Safe Switch'], ['q:complete risk analysis sharpe beta standard deviation', 'Sharpe / Beta / SD Risk Analysis'],
      ['q:suggestions of bucket strategy, GAB, HUF, trust and legacy', '3-Bucket / GAB / HUF / Legacy'], ['q:recommended fund basket by risk profile', 'Recommended Fund Basket'],
      ['q:future projection', 'Future Projection']]},
-  {id:'self', icon:'🛠️', title:'Self Service & SOPs', blurb:'eKYC, mandates, transfers, LA MF, nominee, transmission',
-   subs:[['q:fresh eKYC process steps documents', 'Fresh eKYC'], ['q:physical KYC process steps documents', 'Physical KYC'], ['q:mandate registration process steps', 'Mandate Registration'],
+  {id:'self', icon:'🛠️', title:'Self Service', blurb:'Mandates, eKYC, nominee/bank, broker change & screens',
+   subs:[['q:How do I register an e-Mandate? What is the process?', 'Register e-Mandate'], ['q:fresh eKYC process steps documents', 'Fresh eKYC'], ['q:physical KYC process steps documents', 'Physical KYC'],
      ['q:change of broker process steps documents', 'Change of Broker'], ['q:transfer of units process', 'Transfer of Units'], ['q:loan against mutual funds LAMF', 'LA MF'],
-     ['q:nominee and bank update process steps documents', 'Nominee / Bank Update'], ['q:transmission process documents', 'Transmission'], ['screens', 'Open Any BOSS Screen']]},
-  {id:'help', icon:'🆘', title:'Help & Support', blurb:'QMS tickets, escalation matrix, TATs',
+     ['q:nominee and bank update process steps documents', 'Nominee / Bank Update'], ['screens', 'Open Any BOSS Screen']]},
+  {id:'sops', icon:'📚', title:'SOPs', blurb:'219 internal SOPs & verified read-only PDF guides',
+   subs:[['q:client ka transmisson karnekeliye kya karnahe', 'Transmission Process (PDF)'], ['q:non financial service process SOP steps', 'Non-Financial Service (PDF)'],
+     ['q:HOW TO APPROVE IIN & FATCA LINK SOP steps', 'IIN & FATCA Approval (PDF)'], ['q:how to upload cheque SOP steps', 'Cheque Upload (PDF)'],
+     ['q:online registration for individuals SOP steps', 'Online Registration (PDF)'], ['q:KYC Non Individual SOP steps', 'KYC Non-Individual (PDF)'],
+     ['q:SIP bounce report SOP steps', 'SIP Bounce Report SOP'], ['q:EUIN remediation process SOP steps', 'EUIN Remediation SOP']]},
+  {id:'help', icon:'🆘', title:'Help & Support', blurb:'QMS tickets, escalation matrix & TATs',
    subs:[['qms', 'QMS Ticket Status'], ['escalation', 'Level 1 / 2 / 3 Escalation Matrix'], ['tat', 'TATs']]},
+  {id:'most', icon:'⭐', title:'Most Asked', blurb:'Quick access to top daily RM tasks',
+   subs:[['menu_client', 'Find Client & Next Actions'], ['kyc'], ['mandate'], ['txn'], ['sip'], ['redeem'], ['q:How do I register an e-Mandate? What is the process?', 'Register e-Mandate']]},
 ];
-const RIA_MODES = [['name', 'Investor Name'], ['ucc', 'UCC / IIN / Client ID'], ['pan', 'PAN Number'], ['mobile', 'Mobile Number'], ['branch', 'Branch / RM Name'], ['all', 'All Visible Clients (Summary & Graphical Chart)']];
-const RIA_ASK_FOR = {name:'Investor Name', ucc:'UCC or IIN or Client ID', pan:'PAN No.', mobile:'Mobile No.', branch:'Branch or RM Name'};
+const RIA_MODES = [['name', 'Investor Name'], ['pan', 'Investor PAN Number'], ['mobile', 'Investor Mobile Number'], ['ucc', 'UCC / IIN / Client ID'], ['branch', 'Branch / RM Name'], ['all', 'All Visible Clients (Summary & Graphical Chart)']];
+const RIA_ASK_FOR = {name:'your client Name', ucc:'your client UCC / IIN / Client ID', pan:'your client PAN Number', mobile:'your client Mobile Number', branch:'Branch or RM Name'};
 /* The escalation ladder the firm runs (Help & Support). */
 const RIA_ESCALATION = [
   {level:'Level 1', who:'Bhavana / Shakeel / Priya', when:'First response on every query; most are closed here'},
@@ -71979,15 +72321,15 @@ function riaGreeting(){
 const riaSubLabel = s => s[1] || RIA_LOOKUP_TOPICS[s[0]] || s[0];
 /* The menu: greeting and status, the client in hand, six tiles — or, with
    one open, its options in a panel with a way back. */
-const RIA_TILE_TONE = {most:'amber', status:'blue', reports:'emerald', advisory:'violet', self:'teal', help:'rose'};
+const RIA_TILE_TONE = {search:'indigo', status:'blue', market:'sky', statements:'emerald', reports:'teal', portfolio:'amber', advisory:'violet', self:'teal', sops:'indigo', help:'rose', most:'amber'};
 function riaMenuHtml(open, ti){
   const tone = (c, i) => RIA_TILE_TONE[c.id] || ['amber', 'blue', 'emerald', 'violet', 'teal', 'rose'][i % 6];
   const tile = (c, i) => `<button class="ria-tile${open===c.id ? ' on' : ''}" onclick="riaMenuOpen(${ti},'${c.id}')" aria-expanded="${open===c.id}">
       <span class="ria-tile-i ria-badge ${tone(c, i)}" aria-hidden="true">${c.icon}</span><span class="ria-tile-t">${esc(c.title)}</span><span class="ria-tile-b">${esc(c.blurb)}</span></button>`;
   const cat = RIA_MENU.find(c=>c.id===open);
   /* Online only when a connector would answer; the desk itself works from the records either way. */
-  const live = typeof aiPickConnector==='function' && !!aiPickConnector();
-  const badge = `<span class="ria-live-badge${live ? '' : ' off'}" title="${live ? 'An AI connector is answering' : 'No AI connector: answers come from BOSS records and SOPs'}"><span class="ria-live-dot"></span>${live ? 'Online' : 'Records only'}</span>`;
+  const live = (typeof aiPickConnector==='function' && !!aiPickConnector()) || !!(window.bossRiyaChat && ai.riyaStatus && ai.riyaStatus.ok);
+  const badge = `<span class="ria-live-badge${live ? '' : ' off'}" title="${live ? 'RIYA AI is online' : 'No AI connector: answers come from BOSS records and SOPs'}"><span class="ria-live-dot"></span>${live ? 'Online' : 'Records only'}</span>`;
   /* The client this conversation is about (named in it since the last Clear), or the one genuinely open on screen now — read
      from the page as it is, not from when the drawer opened, so the CMS list never shows a client that was open earlier. A
      client Clear dropped is not shown again until it is opened afresh (left and reopened, or another record opened). */
@@ -72043,6 +72385,7 @@ function riaTableHtml(tb){
 function riaPushUser(text){ ai.turns.push({role:'user', content: text}); aiAnchorTurn(ai.turns.length - 1); }
 function riaPushBot(t){ ai.turns.push(Object.assign({role:'assistant', content:''}, t)); }
 function riaShowMenu(){
+  if(ai.workspaceMode !== 'task'){ aiSwitchMode('task'); ai.homeCat = null; aiDrawPanel(); return; }
   ai.flow = null;
   riaPushBot({ui:{kind:'menu', open:null}});
   aiAnchorTurn(ai.turns.length - 1);
@@ -72060,6 +72403,17 @@ async function riaSubPick(ti, catId, k){
   const cat = RIA_MENU.find(c=>c.id===catId); if(!cat) return;
   const s = cat.subs[k], key = s[0], label = riaSubLabel(s);
   if(key.indexOf('q:')===0) return riaAsk(key.slice(2), label);
+  if(key.indexOf('mode:')===0){
+    const by = key.slice(5);
+    riaPushUser(label);
+    if(by==='all'){ ai.flow = null; await riaAnswerGroup('personal', {by:'all'}); return riaDone(); }
+    ai.flow = {topic:'menu_client', step:'await_value', lookupBy: by};
+    const bot = {content:'Please enter **' + RIA_ASK_FOR[by] + '** to continue' + (by==='name' ? ' (a part of the name is enough).' : by==='pan' ? ' (the full PAN, or its last 4 characters).' : '.'),
+      actions:[{label:'← Back to Main Menu', act:{t:'menu'}}]};
+    if(by==='branch') bot.ui = {kind:'list', items: riaBranchChips().map(b=>({label: b.label, act:{t:'value', value: b.value}}))};
+    riaPushBot(bot);
+    return riaDone();
+  }
   riaPushUser(label);
   if(RIA_LOOKUP_TOPICS[key]) riaStartLookup(key, label);
   else if(key==='screens') riaScreens();
@@ -72107,6 +72461,13 @@ function riaFollow(ti, k){
 async function riaRun(act, label){
   if(act && act.t==='onboard'){ riaPushUser(label); const ut = ai.turns[ai.turns.length - 1]; if(ut) ut.private = true; await riaOnboardAct(act); return riaDone(); }
   if(act.t==='menu'){ riaPushUser(label || 'Main Menu'); return riaShowMenu(); }
+  if(act.t==='start_lookup'){
+    riaPushUser(label || 'Check Status');
+    if(ai.workspaceMode !== 'task'){ aiSwitchMode('task'); }
+    riaStartLookup(act.topic || 'menu_client', act.label || RIA_LOOKUP_TOPICS[act.topic] || 'Client Search');
+    return riaDone();
+  }
+  if(act.t==='chat_handoff'){ return aiHandoffToChat(act.prompt || ''); }
   if(act.t==='say') return riaAsk(act.text, label);
   if(act.t==='tree'){ riaPushUser(label); await riaTreeGo(act.id, act.path || []); return riaDone(); }
   if(act.t==='form'){ riaPushUser(label); await riaFormAct(act, label); return riaDone(); }
@@ -76580,11 +76941,41 @@ const RIA_MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct',
 function riaBirthMonth(c){ const d = new Date(riaDob(c)); return isNaN(d.getTime()) ? 'DOB not on file' : RIA_MONTHS[d.getMonth()]; }
 const riaDate = d => { if(!d) return ''; try{ return fmtDate(String(d).slice(0, 10)); }catch(e){ return String(d); } };
 function riaClientActions(c){
-  return [{label:'Personal Profile & DOB / PAN', act:{t:'topic', topic:'personal', clientId:c.id}},
-    {label:'KYC & IIN Status', act:{t:'topic', topic:'kyc', clientId:c.id}}, {label:'Mandate Status', act:{t:'topic', topic:'mandate', clientId:c.id}},
-    {label:'Active SIPs', act:{t:'topic', topic:'sip', clientId:c.id}}, {label:'Transactions', act:{t:'topic', topic:'txn', clientId:c.id}},
-    {label:'Portfolio & Risk Charts', act:{t:'topic', topic:'holdings', clientId:c.id}},
-    {label:'⬇ Download PDF', act:{t:'pdf'}}, {label:'↗ Open Account', act:{t:'open', id:c.id}}, {label:'☰ Main Menu', act:{t:'menu'}}];
+  const nm = clientDisplayName(c);
+  return [
+    {label:'← ' + nm + ' Options', act:{t:'topic', topic:'menu_client', clientId:c.id}},
+    {label:'📊 Current Portfolio', act:{t:'topic', topic:'holdings', clientId:c.id}},
+    {label:'💼 Investment Summary', act:{t:'topic', topic:'summary', clientId:c.id}},
+    {label:'🔄 Transactions', act:{t:'topic', topic:'txn', clientId:c.id}},
+    {label:'📅 SIP Status', act:{t:'topic', topic:'sip', clientId:c.id}},
+    {label:'🧾 Tax Report', act:{t:'topic', topic:'tax', clientId:c.id}},
+    {label:'🗂️ Folio Details', act:{t:'topic', topic:'folio', clientId:c.id}},
+    {label:'🪪 KYC Status', act:{t:'topic', topic:'kyc', clientId:c.id}},
+    {label:'🏦 Mandate Status', act:{t:'topic', topic:'mandate', clientId:c.id}},
+    {label:'👤 Personal Profile', act:{t:'topic', topic:'personal', clientId:c.id}},
+    {label:'✅ Open Tasks', act:{t:'topic', topic:'tasks', clientId:c.id}},
+    {label:'⬇ Download PDF', act:{t:'pdf'}},
+    {label:'↗ Open Account', act:{t:'open', id:c.id}},
+    {label:'💬 Deep Analysis (Chat Mode)', act:{t:'chat_handoff', prompt: nm + ' (' + c.id + ') ka detailed portfolio review, gaps aur next advisory steps batao'}},
+    {label:'☰ Main Menu', act:{t:'menu'}},
+  ];
+}
+function riaClientMenuList(c){
+  const nm = clientDisplayName(c);
+  return [
+    {label:'1. 📊 Current Portfolio (Holdings)', act:{t:'topic', topic:'holdings', clientId:c.id}},
+    {label:'2. 💼 Investment Summary (AUM, Invested, Gain/Loss)', act:{t:'topic', topic:'summary', clientId:c.id}},
+    {label:'3. 🔄 Transactions (Latest History)', act:{t:'topic', topic:'txn', clientId:c.id}},
+    {label:'4. 📅 SIP Status (Active SIPs)', act:{t:'topic', topic:'sip', clientId:c.id}},
+    {label:'5. 🧾 Tax Report / Capital Gains', act:{t:'topic', topic:'tax', clientId:c.id}},
+    {label:'6. 🗂️ Folio Details', act:{t:'topic', topic:'folio', clientId:c.id}},
+    {label:'7. 🪪 KYC & IIN Status', act:{t:'topic', topic:'kyc', clientId:c.id}},
+    {label:'8. 🏦 Mandate & Bank Status', act:{t:'topic', topic:'mandate', clientId:c.id}},
+    {label:'9. 👤 Personal Profile (DOB / PAN / Contact)', act:{t:'topic', topic:'personal', clientId:c.id}},
+    {label:'10. ✅ Pending Follow-up Tasks', act:{t:'topic', topic:'tasks', clientId:c.id}},
+    {label:'11. ↗ Open Full Client Profile in BOSS', act:{t:'open', id:c.id}},
+    {label:'12. 💬 Deep Analysis in Chat Mode', act:{t:'chat_handoff', prompt: nm + ' (' + c.id + ') ka detailed portfolio review, risk profile, gaps aur next advisory steps batao'}},
+  ];
 }
 function riaClientTxns(c, re){
   return (DB.transactions||[]).filter(t=>riaIdsOf(c).includes(t.clientId) && !t.deletedAt && (!re || re.test(t.transactionType||'')))
@@ -76640,6 +77031,22 @@ function riaPersonalCard(c){
 function riaAnswerClient(topic, c, fields){
   if(topic==='field') return riaAnswerField(c, fields || []);
   riaSetActiveClient(c);
+  if(topic==='menu_client'){
+    const nm = clientDisplayName(c);
+    const code = c.uccNo || c.canIinNo || (typeof clientCode==='function' ? clientCode(c) : '') || c.id;
+    const kyc = (typeof RIA_SEGMENTS!=='undefined' && RIA_SEGMENTS.kyc) ? RIA_SEGMENTS.kyc.of(c) : (c.kycStatus || '—');
+    const panMask = c.pan ? '******' + String(c.pan).slice(-4) : 'Not recorded';
+    const aumV = numVal(riaAum(c)), sipV = numVal(riaSip(c));
+    return riaPushBot({
+      deskClient: c.id,
+      content: '**' + nm + '** (`' + code + '` · ' + (c.branch || '—') + ')\n'
+        + '**Stage:** ' + (c.cmsStage || c.stage || '—') + ' · **KYC:** ' + (kyc || '—') + ' · **PAN:** ' + panMask + '\n'
+        + '**AUM:** ' + money(aumV) + ' · **Monthly SIP:** ' + money(sipV) + '\n\n'
+        + 'Click any option below to continue:',
+      ui: {kind:'list', items: riaClientMenuList(c)},
+      actions: [{label:'🔍 Search Another Client', act:{t:'mode', by:'name', topic:'menu_client'}}, {label:'☰ Main Menu', act:{t:'menu'}}],
+    });
+  }
   if(topic==='personal' || topic==='dob'){
     const rows = riaPersonalCard(c), lead = riaLeadLine(c, fields);
     const turn = {actions: riaClientActions(c), deskClient: c.id,
@@ -76704,6 +77111,50 @@ function riaAnswerClient(topic, c, fields){
     if(intel){ turn.charts = intel.charts; turn.intel = intel; }
     if(!ps.length) L.push('No holdings on file for this client.');
   }
+  if(topic==='summary'){
+    const ps = riaPositions(c);
+    const inv = ps.reduce((s,p)=>s + p.invested, 0), cur = ps.reduce((s,p)=>s + p.current, 0), gain = cur - inv;
+    const txns = riaClientTxns(c);
+    const openT = (DB.tasks||[]).filter(t=>riaIdsOf(c).includes(t.clientId) && !t.deletedAt && !/complete|done|closed|cancel/i.test(String(t.overallStatus||t.status||''))).length;
+    kv('Total Invested', money(inv));
+    kv('Current Value (AUM)', money(cur));
+    kv('Unrealized Gain / Loss', money(gain) + (inv > 0 ? ' (' + ((gain / inv) * 100).toFixed(2) + '%)' : ''));
+    kv('Holdings Count', riaN(ps.length));
+    kv('Active SIPs', sips.length ? sips.length + ' (' + money(sipM) + '/mo)' : 'None on file');
+    kv('Transactions Count', riaN(txns.length));
+    kv('KYC / Mandate', [RIA_SEGMENTS.kyc.of(c), RIA_SEGMENTS.mandate.of(c)].filter(Boolean).join(' · '));
+    kv('Open Tasks', riaN(openT));
+    if(!ps.length) L.push('No verified portfolio holdings on file yet — upload CAS/platform holdings in BOSS to see live valuation.');
+  }
+  if(topic==='folio'){
+    const hRows = (DB.platformHoldings||[]).filter(h=>riaIdsOf(c).includes(h.clientId) && !h.deletedAt).map(h=>[
+      h.folio ? '****' + String(h.folio).slice(-4) : '—',
+      h.schemeName || h.scheme || h.name || '—',
+      h.category || h.assetClass || '—',
+      money(numVal(h.current || h.currentValue)),
+      'Holding',
+    ]);
+    const sRows = sips.map(s=>[
+      s.folio ? '****' + String(s.folio).slice(-4) : '—',
+      s.schemeName || s.scheme || '—',
+      'SIP (' + (s.frequency || 'Monthly') + ')',
+      money(numVal(s.monthlyAmount || s.amount)),
+      s.sipDate ? 'Day ' + s.sipDate : 'Active',
+    ]);
+    const rows = hRows.concat(sRows);
+    kv('Total Folio Entries', riaN(rows.length));
+    if(rows.length) turn.table = {title:'Folio Details (Masked)', cols:['Folio', 'Scheme', 'Type / Category', 'Value / SIP', 'Status / Date'], rows};
+    else L.push('No folio details found in BOSS records for this client.');
+  }
+  if(topic==='tax'){
+    const ps = riaPositions(c);
+    const inv = ps.reduce((s,p)=>s + p.invested, 0), cur = ps.reduce((s,p)=>s + p.current, 0), gain = cur - inv;
+    const redems = riaClientTxns(c, /Redemption|SWP|Switch/i);
+    kv('Unrealized Gain / Loss (Est.)', money(gain) + (inv > 0 ? ' (on ' + money(inv) + ' invested)' : ''));
+    kv('Redemption / Switch Txns', riaN(redems.length));
+    L.push('**Note:** Exact FY realized LTCG/STCG FIFO tax requires purchase dates & CAMS/KFintech Capital Gain Statement (CAS). BOSS does not estimate missing tax amounts.');
+    if(redems.length) turn.table = {title:'Recent Redemptions / Switches (Check CAS for Tax)', cols:['Date', 'Type', 'Scheme', 'Amount', 'Status'], rows: redems.slice(0, 20).map(riaTxnRow)};
+  }
   turn.content = L.join('\n');
   riaPushBot(turn);
 }
@@ -76719,6 +77170,30 @@ async function riaAnswerGroup(topic, g){
   const turn = {actions: riaGroupActions(g || {by:'all'})};
   const L = ['**' + label + '** — ' + riaN(clients.length) + ' client' + (clients.length===1 ? '' : 's') + '.', ''];
   if(!clients.length){ turn.content = L[0] + ' No clients to show.'; return riaPushBot(turn); }
+  if(topic==='menu_client'){
+    const list = clients.slice(0, 40);
+    ai.flow = {step:'disambiguate_client', candidates: list.map(c=>c.id), topic:'menu_client'};
+    return riaPushBot({content: L[0] + ' Click any client to open all their quick options:',
+      ui:{kind:'list', items: list.map((c, i)=>({label:(i + 1) + '. ' + riaClientLine(c), act:{t:'client', id:c.id, topic:'menu_client'}}))},
+      actions:[{label:'☰ Main Menu', act:{t:'menu'}}]});
+  }
+  if(topic==='summary' || topic==='tax' || topic==='folio'){
+    const rows = clients.map(c => {
+      const ps = riaPositions(c);
+      const inv = ps.reduce((s,p)=>s + p.invested, 0), cur = ps.reduce((s,p)=>s + p.current, 0), gain = cur - inv;
+      const sipsCnt = (DB.platformSips||[]).filter(s=>riaIdsOf(c).includes(s.clientId) && !s.deletedAt).length;
+      const folioCnt = (DB.platformHoldings||[]).filter(h=>riaIdsOf(c).includes(h.clientId) && !h.deletedAt).length;
+      return [clientDisplayName(c), c.uccNo || c.canIinNo || c.id, money(inv), money(cur), money(gain), riaN(sipsCnt), riaN(folioCnt)];
+    });
+    L.push(topic==='tax'
+      ? 'Summary of unrealized gains/losses across visible clients. Exact realized LTCG/STCG FIFO tax requires CAMS/KFintech CAS statements.'
+      : topic==='folio'
+      ? 'Folio & holding count across visible clients. Click **Find Client** to inspect masked folio numbers for an individual client.'
+      : 'Investment summary across visible clients.');
+    turn.table = {title: RIA_LOOKUP_TOPICS[topic] + ' — ' + label, cols:['Client', 'Client ID / UCC', 'Invested', 'Current AUM', 'Unrealized G/L', 'SIPs', 'Holdings'], rows};
+    turn.content = L.join('\n');
+    return riaPushBot(turn);
+  }
   if(topic==='datewise') return riaAnswerFilter({source:'clients', rows: clients, scopeLabel: label, dateWise: true, status: [], amounts: []});
   if(topic==='dob' || topic==='profile'){
     const key = c => { const d = new Date(riaDob(c)); return isNaN(d.getTime()) ? 9999 : d.getMonth() * 100 + d.getDate(); };
@@ -83920,7 +84395,7 @@ async function xlsxSheets(buf){
         let v = '';
         if(t === 'inlineStr'){
           v = Array.from(c.getElementsByTagName('t')).map(x=>x.textContent).join('');
-        } else {
+    } else {
           const vn = c.getElementsByTagName('v')[0];
           v = vn ? vn.textContent : '';
           if(t === 's') v = shared[Number(v)] !== undefined ? shared[Number(v)] : '';

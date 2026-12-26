@@ -38,7 +38,7 @@ suite(async t => {
   let engine = null;
   const startEngine = async () => {
     try { require('fs').unlinkSync(DBFILE); } catch(e){}
-    engine = spawn('python3', ['-m', 'ria_engine.server'], {cwd: ROOT, env: Object.assign({}, process.env, {RIA_ENGINE_PORT: String(ENGINE_PORT), RIA_ENGINE_DB: DBFILE, RIA_ENGINE_TOKEN: ''}), stdio: ['ignore', 'ignore', 'pipe']});
+    engine = spawn(process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3'), ['-m', 'ria_engine.server'], {cwd: ROOT, env: Object.assign({}, process.env, {RIA_ENGINE_PORT: String(ENGINE_PORT), RIA_ENGINE_DB: DBFILE, RIA_ENGINE_TOKEN: ''}), stdio: ['ignore', 'ignore', 'pipe']});
     let err = ''; engine.stderr.on('data', d => { err += d; });
     for(let i = 0; i < 50; i++){ const h = await getJson(ENGINE_PORT, '/health'); if(h.status === 200) return h.body; await t.wait(200); }
     throw new Error('the engine did not start: ' + err.slice(-500));

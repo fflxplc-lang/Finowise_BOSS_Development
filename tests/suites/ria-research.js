@@ -101,7 +101,7 @@ suite(async t => {
 
     await t.step('1. engine up; the Trendlyne sheet uploaded through Setup', async () => {
       try { fs.mkdirSync(path.dirname(DBFILE), {recursive: true}); fs.unlinkSync(DBFILE); } catch(e){}
-      engine = spawn('python3', ['-m', 'ria_engine.server'], {cwd: ROOT, env: Object.assign({}, process.env, {RIA_ENGINE_PORT: String(ENGINE_PORT), RIA_ENGINE_DB: DBFILE, RIA_ENGINE_TOKEN: ''}), stdio: ['ignore', 'ignore', 'pipe']});
+      engine = spawn(process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3'), ['-m', 'ria_engine.server'], {cwd: ROOT, env: Object.assign({}, process.env, {RIA_ENGINE_PORT: String(ENGINE_PORT), RIA_ENGINE_DB: DBFILE, RIA_ENGINE_TOKEN: ''}), stdio: ['ignore', 'ignore', 'pipe']});
       let err = ''; engine.stderr.on('data', d => { err += d; });
       let up = false;
       for(let i = 0; i < 50 && !up; i++){ up = (await getJson('/health')).status === 200; if(!up) await t.wait(200); }

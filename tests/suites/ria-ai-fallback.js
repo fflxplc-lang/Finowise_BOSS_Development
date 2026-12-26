@@ -48,7 +48,7 @@
      - a long answer opens at its start: the question at the top of the
        panel, the first line of the answer in view — not the bottom of the
        last chart — and a dashboard tab click does not move the panel;
-     - the guided desk: a greeting, six category tiles and a ☰ button;
+     - the guided desk: a greeting, the eleven category tiles and a ☰ button;
        Check Status → Mandate Status → PAN → the client's mandate, IIN, bank
        and SIPs, with buttons for what next, no model call; a name two
        clients share gives a list to click; "Varanasi" finds "Varanasi
@@ -822,10 +822,11 @@ const timed = async (fn) => { const t0 = Date.now(); const r = await fn(); retur
         actions: (t.actions || []).map((a) => a.label), table: t.table ? { title: t.table.title, cols: t.table.cols, rows: t.table.rows } : null, charts: (t.charts || []).map((c) => c.kind + ':' + c.title) }; });
       const typeIn = (q) => pg3.evaluate(async (q) => { const el = document.getElementById('aiInput'); el.value = q; ai.draft = q; const t0 = performance.now(); await aiSend(); return Math.round(performance.now() - t0); }, q);
 
-      await step('the desk: "Hi <name>! Happy Morning / Afternoon / Evening.", six category tiles, and a ☰ menu button beside the input', async () => {
+      await step('the desk: "Hi <name>! Happy Morning / Afternoon / Evening.", the category tiles, and a ☰ menu button beside the input', async () => {
         const r = await pg3.evaluate(() => ({ greet: (document.querySelector('#aiTurns .ria-greet') || {}).textContent || '', tiles: [...document.querySelectorAll('#aiTurns .ria-tile .ria-tile-t')].map((x) => x.textContent),
           menu: !!document.querySelector('.ai-compose .ria-menu-btn') }));
-        const want = ['Most Asked', 'Check Status', 'Statements & Reports', 'Portfolio & Advisory', 'Self Service & SOPs', 'Help & Support'];
+        /* the RIYA desk (26-12-2026): eleven categories; Statements and Reports, Portfolio and Advisory, Self Service and SOPs each a tile of their own */
+        const want = ['Investor Search', 'Check Status', 'Market Pulse (Live)', 'Statements', 'Reports', 'Portfolio', 'Advisory', 'Self Service', 'SOPs', 'Help & Support', 'Most Asked'];
         if (!/^Hi .+! Happy (Morning|Afternoon|Evening)\.$/.test(r.greet) || r.tiles.join() !== want.join() || !r.menu) throw new Error(JSON.stringify(r));
         await click('.ai-compose .ria-menu-btn', '☰');
         const b = await lastBot();
@@ -833,28 +834,29 @@ const timed = async (fn) => { const t0 = Date.now(); const r = await fn(); retur
         return '"' + r.greet + '"; tiles: ' + r.tiles.join(' · ') + '; ☰ draws the menu again';
       });
 
-      await step('Check Status → Mandate Status → 3. PAN Number → the PAN: mandate, IIN, bank and SIPs, with what-next buttons, no model call', async () => {
+      await step('Check Status → Mandate Status → 2. Investor PAN Number → the PAN: mandate, IIN, bank and SIPs, with what-next buttons, no model call', async () => {
         const n = seen.length;
         await click('#aiTurns .ria-tile', 'Check Status');
         const subs = await pg3.evaluate(() => [...[...document.querySelectorAll('#aiTurns .ria-desk')].pop().querySelectorAll('.ria-sub')].map((x) => x.textContent.trim()));
         const ms = await click('#aiTurns .ria-sub', 'Mandate Status');
         const pick = await lastBot();
-        if (!/Hi, I can instantly help you with \*\*Mandate Status\*\* of investors\. Click on any one to continue:/.test(pick.text) || pick.ui.items.length !== 6 || pick.ui.items[2] !== '3. PAN Number' || ms > 20)
+        if (!/Hi, I can instantly help you with \*\*Mandate Status\*\* of investors\. Click on any one to continue:/.test(pick.text) || pick.ui.items.length !== 6 || pick.ui.items[1] !== '2. Investor PAN Number' || ms > 20)
           throw new Error(JSON.stringify({ subs, pick, ms }));
-        await click('#aiTurns .ria-sub', '3. PAN Number');
+        await click('#aiTurns .ria-sub', '2. Investor PAN Number');
         const ask = await lastBot();
-        if (!/Please enter \*\*PAN No\.\*\* to continue/.test(ask.text)) throw new Error(ask.text);
+        if (!/Please enter \*\*your client PAN Number\*\* to continue/.test(ask.text)) throw new Error(ask.text);
         const ms2 = await typeIn('ABCPK1234Q');
         const a = await lastBot();
         const need = [/\*\*ZZ Ravi Kumar\*\*/, /\*\*Mandate status:\*\* Mandate approved/, /\*\*Mandate type:\*\* E-Mandate/, /\*\*Bank:\*\* HDFC Bank · IFSC HDFC0001234 · A\/c ending 9012/,
           /\*\*IIN \/ UCC:\*\* IIN5001/, /\*\*Active SIPs:\*\* 1 — ₹5,000 a month/];
         const missing = need.filter((re) => !re.test(a.text)).map(String);
-        const acts = ['KYC & IIN Status', 'Mandate Status', 'Active SIPs', 'Transactions', 'Portfolio & Risk Charts', '⬇ Download PDF', '↗ Open Account', '☰ Main Menu'];
+        /* the RIYA desk's what-next buttons (26-12-2026) */
+        const acts = ['🪪 KYC Status', '🏦 Mandate Status', '📅 SIP Status', '🔄 Transactions', '📊 Current Portfolio', '⬇ Download PDF', '↗ Open Account', '☰ Main Menu'];
         if (missing.length || acts.some((x) => !a.actions.includes(x)) || seen.length !== n || /ABCPK1234Q/.test(a.text)) throw new Error(JSON.stringify({ missing, a, calls: seen.length - n }));
-        await click('#aiTurns .ria-act', 'Active SIPs');
+        await click('#aiTurns .ria-act', 'SIP Status');
         const sip = await lastBot();
         if (!sip.table || sip.table.rows[0][0] !== 'HDFC Flexi Cap Reg Gr') throw new Error(JSON.stringify(sip));
-        return 'sub-options: ' + subs.length + '; options in ' + ms + ' ms; answer in ' + ms2 + ' ms, 0 model calls; PAN shown masked; Active SIPs → ' + sip.table.rows[0][0];
+        return 'sub-options: ' + subs.length + '; options in ' + ms + ' ms; answer in ' + ms2 + ' ms, 0 model calls; PAN shown masked; SIP Status → ' + sip.table.rows[0][0];
       });
 
       await step('1. Investor Name with a name two clients share → a list to click → the client picked', async () => {
@@ -888,9 +890,9 @@ const timed = async (fn) => { const t0 = Date.now(); const r = await fn(); retur
         return want + ' clients (sent as "Varanasi" and "Varanasi Branch", filed as Varanasi), birthday order: ' + names.slice(0, 3).join(', ') + ', then no DOB; Excel ' + f.length + ' bytes; aiReadSource branch = "Varanasi" → ' + read.total;
       });
 
-      await step('the same list the guided way: Statements & Reports → Branch-wise Client / DOB Report → 5. Branch / RM → the Varanasi chip', async () => {
+      await step('the same list the guided way: Reports → Branch-wise Client / DOB Report → 5. Branch / RM → the Varanasi chip', async () => {
         await click('.ai-compose .ria-menu-btn', '☰');
-        await click('#aiTurns .ria-tile', 'Statements & Reports');
+        await click('#aiTurns .ria-tile', 'Reports');
         await click('#aiTurns .ria-sub', 'Branch-wise Client / DOB Report');
         await click('#aiTurns .ria-sub', '5. Branch / RM Name');
         const chips = await lastBot();
@@ -1010,7 +1012,7 @@ const timed = async (fn) => { const t0 = Date.now(); const r = await fn(); retur
       });
       await step('the guided desk: a branch\u2019s "Date-wise (created date)" button gives the same date-wise list', async () => {
         await click('.ai-compose .ria-menu-btn', '☰');
-        await click('#aiTurns .ria-tile', 'Statements & Reports');
+        await click('#aiTurns .ria-tile', 'Reports');
         await click('#aiTurns .ria-sub', 'Branch-wise Client / DOB Report');
         await click('#aiTurns .ria-sub', '5. Branch / RM Name');
         await click('#aiTurns .ria-sub', 'Varanasi (');

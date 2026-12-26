@@ -130,7 +130,7 @@ suite(async t => {
   try {
     await t.step('0. engine started; a synthetic family, a CRM client for the statement, and the Trendlyne sheet', async () => {
       try { fs.mkdirSync(path.dirname(DBFILE), {recursive: true}); fs.unlinkSync(DBFILE); } catch(e){}
-      engine = spawn('python3', ['-m', 'ria_engine.server'], {cwd: ROOT, env: Object.assign({}, process.env, {RIA_ENGINE_PORT: String(ENGINE_PORT), RIA_ENGINE_DB: DBFILE, RIA_ENGINE_TOKEN: ''}), stdio: ['ignore', 'ignore', 'pipe']});
+      engine = spawn(process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3'), ['-m', 'ria_engine.server'], {cwd: ROOT, env: Object.assign({}, process.env, {RIA_ENGINE_PORT: String(ENGINE_PORT), RIA_ENGINE_DB: DBFILE, RIA_ENGINE_TOKEN: ''}), stdio: ['ignore', 'ignore', 'pipe']});
       let err = ''; engine.stderr.on('data', d => { err += d; });
       let h = null;
       for(let i = 0; i < 50 && !h; i++){ const r = await getJson(ENGINE_PORT, '/health'); if(r.status === 200) h = r.body; else await t.wait(200); }
