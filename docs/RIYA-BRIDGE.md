@@ -27,6 +27,29 @@ RIYA    ──► BOSS /api/internal/ria/*  (loopback only, signed assertion, ac
 - **RIYA's admin surface** (`/credentials`, `/mcp/configs`, `/devices`, `/files`, `/system`, `/runtime`, `/monitors`) is for a BOSS admin only.
 - `BOSS_BRIDGE_ALLOW_TEST_USERS` must stay **unset** on the server.
 
+- **Family mapping** has a read-only preview (`/actions/preview-family-mapping`: before and after,
+  combined AUM, warnings) and the write applies exactly the same plan, with an approval id.
+  Operations: link members, unlink a member, change the head, change a relationship.
+- **Single door.** Once RIYA is set up (the secret is there), the page can no longer call a model
+  directly (`/api/ai/chat` answers 403 `single_door_enforced`); everything goes through RIYA.
+  Without the secret nothing changes and RIA AI keeps its own model path.
+  `BOSS_ALLOW_DIRECT_AI=1` reopens it for testing only.
+- **Connectors** (Setup → integrations) can be saved, tested and removed by an admin only. A
+  self-hosted model's address is checked against DNS and its real IP before BOSS calls it:
+  cloud-metadata addresses, BOSS's and RIYA's own ports and redirects to them are refused, and a
+  public IP is never shown as "verified by deployment".
+- Replayed assertions are remembered in `bridge-nonces.sqlite` beside `data.json` (built-in
+  `node:sqlite`, nothing to install), so a restart does not forget them.
+
+## Also in the page
+
+- **🎤 Voice input** in the assistant (Chrome / Edge), and **🔔 Desk & Voice Alerts**: off until the
+  person turns them on; then pending follow-ups, mandates and review meetings, new tasks and new
+  messages show as a card and are read aloud.
+- RIYA's links to a client's review report open it (`&drill=review`, `report_id=`).
+- **SOP PDFs**: an SOP with no uploaded PDF opens as a PDF generated from its registry steps
+  (`/api/sops/pdf-generated/<id>.pdf`), marked as generated; an uploaded PDF always wins.
+
 Tested by `tests/suites/riya-bridge.js`.
 
 ## Turning it on (on the VPS, once)

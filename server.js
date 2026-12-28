@@ -1459,6 +1459,43 @@ app.get('/api/sops/pdf/:file', checkApiKey, (req, res) => {
     'Cache-Control': 'no-store, private, max-age=0', 'Pragma': 'no-cache', 'X-Frame-Options': 'SAMEORIGIN', 'Content-Security-Policy': "default-src 'none'; sandbox" });
   fs.createReadStream(p).on('error', () => { if (!res.headersSent) res.status(500).end(); else res.destroy(); }).pipe(res);
 });
+/* Branded on-demand SOP PDF generated strictly from authorized sop-registry.json
+   when no original uploaded PDF exists on disk. Never invents rules/steps. */
+app.get('/api/sops/pdf-generated/:id.pdf', checkApiKey, (req, res) => {
+  const id = String(req.params.id || '').trim();
+  if (!id || id.length > 160 || /[^A-Za-z0-9._-]/.test(id)) return res.status(400).json({ error: 'invalid SOP id' });
+  const sop = sopRegistry().sops.find(s => s && String(s.id) === id);
+  if (!sop) return res.status(404).json({ error: 'SOP not found in registry' });
+  // Prefer the official uploaded PDF if it exists on disk
+  const officialPath = sop.pdfFile ? sopPdfPath(sop.pdfFile) : null;
+  if (officialPath) {
+    res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': 'inline; filename="' + id + '.pdf"',
+      'X-SOP-PDF-Source': 'official-uploaded', 'X-SOP-Approval-Status': 'official_pdf',
+      'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store, private, max-age=0',
+      'X-Frame-Options': 'SAMEORIGIN', 'Content-Security-Policy': "default-src 'none'; sandbox" });
+    return fs.createReadStream(officialPath).on('error', () => { if (!res.headersSent) res.status(500).end(); else res.destroy(); }).pipe(res);
+  }
+  try {
+    const { buildSopPdf } = require('./sop-pdf-generator');
+    const { buffer, approval } = buildSopPdf(sop);
+    const safeName = String(sop.docNo || sop.id || 'sop').replace(/[^A-Za-z0-9._-]+/g, '_') + '.pdf';
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `inline; filename="${safeName}"`,
+      'Content-Length': String(buffer.length),
+      'X-SOP-PDF-Source': 'generated-from-registry',
+      'X-SOP-Approval-Status': approval.status,
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'no-store, private, max-age=0',
+      'Pragma': 'no-cache',
+      'X-Frame-Options': 'SAMEORIGIN',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
+    }).send(buffer);
+  } catch (e) {
+    console.error('SOP PDF generate failed:', e);
+    res.status(500).json({ error: 'Could not generate SOP PDF.' });
+  }
+});
 app.put('/api/sops/pdf/:file', checkApiKey, express.raw({ type: 'application/pdf', limit: '20mb' }), (req, res) => {
   const user = signedInUser(req);
   if (!user || user.role !== 'admin') return res.status(403).json({ error: 'Only an admin can add an SOP guide.' });
@@ -2230,7 +2267,7 @@ function compOffGuard(before, after) {
 const BUILD_ID = (() => {
   const h = crypto.createHash('sha1');
   ['server.js', 'public/index.html', 'public/client-import.js', 'public/multi-asset.js', 'public/client-merge.js', 'public/import-compare.js', 'public/book-aum.js', 'public/import-templates.js', 'public/import-management.js', 'public/marketing-creatives.js', 'public/systematic-plans.js', 'public/rta-import.js', 'public/insurance-flow.js', 'public/pagination.js', 'public/record-notes.js', 'public/skill-center.js', 'public/skill-center.css', 'public/sdc-video-library.js', 'skill-center-server.js', 'lms-videos.js', 'public/review/review-report.js',
-    /* this copy's own page scripts */ 'public/boss-calls.js', 'public/boss-riya-chat.js', 'boss-riya-bridge.js', 'public/ria-quartiles.js', 'public/appraisal-engine.js', 'access.js', 'chat.js', 'calls.js']
+    /* this copy's own page scripts */ 'public/boss-calls.js', 'public/boss-riya-chat.js', 'boss-riya-bridge.js', 'endpoint-guard.js', 'sop-pdf-generator.js', 'public/ria-quartiles.js', 'public/appraisal-engine.js', 'access.js', 'chat.js', 'calls.js']
     .forEach((f) => { try { h.update(fs.readFileSync(path.join(__dirname, f))); } catch (e) { /* a file that is not there is not part of the build */ } });
   return h.digest('hex').slice(0, 12);
 })();
@@ -3024,14 +3061,55 @@ const CONNECTOR_REACH = { bossai: 'private', claude: 'public', gemini: 'public' 
    This is deliberately a gate and not a warning. The requirement BOSS was
    given says: if the privacy requirements cannot be verified, do not transmit
    confidential data to that connector. A banner nobody reads is not that. */
+const { validateModelEndpoint, quickCheckEndpoint } = require('./endpoint-guard');
+
 function aiPrivacyState(id) {
   const c = connections[id] || {};
   const config = c.config || {};
   const reach = CONNECTOR_REACH[id] || null;
   if (!reach) return { ok: false, reach: null, why: 'This connector is not a model BOSS can talk to.' };
   if (reach === 'private') {
-    return { ok: true, reach, verified: true, by: 'deployment',
-      why: 'A private endpoint this firm runs or contracts for. Nothing is sent to a shared service.' };
+    const baseUrl = String(config.baseUrl || '').trim();
+    if (!baseUrl) {
+      return { ok: false, reach: 'private', verified: false, by: null,
+        why: 'No endpoint is configured yet. Save and run Test Connection to verify the resolved IP before enabling.' };
+    }
+    const cached = c._endpointCheck;
+    if (cached && cached.url === baseUrl.replace(/\/+$/, '')) {
+      if (!cached.ok) {
+        return { ok: false, reach: cached.reach || 'public', verified: false, by: 'endpoint-guard',
+          classification: cached.classification || 'blocked', addresses: cached.addresses || [],
+          why: cached.reason || 'Endpoint failed SSRF/privacy validation.' };
+      }
+      if (cached.classification === 'private_verified') {
+        return { ok: true, reach: 'private', verified: true, by: 'dns-ip-check',
+          classification: 'private_verified', addresses: cached.addresses || [],
+          why: cached.why || 'Resolved exclusively to private/loopback IP(s). Also enforce host egress policy.' };
+      }
+      // Resolved to a public IP: NEVER claim "Verified by deployment"! Require explicit admin attestation.
+      if (config.privacyVerified === true) {
+        return { ok: true, reach: 'public', verified: true, by: config.privacyVerifiedBy || 'an administrator',
+          classification: 'external_public', addresses: cached.addresses || [],
+          at: config.privacyVerifiedAt || null, note: config.privacyNote || '',
+          why: 'Endpoint resolved to public IP(s) (' + (cached.addresses || []).join(', ') + '); allowed only because an administrator attested its privacy terms.' };
+      }
+      return { ok: false, reach: 'public', verified: false, by: 'dns-ip-check',
+        classification: 'external_public', addresses: cached.addresses || [],
+        why: 'Endpoint resolved to public IP(s) (' + (cached.addresses || []).join(', ') + '). It is NOT verified as private-by-deployment. Administrator privacy attestation is required.' };
+    }
+    const q = quickCheckEndpoint(baseUrl);
+    if (!q.ok) {
+      return { ok: false, reach: q.reach || null, verified: false, by: 'endpoint-guard',
+        why: q.reason || 'Endpoint failed safety validation.' };
+    }
+    if (q.classification === 'private_verified') {
+      return { ok: true, reach: 'private', verified: true, by: 'ip-literal-check',
+        classification: 'private_verified',
+        why: 'Private/loopback IP literal detected. Run Test Connection to confirm reachability.' };
+    }
+    return { ok: false, reach: null, verified: false, by: null,
+      classification: 'pending_dns_check',
+      why: 'Hostname privacy is NOT verified until Test Connection resolves DNS and checks the actual IP address.' };
   }
   if (config.privacyVerified === true) {
     return { ok: true, reach, verified: true, by: config.privacyVerifiedBy || 'an administrator',
@@ -3111,15 +3189,65 @@ app.get('/api/connections', checkApiKey, (req, res) => {
   res.json({ connections: ids.map(publicConnection) });
 });
 
+function requireConnectorAdmin(req, res) {
+  const u = signedInUser(req);
+  if (!u || u.role !== 'admin') {
+    res.status(403).json({ error: 'Only an administrator can manage connectors.' });
+    return null;
+  }
+  return u;
+}
+function logConnectorAudit(action, id, user, detail) {
+  try {
+    const safe = { id, action, at: new Date().toISOString(), by: (user && (user.email || user.name || user.id)) || 'admin', detail: String(detail || '').slice(0, 200) };
+    console.log('[conn-audit]', JSON.stringify(safe));
+    if (typeof writeHistory === 'function') writeHistory('settings', [{ op: 'update', id: 'conn:' + id, after: safe }], user);
+  } catch (e) {}
+}
+
 // PUT /api/connections/:id  body: { config, enabled, secrets }
 // A secret arriving as an empty string means "keep what is stored"; sending
 // null for one clears it.
-app.put('/api/connections/:id', checkApiKey, (req, res) => {
+app.put('/api/connections/:id', checkApiKey, async (req, res) => {
+  const adminUser = requireConnectorAdmin(req, res);
+  if (!adminUser) return;
   const id = req.params.id;
   if (!CONNECTOR_KIND[id]) return res.status(404).json({ error: 'unknown connector: ' + id });
   const body = req.body || {};
   const existing = connections[id] || { config: {}, secrets: {} };
-  if (body.config && typeof body.config === 'object') existing.config = Object.assign({}, existing.config, body.config);
+  const prevBaseUrl = String((existing.config && existing.config.baseUrl) || '').trim().replace(/\/+$/, '');
+  if (id === 'bossai' && body.config && typeof body.config === 'object' && body.config.baseUrl !== undefined) {
+    const rawUrl = String(body.config.baseUrl || '').trim();
+    if (rawUrl) {
+      const check = await validateModelEndpoint(rawUrl);
+      if (!check.ok) {
+        logConnectorAudit('save_blocked_ssrf', id, adminUser, check.reason);
+        return res.status(400).json({ error: 'Endpoint blocked by security policy: ' + check.reason });
+      }
+      existing._endpointCheck = Object.assign({ url: rawUrl.replace(/\/+$/, ''), checkedAt: new Date().toISOString() }, check);
+    } else {
+      delete existing._endpointCheck;
+    }
+  }
+  if (body.config && typeof body.config === 'object') {
+    const prevPrivacy = existing.config && existing.config.privacyVerified;
+    existing.config = Object.assign({}, existing.config, body.config);
+    if (id === 'bossai' && body.config.baseUrl !== undefined) {
+      const nextBaseUrl = String(body.config.baseUrl || '').trim().replace(/\/+$/, '');
+      if (nextBaseUrl !== prevBaseUrl && body.config.privacyVerified !== true) {
+        existing.config.privacyVerified = false;
+        delete existing.config.privacyVerifiedBy;
+        delete existing.config.privacyVerifiedAt;
+      }
+    }
+    if (body.config.privacyVerified === true && prevPrivacy !== true) {
+      existing.config.privacyVerifiedBy = adminUser.name || adminUser.email || String(adminUser.id);
+      existing.config.privacyVerifiedAt = new Date().toISOString();
+    } else if (body.config.privacyVerified === false) {
+      delete existing.config.privacyVerifiedBy;
+      delete existing.config.privacyVerifiedAt;
+    }
+  }
   if (typeof body.enabled === 'boolean') existing.enabled = body.enabled;
   existing.secrets = existing.secrets || {};
   if (body.secrets && typeof body.secrets === 'object') {
@@ -3138,6 +3266,7 @@ app.put('/api/connections/:id', checkApiKey, (req, res) => {
   existing.updatedAt = new Date().toISOString();
   connections[id] = existing;
   writeConnections();
+  logConnectorAudit('save', id, adminUser, `enabled=${!!existing.enabled} status=${existing.status || 'Not Connected'} secretChanged=${Boolean(body.secrets && Object.keys(body.secrets).length)}`);
   res.json({ connection: publicConnection(id) });
 });
 
@@ -4284,15 +4413,20 @@ app.post('/api/share/:id', (req, res) => {
 // DELETE /api/connections/:id — forgets the stored credential entirely, for
 // when a connector is being retired or a key has to be revoked.
 app.delete('/api/connections/:id', checkApiKey, (req, res) => {
+  const adminUser = requireConnectorAdmin(req, res);
+  if (!adminUser) return;
   const id = req.params.id;
   if (!connections[id]) return res.status(404).json({ error: 'nothing stored for ' + id });
   delete connections[id];
   writeConnections();
+  logConnectorAudit('delete', id, adminUser, 'credentials removed');
   res.json({ id, deleted: true, connection: publicConnection(id) });
 });
 
 // POST /api/connections/:id/test -> runs a real check and records what happened
-app.post('/api/connections/:id/test', checkApiKey, (req, res) => {
+app.post('/api/connections/:id/test', checkApiKey, async (req, res) => {
+  const adminUser = requireConnectorAdmin(req, res);
+  if (!adminUser) return;
   const id = req.params.id;
   const kind = CONNECTOR_KIND[id];
   if (!kind) return res.status(404).json({ error: 'unknown connector: ' + id });
@@ -4348,6 +4482,12 @@ app.post('/api/connections/:id/test', checkApiKey, (req, res) => {
   if (kind === 'selfhosted') {
     const base = String(config.baseUrl || '').replace(/\/+$/, '');
     if (!base) return finish({ ok: false, message: 'No endpoint is set. Put your model server\u2019s base URL here \u2014 the one ending /v1 on most of them.' });
+    const check = await validateModelEndpoint(base);
+    c._endpointCheck = Object.assign({ url: base, checkedAt: new Date().toISOString() }, check);
+    if (!check.ok) {
+      logConnectorAudit('test_blocked_ssrf', id, adminUser, check.reason);
+      return finish({ ok: false, message: 'Endpoint blocked by security policy: ' + check.reason });
+    }
     const headers = {};
     if (secrets.apiKey) headers.Authorization = 'Bearer ' + secrets.apiKey;
     return httpProbeJsonAny({ url: base + '/models', headers }, (r) => {
@@ -4356,9 +4496,13 @@ app.post('/api/connections/:id/test', checkApiKey, (req, res) => {
       if (config.model && list.length && list.indexOf(config.model) === -1)
         return finish({ ok: false, message: 'The server answered, but it does not serve \u201c' + config.model
           + '\u201d. It serves: ' + list.slice(0, 8).join(', ') + '.' });
-      return finish({ ok: true, message: 'Connected. Your own model server answered'
+      const privNote = check.classification === 'private_verified'
+        ? 'Resolved exclusively to private/loopback IP(s): ' + check.addresses.join(', ') + '.'
+        : 'NOTE: Endpoint resolved to PUBLIC IP(s) (' + check.addresses.join(', ') + ') — administrator privacy attestation is required before BOSS sends business data.';
+      logConnectorAudit('test_ok', id, adminUser, `cls=${check.classification} models=${list.length}`);
+      return finish({ ok: true, message: 'Connected. Model server answered'
         + (list.length ? ' and serves ' + list.length + ' model(s)' : '')
-        + '. Nothing from BOSS leaves your infrastructure through this connector.' });
+        + '. ' + privNote });
     });
   }
 
@@ -4502,41 +4646,66 @@ function aiProviderCallRaw({ id, kind, config, secrets, system, messages, maxTok
   }
   cb({ ok: false, message: 'That connector is not a model BOSS can talk to.' });
 }
-/* A model the firm runs is often on its own network over plain http, which is
-   fine — the traffic never leaves their infrastructure — so this one allows
-   it where the outward-facing probe does not. Everything else is identical. */
-function httpProbeJsonAny(opts, cb) {
+/* Fail-closed SSRF-guarded HTTP/HTTPS probe for self-hosted model endpoints.
+   Validates DNS + resolved IP(s) + port BEFORE connecting, refuses unvalidated
+   redirects (re-checks every Location hop, max 3), and blocks plain HTTP on public IPs. */
+function httpProbeJsonAny(opts, cb, _hops) {
   cb = callOnce(cb);
-  let target;
-  try { target = new URL(opts.url); } catch (e) { return cb({ ok: false, message: 'That is not a valid URL.' }); }
-  const lib = target.protocol === 'http:' ? http : https;
-  if (target.protocol !== 'http:' && target.protocol !== 'https:')
-    return cb({ ok: false, message: 'Use an http:// or https:// endpoint.' });
-  const req = lib.request({
-    hostname: target.hostname,
-    port: target.port || (target.protocol === 'http:' ? 80 : 443),
-    path: target.pathname + target.search,
-    method: opts.method || 'GET',
-    headers: Object.assign({ 'User-Agent': 'Finowise-BOSS/1.0', 'Accept': 'application/json' }, opts.headers || {}),
-    timeout: Math.max(1000, Number(opts.timeout) || AI_TIMEOUT_MS),
-  }, (res) => {
-    let data = '';
-    res.on('close', () => { if (!res.complete) cb({ ok: false, message: 'Could not reach the model server — the connection closed before the reply was complete.' }); });
-    res.setEncoding('utf8');
-    res.on('data', (d) => { if (data.length < 400000) data += d; });
-    res.on('end', () => {
-      let json = null;
-      try { json = JSON.parse(data); } catch (e) { /* reported below */ }
-      const ok = res.statusCode >= 200 && res.statusCode < 300;
-      cb({ ok, json, status: res.statusCode, message: ok ? 'ok'
-        : 'The model server answered ' + res.statusCode + ' ' + (res.statusMessage || '')
-          + (data ? ' — ' + data.trim().replace(/\s+/g, ' ').slice(0, 220) : '') });
+  const hops = Number(_hops || 0);
+  if (hops > 3) return cb({ ok: false, message: 'Too many redirects from model endpoint.' });
+  validateModelEndpoint(opts.url).then((check) => {
+    if (!check.ok) return cb({ ok: false, status: 403, message: 'Blocked by endpoint security guard: ' + check.reason });
+    let target;
+    try { target = new URL(opts.url); } catch (e) { return cb({ ok: false, message: 'That is not a valid URL.' }); }
+    const pinnedIp = (check.addresses && check.addresses[0]) || null;
+    const pinnedFamily = pinnedIp && pinnedIp.includes(':') ? 6 : 4;
+    const pinnedLookup = pinnedIp ? (h, o, cb2) => {
+      if (typeof o === 'function') { cb2 = o; o = {}; }
+      if (o && o.all) return cb2(null, [{ address: pinnedIp, family: pinnedFamily }]);
+      return cb2(null, pinnedIp, pinnedFamily);
+    } : undefined;
+    const lib = target.protocol === 'http:' ? http : https;
+    const req = lib.request({
+      hostname: target.hostname,
+      port: target.port || (target.protocol === 'http:' ? 80 : 443),
+      path: target.pathname + target.search,
+      method: opts.method || 'GET',
+      headers: Object.assign({ 'User-Agent': 'Finowise-BOSS/1.0', 'Accept': 'application/json' }, opts.headers || {}),
+      lookup: pinnedLookup,
+      timeout: Math.max(1000, Number(opts.timeout) || AI_TIMEOUT_MS),
+    }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        let nextUrl = '';
+        let nextParsed = null;
+        try { nextParsed = new URL(res.headers.location, target); nextUrl = nextParsed.toString(); } catch (e) {
+          res.resume();
+          return cb({ ok: false, status: res.statusCode, message: 'Invalid redirect URL from model server.' });
+        }
+        const nextHeaders = Object.assign({}, opts.headers || {});
+        if (nextParsed.origin !== target.origin) {
+          Object.keys(nextHeaders).forEach((k) => { if (k.toLowerCase() === 'authorization') delete nextHeaders[k]; });
+        }
+        res.resume();
+        return httpProbeJsonAny(Object.assign({}, opts, { url: nextUrl, headers: nextHeaders }), cb, hops + 1);
+      }
+      let data = '';
+      res.on('close', () => { if (!res.complete) cb({ ok: false, message: 'Could not reach the model server — the connection closed before the reply was complete.' }); });
+      res.setEncoding('utf8');
+      res.on('data', (d) => { if (data.length < 400000) data += d; });
+      res.on('end', () => {
+        let json = null;
+        try { json = JSON.parse(data); } catch (e) { /* reported below */ }
+        const ok = res.statusCode >= 200 && res.statusCode < 300;
+        cb({ ok, json, status: res.statusCode, message: ok ? 'ok'
+          : 'The model server answered ' + res.statusCode + ' ' + (res.statusMessage || '')
+            + (data ? ' — ' + data.trim().replace(/\s+/g, ' ').slice(0, 220) : '') });
+      });
     });
-  });
-  req.on('timeout', () => { req.destroy(); cb({ ok: false, timeout: true, message: 'The model server did not answer in time.' }); });
-  req.on('error', (e) => cb({ ok: false, message: 'Could not reach the model server — ' + e.message }));
-  if (opts.body) req.write(opts.body);
-  req.end();
+    req.on('timeout', () => { req.destroy(); cb({ ok: false, timeout: true, message: 'The model server did not answer in time.' }); });
+    req.on('error', (e) => cb({ ok: false, message: 'Could not reach the model server — ' + e.message }));
+    if (opts.body) req.write(opts.body);
+    req.end();
+  }).catch((e) => cb({ ok: false, message: 'Endpoint validation failed: ' + (e && e.message) }));
 }
 
 /* =====================================================================
@@ -5198,6 +5367,16 @@ app.post('/api/ria/engine/client/history', checkApiKey, async (req, res) => {
 // POST /api/ai/chat  { connector, system?, messages:[{role,content}], maxTokens?, temperature? }
 // Returns { ok, text } or { ok:false, message, reason }. Signed-in users only.
 app.post('/api/ai/chat', checkApiKey, (req, res) => {
+  // Single Door Integration (Phase 2): BOSS must NOT call Ollama/vLLM/LM Studio or external AI APIs directly.
+  // All AI traffic flows through RIYA (/api/ria/v1/chat/messages). Set BOSS_ALLOW_DIRECT_AI=1 only for isolated legacy testing.
+  /* Only once RIYA is set up on this server (the bridge secret is there): until then RIA AI keeps its own model path. */
+  if (String(process.env.RIYA_BOSS_BRIDGE_SECRET || '').trim().length >= 16 && process.env.BOSS_ALLOW_DIRECT_AI !== '1') {
+    return res.status(403).json({
+      ok: false,
+      reason: 'single_door_enforced',
+      message: 'Direct BOSS-to-model calls are disabled. Route AI requests through RIYA (/api/ria/v1/chat/messages).',
+    });
+  }
   const t0 = Date.now();
   const seq = ++aiCallSeq;
   const body = req.body || {};
@@ -5267,12 +5446,19 @@ app.post('/api/ai/chat', checkApiKey, (req, res) => {
 });
 // GET /api/ai/status -> which connectors the assistant may actually use, and why not where it may not.
 app.get('/api/ai/status', checkApiKey, (req, res) => {
-  res.json({ connectors: AI_CONNECTORS.map(id => {
-    const c = connections[id] || {};
-    const p = aiPrivacyState(id);
-    return { id, enabled: !!c.enabled, status: connectorStatusOf(id), reach: p.reach,
-             usable: !!c.enabled && c.status === 'Connected' && p.ok, privacy: p };
-  }) });
+  const singleDoor = String(process.env.RIYA_BOSS_BRIDGE_SECRET || '').trim().length >= 16;
+  const directAllowed = !singleDoor || process.env.BOSS_ALLOW_DIRECT_AI === '1';
+  res.json({
+    singleDoor,
+    directBypassBlocked: !directAllowed,
+    gateway: '/api/ria/v1/chat/messages',
+    connectors: AI_CONNECTORS.map(id => {
+      const c = connections[id] || {};
+      const p = aiPrivacyState(id);
+      return { id, enabled: !!c.enabled, status: connectorStatusOf(id), reach: p.reach,
+               usable: !!c.enabled && c.status === 'Connected' && p.ok, privacy: p };
+    }),
+  });
 });
 
 /* ---------------------------------------------------------------------

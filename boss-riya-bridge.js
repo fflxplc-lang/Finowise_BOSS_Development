@@ -33,6 +33,55 @@ const path = require('path');
 const ASSERTION_HEADER = 'x-riya-boss-assertion';
 const MAX_SKEW_S = 60;
 const seenNonces = new Map();
+let _nonceDb = null;
+let _nonceDbPath = null;
+let _nonceOpCount = 0;
+
+function _getNonceDb() {
+  /* beside data.json (outside git on the server); *.sqlite is gitignored either way */
+  const dataDir = process.env.CRM_DB_FILE ? path.dirname(process.env.CRM_DB_FILE) : __dirname;
+  const wantPath = String(process.env.RIYA_BRIDGE_NONCE_DB || path.join(dataDir, 'bridge-nonces.sqlite')).trim();
+  if (_nonceDb && _nonceDbPath === wantPath) return _nonceDb;
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(wantPath);
+    db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000; CREATE TABLE IF NOT EXISTS bridge_nonces (nonce TEXT PRIMARY KEY, exp INTEGER NOT NULL);');
+    _nonceDb = db;
+    _nonceDbPath = wantPath;
+    return db;
+  } catch (e) {
+    return null; // Fallback to in-memory Map on older runtimes without node:sqlite
+  }
+}
+
+function recordNonceOnce(nonce, nowS, ttlS) {
+  const exp = nowS + (ttlS || 300);
+  const db = _getNonceDb();
+  if (db) {
+    if ((++_nonceOpCount % 256) === 0) {
+      try { db.prepare('DELETE FROM bridge_nonces WHERE exp <= ?').run(nowS); } catch (e) {}
+    }
+    try {
+      db.prepare('INSERT INTO bridge_nonces (nonce, exp) VALUES (?, ?)').run(nonce, exp);
+      return true;
+    } catch (e) {
+      const msg = String((e && e.message) || '');
+      if (msg.includes('UNIQUE') || msg.includes('PRIMARY KEY') || msg.includes('constraint')) return false;
+      // Check if existing row is expired (rare nonce collision after TTL)
+      try {
+        const row = db.prepare('SELECT exp FROM bridge_nonces WHERE nonce = ?').get(nonce);
+        if (row && Number(row.exp) > nowS) return false;
+      } catch (e2) {}
+      return false;
+    }
+  }
+  if (seenNonces.size > 4096) {
+    for (const [k, e] of seenNonces.entries()) if (e <= nowS) seenNonces.delete(k);
+  }
+  if ((seenNonces.get(nonce) || 0) > nowS) return false;
+  seenNonces.set(nonce, exp);
+  return true;
+}
 
 function getBridgeSecret() {
   return String(process.env.RIYA_BOSS_BRIDGE_SECRET || '').trim();
@@ -88,11 +137,7 @@ function verifyAssertion(token) {
   }
   const nonce = String(claims.nonce || '').trim();
   if (!nonce) return { ok: false, error: 'Missing nonce.' };
-  if (seenNonces.size > 4096) {
-    for (const [k, exp] of seenNonces.entries()) if (exp <= nowS) seenNonces.delete(k);
-  }
-  if ((seenNonces.get(nonce) || 0) > nowS) return { ok: false, error: 'Replay rejected.' };
-  seenNonces.set(nonce, nowS + 300);
+  if (!recordNonceOnce(nonce, nowS, 300)) return { ok: false, error: 'Replay rejected.' };
   return { ok: true, claims };
 }
 
@@ -154,6 +199,7 @@ function safeClientView(c) {
       profile_url: '/?view=cms&id=' + encodeURIComponent(idStr),
       aum_url: '/?view=cms&id=' + encodeURIComponent(idStr) + '&drill=aum',
       sip_url: '/?view=cms&id=' + encodeURIComponent(idStr) + '&drill=sip',
+      review_url: '/?view=cms&id=' + encodeURIComponent(idStr) + '&drill=review',
     } : {},
   };
 }
@@ -541,13 +587,31 @@ function mount(app, deps) {
       const pdfAvailable = Boolean(s.pdfFile && sopPdfExistsOnDisk(s.pdfFile));
       const rankScore = kwScore > 0 ? (kwScore + (pdfAvailable ? 2.5 : 0)) : 0;
       return { s, kwScore, pdfAvailable, rankScore };
-    }).filter(x => x.kwScore > 0).sort((a, b) => b.rankScore - a.rankScore || b.kwScore - a.kwScore).slice(0, limit).map(x => ({
-      id: x.s.id, doc_no: x.s.docNo || '', title: x.s.title || '', category: x.s.category || '',
-      date: x.s.date || '', steps: Array.isArray(x.s.steps) ? x.s.steps.slice(0, 10) : [],
-      pdf_available: x.pdfAvailable,
-      pdf_url: x.pdfAvailable ? '/api/sops/pdf/' + encodeURIComponent(x.s.pdfFile) : '',
-      pdf_note: x.pdfAvailable ? '' : (x.s.pdfFile ? 'PDF registered but not uploaded on disk yet' : 'Steps/metadata only — no PDF uploaded'),
-    }));
+    }).filter(x => x.kwScore > 0).sort((a, b) => b.rankScore - a.rankScore || b.kwScore - a.kwScore).slice(0, limit).map(x => {
+      const genUrl = x.s.id ? '/api/sops/pdf-generated/' + encodeURIComponent(String(x.s.id)) + '.pdf' : '';
+      const isZipDraft = /^ZIP-/i.test(String(x.s.docNo || '')) || /^zip-/i.test(String(x.s.id || ''));
+      const isCurated = x.s.curated === true || (Boolean(x.s.owner && String(x.s.owner).trim()) && !isZipDraft && !(Array.isArray(x.s.withholdSlides) && x.s.withholdSlides.length) && !x.s.reviewNote);
+      const approvalStatus = x.pdfAvailable ? 'official_pdf' : (isCurated ? 'curated_registry_only' : 'draft_verify_required');
+      return {
+        id: x.s.id,
+        doc_no: x.s.docNo || '',
+        title: x.s.title || '',
+        category: x.s.category || '',
+        date: x.s.date || '',
+        owner: x.s.owner || '',
+        steps: Array.isArray(x.s.steps) ? x.s.steps.slice(0, 12) : [],
+        pdf_available: x.pdfAvailable,
+        pdf_source: x.pdfAvailable ? 'official_uploaded' : 'generated_from_registry',
+        approval_status: approvalStatus,
+        pdf_url: x.pdfAvailable ? '/api/sops/pdf/' + encodeURIComponent(x.s.pdfFile) : genUrl,
+        generated_pdf_url: genUrl,
+        pdf_note: x.pdfAvailable
+          ? 'Official uploaded PDF'
+          : (isCurated
+            ? 'Generated branded PDF from curated registry steps (no original PDF uploaded yet)'
+            : 'DRAFT PDF generated from registry extract — verify Ops/Compliance approval before circulation'),
+      };
+    });
     res.set('Cache-Control', 'no-store').json({ total_registry_sops: sops.length, matches: scored });
   });
 
@@ -555,15 +619,75 @@ function mount(app, deps) {
     const user = resolveInternalUser(req, res); if (!user) return;
     const limit = Math.max(1, Math.min(Number(req.query.limit || 20), 100));
     const clients = scopedLiveClients(user);
-    const reviews = getArr('reviewReports').filter(r => r && !r.deletedAt && clients.some(c => String(c.id) === String(r.clientId))).slice(-limit);
+    const clientById = new Map(clients.map(c => [String(c.id), c]));
+    const allReviews = getArr('reviewReports').filter(r => r && !r.deletedAt && clientById.has(String(r.clientId)));
+    const byClient = new Map();
+    allReviews.forEach(r => {
+      const cid = String(r.clientId);
+      if (!byClient.has(cid)) byClient.set(cid, []);
+      byClient.get(cid).push(r);
+    });
+    const toClientSummary = (c) => {
+      const cid = String(c.id);
+      const list = byClient.get(cid) || [];
+      const sorted = list.slice().sort((a, b) => String(b.at || b.createdAt || '').localeCompare(String(a.at || a.createdAt || '')));
+      const latest = sorted[0] || null;
+      const headId = String(c.familyHeadLookup || '').trim();
+      const head = headId ? clientById.get(headId) : null;
+      return {
+        id: cid,
+        name: c.cmsName || c.name || cid,
+        stage: c.cmsStage || c.stage || '',
+        family_mapping: c.familyMappingType || c.familyOrIndividual || '',
+        family_head_id: headId,
+        family_head_name: head ? (head.cmsName || head.name || headId) : '',
+        family_head_has_report: Boolean(headId && (byClient.get(headId) || []).length > 0),
+        reports_count: list.length,
+        latest_review_date: latest ? (latest.reviewDate || '') : '',
+        profile_url: '/?view=cms&id=' + encodeURIComponent(cid),
+        review_url: '/?view=cms&id=' + encodeURIComponent(cid) + '&drill=review',
+      };
+    };
+    const clientsWithReports = clients.filter(c => (byClient.get(String(c.id)) || []).length > 0).map(toClientSummary);
+    const clientsWithoutReports = clients.filter(c => (byClient.get(String(c.id)) || []).length === 0).map(toClientSummary);
+    const recentClients = clients
+      .slice()
+      .sort((a, b) => {
+        const la = (byClient.get(String(a.id)) || []).map(x => String(x.at || x.createdAt || '')).sort().pop() || '';
+        const lb = (byClient.get(String(b.id)) || []).map(x => String(x.at || x.createdAt || '')).sort().pop() || '';
+        const ta = la || String(a.updatedAt || a.createdAt || '');
+        const tb = lb || String(b.updatedAt || b.createdAt || '');
+        return tb.localeCompare(ta);
+      })
+      .slice(0, 5)
+      .map(toClientSummary);
+    const reviews = allReviews.slice().sort((a, b) => String(b.at || b.createdAt || '').localeCompare(String(a.at || a.createdAt || ''))).slice(0, limit);
     const out = {
       accessible_clients: clients.length,
-      review_reports_count: reviews.length,
-      review_reports: reviews.map(r => ({
-        id: r.id, client_id: r.clientId || '', title: r.title || r.name || 'Client Review', created_at: r.createdAt || '',
-        report_url: r.id ? '/?view=rms&id=' + encodeURIComponent(String(r.id)) : '',
-        client_url: r.clientId ? '/?view=cms&id=' + encodeURIComponent(String(r.clientId)) : '',
-      })),
+      review_reports_count: allReviews.length,
+      clients_with_reports_count: clientsWithReports.length,
+      clients_without_reports_count: clientsWithoutReports.length,
+      clients_with_reports: clientsWithReports,
+      clients_without_reports: clientsWithoutReports,
+      recent_clients: recentClients,
+      review_reports: reviews.map(r => {
+        const cid = String(r.clientId || '');
+        const c = clientById.get(cid);
+        return {
+          id: r.id,
+          client_id: cid,
+          client_name: r.clientName || (c ? (c.cmsName || c.name || '') : ''),
+          title: r.title || r.name || r.file || 'Client Review Report',
+          file: r.file || '',
+          review_date: r.reviewDate || '',
+          created_at: r.at || r.createdAt || '',
+          review_url: cid ? '/?view=cms&id=' + encodeURIComponent(cid) + '&drill=review' : '',
+          report_url: (cid && r.id) ? '/?view=cms&id=' + encodeURIComponent(cid) + '&drill=review&report_id=' + encodeURIComponent(String(r.id)) : '',
+          client_url: cid ? '/?view=cms&id=' + encodeURIComponent(cid) : '',
+        };
+      }),
+      server_side_generate_supported: false,
+      note: 'Review reports are generated client-side in BOSS via ReviewReport.open(clientId) (open review_url directly). RIYA cannot generate/save new .xlsx review reports server-side yet.',
       book_aum_summary: null,
       ria_book_report: null,
     };
@@ -656,74 +780,361 @@ function mount(app, deps) {
     res.set('Cache-Control', 'no-store').status(201).json({ ok: true, task_id: task.id, task });
   });
 
+  // ── Unified Family Mapping Planner (shared by preview & approved write) ────
+  function _clientAumMap(holdings) {
+    const map = new Map();
+    (holdings || []).forEach(h => {
+      if (!h || h.deletedAt || !h.clientId) return;
+      const cid = String(h.clientId);
+      map.set(cid, (map.get(cid) || 0) + num(h.current || h.currentValue));
+    });
+    return map;
+  }
+
+  function _normalizeMemberSpecs(body) {
+    const raw = Array.isArray(body.members)
+      ? body.members
+      : (Array.isArray(body.member_ids) ? body.member_ids.map(id => ({ client_id: id })) : []);
+    const out = [];
+    const seen = new Set();
+    for (const item of raw) {
+      const cid = String((item && (item.client_id || item.id)) || item || '').trim();
+      const rel = String((item && item.relationship) || body.relationship || '').trim();
+      if (!cid || seen.has(cid)) continue;
+      seen.add(cid);
+      out.push({ client_id: cid, relationship: rel });
+    }
+    return out;
+  }
+
+  function _familySnapshot(clientList, aumMap, focusHeadId) {
+    const head = focusHeadId ? clientList.find(c => c && !c.deletedAt && String(c.id) === String(focusHeadId)) : null;
+    if (!head) return null;
+    const members = clientList.filter(c => c && !c.deletedAt && String(c.id) !== String(head.id) && String(c.familyHeadLookup || '') === String(head.id));
+    const toNode = (c, roleLabel) => ({
+      id: String(c.id),
+      name: c.cmsName || c.name || String(c.id),
+      role: roleLabel,
+      relationship: roleLabel === 'Head' ? 'Head' : (c.familyRelationship || 'Member'),
+      branch: c.branch || c.branchName || '',
+      individual_aum: Math.round((aumMap.get(String(c.id)) || 0) * 100) / 100,
+    });
+    const nodes = [toNode(head, 'Head')].concat(members.map(m => toNode(m, 'Member')));
+    const combinedAum = Math.round(nodes.reduce((s, n) => s + n.individual_aum, 0) * 100) / 100;
+    return {
+      family_head_id: String(head.id),
+      family_head_name: head.cmsName || head.name || String(head.id),
+      member_count: nodes.length,
+      combined_aum: combinedAum,
+      family_review_clients: nodes.map(n => ({ id: n.id, name: n.name, role: n.role, relationship: n.relationship })),
+      tree: nodes,
+    };
+  }
+
+  function planFamilyMapping(allClients, holdings, scopedIds, body) {
+    const b = body || {};
+    const opRaw = String(b.operation || 'link_members').trim().toLowerCase();
+    const ALLOWED_OPS = new Set(['link_members', 'unlink_member', 'change_head', 'update_relationship']);
+    if (!ALLOWED_OPS.has(opRaw)) {
+      return { status: 400, error: 'Unsupported operation. Use: link_members, unlink_member, change_head, or update_relationship.' };
+    }
+    const aumMap = _clientAumMap(holdings);
+    const cloned = allClients.map(c => (c ? Object.assign({}, c) : c));
+    const live = cloned.filter(c => c && !c.deletedAt);
+    const byId = new Map(live.map(c => [String(c.id), c]));
+    const warnings = [];
+    const patches = [];
+    const touchedIds = new Set();
+
+    const ensureScoped = (cid, label) => {
+      if (!cid || !scopedIds.has(cid) || !byId.has(cid)) {
+        return { error: `Forbidden: ${label} (${cid || 'empty'}) is missing or outside your scope.`, status: 403 };
+      }
+      return null;
+    };
+
+    let headId = String(b.family_head_id || '').trim();
+    const newHeadId = String(b.new_head_id || '').trim();
+    const memberSpecs = _normalizeMemberSpecs(b);
+
+    if (!headId && opRaw !== 'link_members' && memberSpecs.length) {
+      const first = byId.get(memberSpecs[0].client_id);
+      if (first) {
+        headId = String(first.familyHeadLookup || (first.familyMappingType === 'Family Head' ? first.id : '')).trim();
+      }
+    }
+
+    let beforeHeadId = headId;
+    let afterHeadId = headId;
+
+    if (opRaw === 'link_members') {
+      if (!headId || !memberSpecs.length) {
+        return { status: 400, error: 'family_head_id and at least one member (member_ids or members) are required.' };
+      }
+      const errH = ensureScoped(headId, 'family_head_id');
+      if (errH) return errH;
+      const filtered = memberSpecs.filter(s => s.client_id !== headId);
+      if (!filtered.length) return { status: 400, error: 'No valid distinct family member client IDs provided.' };
+      for (const spec of filtered) {
+        const errM = ensureScoped(spec.client_id, 'member client_id');
+        if (errM) return errM;
+        const mObj = byId.get(spec.client_id);
+        const prevHead = String(mObj.familyHeadLookup || '').trim();
+        if (prevHead && prevHead !== headId) {
+          warnings.push(`${mObj.cmsName || mObj.id} is currently linked under another Family Head (${prevHead}) and will be moved.`);
+        }
+        if (mObj.familyMappingType === 'Family Head') {
+          const ownKids = live.filter(x => String(x.familyHeadLookup || '') === String(mObj.id));
+          if (ownKids.length) warnings.push(`${mObj.cmsName || mObj.id} is currently a Family Head with ${ownKids.length} linked member(s); reassign those members separately if needed.`);
+        }
+        touchedIds.add(spec.client_id);
+        patches.push({
+          id: spec.client_id,
+          apply: (obj, nowIso, approvalId) => {
+            obj.familyMappingType = 'Family Member';
+            obj.familyOrIndividual = 'Family';
+            obj.familyHeadLookup = headId;
+            if (spec.relationship) obj.familyRelationship = spec.relationship;
+            obj.updatedAt = nowIso;
+            obj.lastMappingApprovalId = approvalId;
+          },
+        });
+      }
+      touchedIds.add(headId);
+      patches.push({
+        id: headId,
+        apply: (obj, nowIso, approvalId) => {
+          obj.familyMappingType = 'Family Head';
+          obj.familyOrIndividual = 'Family';
+          obj.familyHeadLookup = '';
+          obj.updatedAt = nowIso;
+          obj.lastMappingApprovalId = approvalId;
+        },
+      });
+    } else if (opRaw === 'unlink_member') {
+      if (!memberSpecs.length) {
+        return { status: 400, error: 'At least one member (member_ids or members) is required for unlink_member.' };
+      }
+      for (const spec of memberSpecs) {
+        const errM = ensureScoped(spec.client_id, 'member client_id');
+        if (errM) return errM;
+        const mObj = byId.get(spec.client_id);
+        if (mObj.familyMappingType === 'Family Head') {
+          return { status: 400, error: `${mObj.cmsName || mObj.id} is a Family Head. Use change_head first before unlinking.` };
+        }
+        if (!mObj.familyHeadLookup) {
+          warnings.push(`${mObj.cmsName || mObj.id} is not currently linked to a family head.`);
+        }
+        touchedIds.add(spec.client_id);
+        patches.push({
+          id: spec.client_id,
+          apply: (obj, nowIso, approvalId) => {
+            obj.familyMappingType = 'Individual';
+            obj.familyOrIndividual = 'Individual';
+            obj.familyHeadLookup = '';
+            obj.familyRelationship = '';
+            obj.updatedAt = nowIso;
+            obj.lastMappingApprovalId = approvalId;
+          },
+        });
+      }
+      if (headId && byId.has(headId)) {
+        const removedSet = new Set(memberSpecs.map(s => s.client_id));
+        const remaining = live.filter(x => String(x.familyHeadLookup || '') === headId && !removedSet.has(String(x.id)));
+        if (remaining.length === 0) {
+          warnings.push(`Family Head (${(byId.get(headId).cmsName || headId)}) will have 0 linked members and will revert to Individual.`);
+          touchedIds.add(headId);
+          patches.push({
+            id: headId,
+            apply: (obj, nowIso, approvalId) => {
+              obj.familyMappingType = 'Individual';
+              obj.familyOrIndividual = 'Individual';
+              obj.familyHeadLookup = '';
+              obj.familyRelationship = '';
+              obj.updatedAt = nowIso;
+              obj.lastMappingApprovalId = approvalId;
+            },
+          });
+        }
+      }
+    } else if (opRaw === 'change_head') {
+      if (!newHeadId) {
+        return { status: 400, error: 'new_head_id is required for change_head.' };
+      }
+      const errNH = ensureScoped(newHeadId, 'new_head_id');
+      if (errNH) return errNH;
+      const newHeadObj = byId.get(newHeadId);
+      const oldHeadId = headId || String(newHeadObj.familyHeadLookup || '').trim();
+      if (!oldHeadId) {
+        return { status: 400, error: 'family_head_id (current head) could not be determined for change_head.' };
+      }
+      if (oldHeadId === newHeadId) {
+        return { status: 400, error: 'new_head_id must be different from current family_head_id.' };
+      }
+      const errOH = ensureScoped(oldHeadId, 'current family_head_id');
+      if (errOH) return errOH;
+      if (String(newHeadObj.familyHeadLookup || '') !== oldHeadId) {
+        warnings.push(`${newHeadObj.cmsName || newHeadId} was not previously listed under ${oldHeadId} — verify actual client records before approving.`);
+      }
+      beforeHeadId = oldHeadId;
+      afterHeadId = newHeadId;
+      const oldHeadRel = String(b.old_head_relationship || (memberSpecs.find(s => s.client_id === oldHeadId) || {}).relationship || '').trim();
+      touchedIds.add(newHeadId);
+      patches.push({
+        id: newHeadId,
+        apply: (obj, nowIso, approvalId) => {
+          obj.familyMappingType = 'Family Head';
+          obj.familyOrIndividual = 'Family';
+          obj.familyHeadLookup = '';
+          obj.familyRelationship = '';
+          obj.updatedAt = nowIso;
+          obj.lastMappingApprovalId = approvalId;
+        },
+      });
+      touchedIds.add(oldHeadId);
+      patches.push({
+        id: oldHeadId,
+        apply: (obj, nowIso, approvalId) => {
+          obj.familyMappingType = 'Family Member';
+          obj.familyOrIndividual = 'Family';
+          obj.familyHeadLookup = newHeadId;
+          if (oldHeadRel) obj.familyRelationship = oldHeadRel;
+          obj.updatedAt = nowIso;
+          obj.lastMappingApprovalId = approvalId;
+        },
+      });
+      for (const m of live) {
+        const mid = String(m.id);
+        if (mid === newHeadId || mid === oldHeadId) continue;
+        if (String(m.familyHeadLookup || '') === oldHeadId) {
+          touchedIds.add(mid);
+          patches.push({
+            id: mid,
+            apply: (obj, nowIso, approvalId) => {
+              obj.familyMappingType = 'Family Member';
+              obj.familyOrIndividual = 'Family';
+              obj.familyHeadLookup = newHeadId;
+              obj.updatedAt = nowIso;
+              obj.lastMappingApprovalId = approvalId;
+            },
+          });
+        }
+      }
+    } else if (opRaw === 'update_relationship') {
+      if (!memberSpecs.length) {
+        return { status: 400, error: 'At least one member with { client_id, relationship } is required for update_relationship.' };
+      }
+      for (const spec of memberSpecs) {
+        const errM = ensureScoped(spec.client_id, 'member client_id');
+        if (errM) return errM;
+        if (!spec.relationship) {
+          return { status: 400, error: `relationship is required for client_id ${spec.client_id}.` };
+        }
+        const mObj = byId.get(spec.client_id);
+        if (mObj.familyMappingType === 'Family Head' || !mObj.familyHeadLookup) {
+          return { status: 400, error: `${mObj.cmsName || mObj.id} is not a linked Family Member. Link them first or use change_head.` };
+        }
+        touchedIds.add(spec.client_id);
+        patches.push({
+          id: spec.client_id,
+          apply: (obj, nowIso, approvalId) => {
+            obj.familyRelationship = spec.relationship;
+            obj.updatedAt = nowIso;
+            obj.lastMappingApprovalId = approvalId;
+          },
+        });
+      }
+    }
+
+    const beforeSnap = _familySnapshot(cloned, aumMap, beforeHeadId);
+    const nowPreview = new Date().toISOString();
+    for (const p of patches) {
+      const target = cloned.find(c => c && String(c.id) === p.id);
+      if (target) p.apply(target, nowPreview, 'preview');
+    }
+    const afterSnap = _familySnapshot(cloned, aumMap, afterHeadId);
+    const beforeAum = beforeSnap ? beforeSnap.combined_aum : 0;
+    const afterAum = afterSnap ? afterSnap.combined_aum : 0;
+
+    return {
+      status: 200,
+      operation: opRaw,
+      approval_required: true,
+      before: beforeSnap,
+      after: afterSnap,
+      aum_delta: Math.round((afterAum - beforeAum) * 100) / 100,
+      affected_clients: Array.from(touchedIds).map(id => {
+        const o = byId.get(id);
+        return o ? { id, name: o.cmsName || o.name || id } : { id, name: id };
+      }),
+      warnings,
+      patches,
+    };
+  }
+
+  // Read-only Before/After preview endpoint (call BEFORE approval!)
+  app.post('/api/internal/ria/actions/preview-family-mapping', (req, res) => {
+    const user = resolveInternalUser(req, res); if (!user) return;
+    const scoped = scopedLiveClients(user);
+    const scopedIds = new Set(scoped.map(c => String(c.id)));
+    const plan = planFamilyMapping(getArr('clients'), getArr('platformHoldings'), scopedIds, req.body || {});
+    if (plan.status !== 200) {
+      return res.set('Cache-Control', 'no-store').status(plan.status).json({ error: plan.error });
+    }
+    res.set('Cache-Control', 'no-store').status(200).json({
+      ok: true,
+      preview_only: true,
+      operation: plan.operation,
+      approval_required: true,
+      before: plan.before,
+      after: plan.after,
+      aum_delta: plan.aum_delta,
+      affected_clients: plan.affected_clients,
+      warnings: plan.warnings,
+      note: 'Verify client identities and relationships carefully before approving boss_update_family_mapping.',
+    });
+  });
+
+  // Strictly approval-gated write endpoint (all 4 operations via shared planner)
   app.post('/api/internal/ria/actions/update-family-mapping', (req, res) => {
     const user = resolveInternalUser(req, res); if (!user) return;
     const approvalId = String(req.headers['x-riya-approval-id'] || (req.body && req.body.approval_id) || '').trim();
     if (!approvalId) {
       return res.status(403).json({ error: 'Explicit approval receipt (X-RIYA-Approval-Id) is required.' });
     }
-    const b = req.body || {};
-    const headId = String(b.family_head_id || '').trim();
-    const rawMembers = Array.isArray(b.members) ? b.members : (Array.isArray(b.member_ids) ? b.member_ids.map(id => ({ client_id: id })) : []);
-    if (!headId || !rawMembers.length) {
-      return res.status(400).json({ error: 'family_head_id and at least one member (member_ids or members) are required.' });
-    }
     const scoped = scopedLiveClients(user);
     const scopedIds = new Set(scoped.map(c => String(c.id)));
-    if (!scopedIds.has(headId)) {
-      return res.status(403).json({ error: 'Forbidden: family_head_id is missing or outside your scope.' });
-    }
-    const memberSpecs = [];
-    const seen = new Set([headId]);
-    for (const item of rawMembers) {
-      const cid = String((item && (item.client_id || item.id)) || item || '').trim();
-      const rel = String((item && item.relationship) || '').trim();
-      if (!cid || seen.has(cid)) continue;
-      if (!scopedIds.has(cid)) {
-        return res.status(403).json({ error: 'Forbidden: member client_id ' + cid + ' is missing or outside your scope.' });
-      }
-      seen.add(cid);
-      memberSpecs.push({ client_id: cid, relationship: rel });
-    }
-    if (!memberSpecs.length) {
-      return res.status(400).json({ error: 'No valid distinct family member client IDs provided.' });
-    }
     const clients = getArr('clients');
+    const plan = planFamilyMapping(clients, getArr('platformHoldings'), scopedIds, req.body || {});
+    if (plan.status !== 200) {
+      return res.set('Cache-Control', 'no-store').status(plan.status).json({ error: plan.error });
+    }
     const nowIso = new Date().toISOString();
     const changes = [];
-    const headObj = clients.find(c => String(c.id) === headId);
-    if (!headObj) return res.status(404).json({ error: 'Family head client not found.' });
-    const headBefore = Object.assign({}, headObj);
-    headObj.familyMappingType = 'Family Head';
-    headObj.familyOrIndividual = 'Family';
-    headObj.familyHeadLookup = '';
-    headObj.updatedAt = nowIso;
-    headObj.lastMappingApprovalId = approvalId;
-    changes.push({ op: 'update', id: headObj.id, before: headBefore, after: headObj });
-
-    const mapped = [];
-    for (const spec of memberSpecs) {
-      const mObj = clients.find(c => String(c.id) === spec.client_id);
-      if (!mObj) continue;
-      const mBefore = Object.assign({}, mObj);
-      mObj.familyMappingType = 'Family Member';
-      mObj.familyOrIndividual = 'Family';
-      mObj.familyHeadLookup = headObj.id;
-      if (spec.relationship) mObj.familyRelationship = spec.relationship;
-      mObj.updatedAt = nowIso;
-      mObj.lastMappingApprovalId = approvalId;
-      changes.push({ op: 'update', id: mObj.id, before: mBefore, after: mObj });
-      mapped.push({ client_id: mObj.id, name: mObj.cmsName || mObj.name || '', relationship: mObj.familyRelationship || '' });
+    for (const patch of plan.patches) {
+      const obj = clients.find(c => c && String(c.id) === patch.id);
+      if (!obj) continue;
+      const beforeCopy = Object.assign({}, obj);
+      patch.apply(obj, nowIso, approvalId);
+      changes.push({ op: 'update', id: obj.id, before: beforeCopy, after: obj });
     }
     if (writeStoreArr) writeStoreArr('clients', clients);
     else store.clients = JSON.stringify(clients);
     if (writeHistory) { try { writeHistory('clients', changes, user); } catch (e) {} }
     if (publishChange) { try { publishChange('clients', 'riya_family_mapping_updated'); } catch (e) {} }
+    const afterHead = plan.after ? plan.after.family_head_id : '';
+    const afterName = plan.after ? plan.after.family_head_name : '';
     res.set('Cache-Control', 'no-store').status(200).json({
       ok: true,
-      family_head_id: headObj.id,
-      family_head_name: headObj.cmsName || headObj.name || '',
-      mapped_members: mapped,
+      operation: plan.operation,
+      family_head_id: afterHead,
+      family_head_name: afterName,
+      before: plan.before,
+      after: plan.after,
+      aum_delta: plan.aum_delta,
+      mapped_members: plan.after ? plan.after.family_review_clients.filter(x => x.role === 'Member').map(x => ({ client_id: x.id, name: x.name, relationship: x.relationship })) : [],
+      affected_clients: plan.affected_clients,
+      warnings: plan.warnings,
       approval_id: approvalId,
       updated_at: nowIso,
     });

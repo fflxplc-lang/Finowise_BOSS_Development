@@ -88,7 +88,8 @@
     }).then(function (r) {
       return r.json().catch(function () { return { ok: false, status: 'ERROR', error: 'Invalid JSON from RIYA proxy' }; })
         .then(function (d) {
-          if (d && d.session_id) setSessionId(d.session_id);
+          var sid = d && (d.session_id || (d.session && d.session.session_id) || (d.assistant_message && d.assistant_message.session_id));
+          if (sid) setSessionId(sid);
           return { httpStatus: r.status, data: d };
         });
     });

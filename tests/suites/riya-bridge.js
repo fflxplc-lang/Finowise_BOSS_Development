@@ -82,10 +82,16 @@ async function login(base, who) {
     const text = await res.text(); let json = null; try { json = JSON.parse(text); } catch (e) { /* not json */ }
     return { status: res.status, json, text };
   };
-  return { get: (p) => call('GET', p), post: (p, b) => call('POST', p, b) };
+  return { get: (p) => call('GET', p), post: (p, b) => call('POST', p, b), put: (p, b) => call('PUT', p, b),
+    raw: (p) => fetch(base + p, { headers: { Cookie: cookie } }) };
 }
 const internal = async (base, p, headers) => {
   const res = await fetch(base + p, { headers: headers || {} });
+  let json = null; try { json = await res.json(); } catch (e) { /* not json */ }
+  return { status: res.status, json };
+};
+const internalPost = async (base, p, headers, body) => {
+  const res = await fetch(base + p, { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, headers || {}), body: JSON.stringify(body || {}) });
   let json = null; try { json = await res.json(); } catch (e) { /* not json */ }
   return { status: res.status, json };
 };
@@ -197,6 +203,47 @@ const userId = (srv, email) => JSON.parse(execFileSync(process.execPath, ['-e',
       if (!p.json || p.json.matches.length !== 0) throw new Error('plain: ' + p.text.slice(0, 200));
       return 'admin 1 match (masked), unlinked account 0';
     });
+    await step('family mapping: the preview shows before and after and changes nothing; the approved write applies the same plan', async () => {
+      const body = { operation: 'link_members', family_head_id: 'CMS-ZZ1', members: [{ client_id: 'CMS-ZZ2', relationship: 'Spouse' }] };
+      const pv = await internalPost(srv.base, '/api/internal/ria/actions/preview-family-mapping', { 'X-RIYA-Boss-Assertion': sign(adminId) }, body);
+      if (pv.status !== 200 || !pv.json.preview_only || !pv.json.after || pv.json.after.member_count !== 2) throw new Error('preview ' + pv.status + ' ' + JSON.stringify(pv.json).slice(0, 300));
+      const still = JSON.parse(fs.readFileSync(path.join(srv.dir, 'data.json'), 'utf8'));
+      if (JSON.parse(still.clients).some((c) => c.familyHeadLookup)) throw new Error('the preview wrote to the clients');
+      const plainPv = await internalPost(srv.base, '/api/internal/ria/actions/preview-family-mapping', { 'X-RIYA-Boss-Assertion': sign(plainId) }, body);
+      if (plainPv.status !== 403) throw new Error('unlinked account preview ' + plainPv.status);
+      const noAppr = await internalPost(srv.base, '/api/internal/ria/actions/update-family-mapping', { 'X-RIYA-Boss-Assertion': sign(adminId) }, body);
+      if (noAppr.status !== 403) throw new Error('write without approval ' + noAppr.status);
+      const w = await internalPost(srv.base, '/api/internal/ria/actions/update-family-mapping', { 'X-RIYA-Boss-Assertion': sign(adminId), 'X-RIYA-Approval-Id': 'APR-ZZ1' }, body);
+      if (w.status !== 200 || w.json.family_head_id !== 'CMS-ZZ1' || !w.json.mapped_members.some((m) => m.client_id === 'CMS-ZZ2' && m.relationship === 'Spouse')) throw new Error('write ' + w.status + ' ' + JSON.stringify(w.json).slice(0, 300));
+      return 'preview: ' + pv.json.after.member_count + ' in family, nothing written; unlinked 403; no approval 403; approved: ZZ Riya Two under ZZ Riya One';
+    });
+    await step('reports: the review summary lists clients with and without a review report, scoped', async () => {
+      const r = await internal(srv.base, '/api/internal/ria/reports', { 'X-RIYA-Boss-Assertion': sign(adminId) });
+      if (r.status !== 200 || r.json.clients_without_reports_count !== 2 || r.json.clients_with_reports_count !== 0) throw new Error(r.status + ' ' + JSON.stringify(r.json).slice(0, 300));
+      const p = await internal(srv.base, '/api/internal/ria/reports', { 'X-RIYA-Boss-Assertion': sign(plainId) });
+      if (p.status !== 200 || p.json.accessible_clients !== 0) throw new Error('unlinked ' + p.status + ' ' + JSON.stringify(p.json).slice(0, 200));
+      return 'admin: 0 with, 2 without; unlinked account: 0 clients';
+    });
+    await step('SOP PDF: a registry SOP with no uploaded PDF is generated as a PDF; a bad id is refused', async () => {
+      const reg = JSON.parse(fs.readFileSync(path.join(ROOT, 'sop-registry.json'), 'utf8'));
+      const sop = (reg.sops || reg).find((x) => x && x.id && !x.pdfFile && /^[A-Za-z0-9._-]+$/.test(x.id)) || (reg.sops || reg).find((x) => x && x.id && /^[A-Za-z0-9._-]+$/.test(x.id));
+      const r = await admin.raw('/api/sops/pdf-generated/' + encodeURIComponent(sop.id) + '.pdf');
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (r.status !== 200 || !/application\/pdf/.test(r.headers.get('content-type') || '') || buf.slice(0, 5).toString() !== '%PDF-') throw new Error(r.status + ' ' + r.headers.get('content-type') + ' ' + buf.slice(0, 40).toString());
+      const bad = await admin.raw('/api/sops/pdf-generated/zz-no-such-sop.pdf');
+      const evil = await admin.raw('/api/sops/pdf-generated/' + encodeURIComponent('../data') + '.pdf');
+      if (bad.status !== 404 || evil.status !== 400) throw new Error('missing ' + bad.status + ', path ' + evil.status);
+      return sop.id + ': ' + buf.length + ' bytes, ' + r.headers.get('x-sop-pdf-source') + '; missing 404, ../ 400';
+    });
+    await step('single door: with RIYA set up, the page cannot call a model directly; connectors are an admin\'s', async () => {
+      const r = await admin.post('/api/ai/chat', { connector: 'bossai', messages: [{ role: 'user', content: 'hi' }] });
+      if (r.status !== 403 || !r.json || r.json.reason !== 'single_door_enforced') throw new Error('ai/chat ' + r.status + ' ' + r.text.slice(0, 200));
+      const c = await plain.put('/api/connections/bossai', { config: { baseUrl: 'http://169.254.169.254/v1' } });
+      if (c.status !== 403) throw new Error('non-admin connector save ' + c.status);
+      const m = await admin.put('/api/connections/bossai', { config: { baseUrl: 'http://169.254.169.254/v1' } });
+      if (m.status !== 400 || !/blocked/i.test(m.text)) throw new Error('metadata endpoint ' + m.status + ' ' + m.text.slice(0, 200));
+      return 'ai/chat 403 single_door_enforced; non-admin connector save 403; cloud-metadata endpoint refused (400)';
+    });
     await srv.stop();
 
     srv = await startServer(false);
@@ -208,6 +255,14 @@ const userId = (srv, email) => JSON.parse(execFileSync(process.execPath, ['-e',
       if (!h.json || h.json.status !== 'NOT_CONFIGURED') throw new Error('health ' + h.text.slice(0, 200));
       if (r.status !== 401) throw new Error('internal ' + r.status);
       return 'NOT_CONFIGURED; internal 401';
+    });
+    await step('no secret configured: the page\'s own model path is not shut (RIA AI keeps working as before)', async () => {
+      const admin2 = await login(srv.base, ADMIN);
+      const r = await admin2.post('/api/ai/chat', { connector: 'bossai', messages: [{ role: 'user', content: 'hi' }] });
+      const st = await admin2.get('/api/ai/status');
+      if (r.json && r.json.reason === 'single_door_enforced') throw new Error('ai/chat shut without RIYA: ' + r.text.slice(0, 200));
+      if (!st.json || st.json.singleDoor !== false) throw new Error('status ' + st.text.slice(0, 200));
+      return 'ai/chat ' + r.status + ' (' + ((r.json && (r.json.reason || r.json.message)) || '').toString().slice(0, 60) + '); singleDoor false';
     });
   } finally {
     await srv.stop(); riya.close();
