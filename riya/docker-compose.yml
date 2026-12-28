@@ -1,0 +1,26 @@
+services:
+  riya:
+    build: .
+    container_name: riya-server
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - RIYA_MULTI_USER_MODE=true
+      - RIYA_ENFORCE_PLAN_REGISTRY=true
+      - RIYA_TRUSTED_PROXY=true
+      - RIYA_ALLOW_LOCAL_AUTO_LOGIN=false
+      - RIYA_SHOW_DEV_LOGIN=false
+      - RIYA_ALLOW_PYTHON_EXEC=false
+    ports:
+      # Bind to loopback behind nginx/Caddy TLS reverse proxy.
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./memory:/app/memory
+      - ./config:/app/config
+      - ./logs:/app/logs
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/v1/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

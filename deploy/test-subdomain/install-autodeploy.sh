@@ -8,7 +8,7 @@ set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "run this as root" >&2; exit 1; }
 [ -d /home/finowise-test/app/.git ] || { echo "run setup.sh first" >&2; exit 1; }
 
-SRC="https://raw.githubusercontent.com/fflxplc-lang/test-finolifex-crm/main/deploy/test-subdomain/autodeploy.sh"
+SRC="https://raw.githubusercontent.com/fflxplc-lang/Finowise_BOSS_Development/main/deploy/test-subdomain/autodeploy.sh"
 curl -fsSL "$SRC" -o /home/finowise-test/deploy.sh
 bash -n /home/finowise-test/deploy.sh
 chmod 700 /home/finowise-test/deploy.sh

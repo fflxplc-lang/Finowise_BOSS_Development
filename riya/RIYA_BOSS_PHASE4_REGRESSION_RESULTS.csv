@@ -1,0 +1,16 @@
+Suite_ID,Suite,Environment,Passed,Failed,Skipped_Or_Blocked,Notes
+REG-RIYA-15,15-file RIYA pytest regression suite,pytest (conftest.py isolated),139,0,0,138 passed + 1 fixed & re-passed (test_advanced_agent_capabilities 11/11)
+REG-RIYA-27,"4 repaired suites (step2a, unified_v1, gemini_auth, gemini_err)",pytest (conftest.py isolated),27,0,0,27/27 PASSED in 19.19s
+REG-BOSS-PY,BOSS ria_engine/tests (6 files),unittest,115,0,0,115/115 PASSED in 3.37s
+REG-SKILL,skill-creator tests (2 files),pytest,15,0,0,15/15 PASSED in 3.14s
+REG-IM-UNIT,indian-market-mcp/tests/test_fetchers.py,pytest (.venv),11,0,3,3 Alpha Vantage skipped (no API key)
+REG-IM-LIVE,indian-market-mcp live stdio probes (12+ tools),active workspace PYTHONPATH,12,2,0,"NIFTY 50, VIX, breadth, sectors, TCS NSE/Yahoo, MF NAV/house/category, Yahoo hist/index, clear_cache PASS; search_nse_symbols 404"
+REG-PW-LIVE,@playwright/mcp@0.0.88 live nav + PNG screenshot + unsafe block,isolated user 99997,3,0,0,"45,662-byte valid PNG; browser_run_code_unsafe blocked & hidden"
+REG-PLUGIN,smart_notifications live PluginRegistry,Python,1,0,0,status/announce/list passed after _LOW classification
+REG-FE-LINT,npm run lint (tsc --noEmit),RIYA React/TS,1,0,0,0 errors
+REG-FE-BUILD,npm run build (vite build),RIYA React/Vite,1,0,0,dist/ built in 23.41s
+REG-BOSS-JS,node --check server.js / boss-riya-bridge.js / boss-riya-chat.js,BOSS working copy,3,0,0,exit=0
+REG-BOSS-PW,BOSS 29 tests/suites/ria-*.js,BOSS tests/,0,0,29,BLOCKED: playwright-core not installed in tests/node_modules
+REG-P4-GEMINI,Live Gemini single-turn probe,config/api_keys.json,1,0,0,gemini-3.5-flash-lite LIVE (400.1ms); 50-tool turn hit transient 503
+REG-P4-NSE-SEARCH,search_nse_symbols Yahoo fallback (pure JSON),indian-market-mcp live stdio,1,0,0,Returned pure JSON TCS.NS & TCS.BO objects
+REG-P4-ROLLBACK,Kill-switch rollback test (unset RIYA_BOSS_BRIDGE_SECRET),Isolated Express server,2,0,0,/api/ria/v1/health -> 200 NOT_CONFIGURED; /api/internal/ria/clients -> 401 fail-closed

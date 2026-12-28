@@ -30,12 +30,21 @@ healthy() {
   return 1
 }
 
+# RIYA (deploy/riya/install-riya.sh), when installed: its packages, then a restart.
+# Never a reason to roll BOSS back — the page falls back to RIA AI if RIYA is down.
+riya_update() {
+  [ -x $HOME_DIR/riya-venv/bin/pip ] || return 0
+  as_app $HOME_DIR/riya-venv/bin/pip install -q --disable-pip-version-check -r $APP/riya/requirements-server.txt >/dev/null 2>&1
+  systemctl try-restart riya-$U 2>/dev/null
+}
+
 install_and_start() {   # $1 = commit
   as_app git -C $APP reset -q --hard "$1" &&
   (cd $APP && as_app npm ci --omit=dev --no-audit --no-fund --loglevel=error) &&
   as_app "$NODE" --check $APP/server.js &&
   systemctl restart finowise-test &&
   { systemctl try-restart ria-engine-$U 2>/dev/null || true; } &&
+  { riya_update || true; } &&
   healthy
 }
 

@@ -54,29 +54,25 @@ Tested by `tests/suites/riya-bridge.js`.
 
 ## Turning it on (on the VPS, once)
 
-1. **RIYA's code.** The RIYA folder must be complete: `dashboard/`, `core/`, `actions/`, `config/`,
-   and also `security/`, `memory/`, `plugins/`, `skills/`, `vendor/`. Without `security/` and
-   `memory/` its server does not start. Copy it to `/opt/riya` (not the Windows `.venv`).
-2. **RIYA's own setup.** As root:
-   ```bash
-   python3 -m venv /opt/riya/.venv
-   /opt/riya/.venv/bin/pip install -r /opt/riya/requirements-server.txt
-   ```
-   Then follow `/opt/riya/deploy/staging/setup-staging.sh` (it installs `riya-boss-api.service`,
-   bound to `127.0.0.1:8000`). Put the Gemini key in `/etc/riya/riya.env` (`chmod 600`), never in git.
-3. **The shared secret.** Make one secret and put the same value in both files:
-   ```bash
-   openssl rand -hex 32
-   ```
-   - `/home/finowise-test/app.env`: `RIYA_BOSS_BRIDGE_SECRET=<it>`, `RIYA_INTERNAL_URL=http://127.0.0.1:8000`, `BOSS_INTERNAL_URL=http://127.0.0.1:3001`
-   - `/etc/riya/riya.env`: `RIYA_BOSS_BRIDGE_SECRET=<it>`, `BOSS_INTERNAL_URL=http://127.0.0.1:3001`, `RIYA_MULTI_USER_MODE=true`, `RIYA_ALLOW_HOST_LOCAL_ACTIONS=false`, `RIYA_ALLOW_PYTHON_EXEC=false`
-4. Restart both:
-   ```bash
-   systemctl restart riya-boss-api finowise-test
-   ```
-5. **Check.** Signed in as an admin, open `https://test.freedomlifex.in/api/ria/v1/health`:
-   `"ok": true` means RIYA is connected. `NOT_CONFIGURED` means the secret is missing in
-   `app.env`; `UNAVAILABLE` means RIYA is not running on port 8000.
+RIYA's code is in `riya/` and arrives with every deploy. Installing it as a service is one
+command, as root (it asks for the Gemini API key; typing is hidden):
 
-To turn RIYA off again, remove `RIYA_BOSS_BRIDGE_SECRET` from `app.env` and restart
-`finowise-test`: the assistant goes back to RIA AI only.
+```bash
+sudo bash /home/finowise-test/app/deploy/riya/install-riya.sh finowise-test
+```
+
+It makes `/home/finowise-test/riya-venv`, writes `/home/finowise-test/riya.env` (chmod 600) with the
+key and the bridge secret, adds the same secret to `app.env`, installs `riya-finowise-test.service`
+on `127.0.0.1:8000` (not reachable from outside), restarts BOSS and checks both answer.
+Afterwards each deploy updates RIYA's packages and restarts it (`autodeploy.sh`; re-run
+`install-autodeploy.sh` once so the server has that version).
+
+**Check.** Open the assistant: it says **RIYA Option C+ connected**. Or, signed in as an admin,
+`https://test.freedomlifex.in/api/ria/v1/health` shows `"ok": true`. If not:
+`journalctl -u riya-finowise-test -n 80`.
+
+RIYA keeps its own data (`riya/memory/`, `riya/config/api_keys.json`, `master_security.key`) beside
+its code; all of it is gitignored and a deploy does not remove it.
+
+To turn RIYA off again: `systemctl disable --now riya-finowise-test`, remove `RIYA_BOSS_BRIDGE_SECRET`
+from `app.env` and restart `finowise-test`: the assistant goes back to RIA AI only.

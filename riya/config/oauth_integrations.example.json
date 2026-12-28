@@ -1,0 +1,81 @@
+{
+  "_comment": "OAuth 2.0 integration template for RIYA. Copy secrets into environment variables or encrypted user_credentials SQLite storage — NEVER commit real tokens.",
+  "integrations": {
+    "gmail": {
+      "display_name": "Gmail",
+      "auth_type": "oauth2",
+      "auth_url": "https://accounts.google.com/o/oauth2/v2/auth",
+      "token_url": "https://oauth2.googleapis.com/token",
+      "revoke_url": "https://oauth2.googleapis.com/revoke",
+      "scopes": ["https://www.googleapis.com/auth/gmail.readonly"],
+      "optional_write_scopes": ["https://www.googleapis.com/auth/gmail.compose", "https://www.googleapis.com/auth/gmail.send"],
+      "redirect_uri_env": "GMAIL_REDIRECT_URI",
+      "required_env": ["GMAIL_CLIENT_ID", "GMAIL_CLIENT_SECRET", "GMAIL_REFRESH_TOKEN"],
+      "client_module": "security/gmail_client.py",
+      "verify_endpoint": "https://gmail.googleapis.com/gmail/v1/users/me/profile",
+      "status": "PENDING_USER_AUTHORIZATION"
+    },
+    "google_calendar": {
+      "display_name": "Google Calendar",
+      "auth_type": "oauth2",
+      "auth_url": "https://accounts.google.com/o/oauth2/v2/auth",
+      "token_url": "https://oauth2.googleapis.com/token",
+      "revoke_url": "https://oauth2.googleapis.com/revoke",
+      "scopes": ["https://www.googleapis.com/auth/calendar.readonly"],
+      "optional_write_scopes": ["https://www.googleapis.com/auth/calendar.events"],
+      "redirect_uri_env": "GOOGLE_CALENDAR_REDIRECT_URI",
+      "required_env": ["GOOGLE_CALENDAR_CLIENT_ID", "GOOGLE_CALENDAR_CLIENT_SECRET", "GOOGLE_CALENDAR_TOKEN"],
+      "verify_endpoint": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=1",
+      "status": "PENDING_USER_AUTHORIZATION"
+    },
+    "google_drive": {
+      "display_name": "Google Drive",
+      "auth_type": "oauth2",
+      "auth_url": "https://accounts.google.com/o/oauth2/v2/auth",
+      "token_url": "https://oauth2.googleapis.com/token",
+      "revoke_url": "https://oauth2.googleapis.com/revoke",
+      "scopes": ["https://www.googleapis.com/auth/drive.readonly"],
+      "optional_write_scopes": ["https://www.googleapis.com/auth/drive.file"],
+      "redirect_uri_env": "GOOGLE_DRIVE_REDIRECT_URI",
+      "required_env": ["GOOGLE_DRIVE_CLIENT_ID", "GOOGLE_DRIVE_CLIENT_SECRET", "GOOGLE_DRIVE_TOKEN"],
+      "verify_endpoint": "https://www.googleapis.com/drive/v3/about?fields=user",
+      "status": "PENDING_USER_AUTHORIZATION"
+    },
+    "github": {
+      "display_name": "GitHub",
+      "auth_type": "oauth2_or_pat",
+      "auth_url": "https://github.com/login/oauth/authorize",
+      "token_url": "https://github.com/login/oauth/access_token",
+      "scopes": ["read:user", "repo"],
+      "redirect_uri_env": "GITHUB_REDIRECT_URI",
+      "required_env": ["GITHUB_TOKEN"],
+      "optional_oauth_env": ["GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET"],
+      "verify_endpoint": "https://api.github.com/user",
+      "status": "PENDING_USER_AUTHORIZATION"
+    },
+    "slack": {
+      "display_name": "Slack",
+      "auth_type": "oauth2",
+      "auth_url": "https://slack.com/oauth/v2/authorize",
+      "token_url": "https://slack.com/api/oauth.v2.access",
+      "scopes": ["channels:read", "chat:write", "users:read"],
+      "redirect_uri_env": "SLACK_REDIRECT_URI",
+      "required_env": ["SLACK_BOT_TOKEN"],
+      "optional_oauth_env": ["SLACK_CLIENT_ID", "SLACK_CLIENT_SECRET"],
+      "verify_endpoint": "https://slack.com/api/auth.test",
+      "status": "PENDING_USER_AUTHORIZATION"
+    },
+    "notion": {
+      "display_name": "Notion",
+      "auth_type": "oauth2_or_internal_integration",
+      "auth_url": "https://api.notion.com/v1/oauth/authorize",
+      "token_url": "https://api.notion.com/v1/oauth/token",
+      "scopes": ["read_content", "insert_content", "update_content"],
+      "redirect_uri_env": "NOTION_REDIRECT_URI",
+      "required_env": ["NOTION_API_KEY"],
+      "optional_oauth_env": ["NOTION_CLIENT_ID", "NOTION_CLIENT_SECRET"],
+      "verify_endpoint": "https://api.notion.com/v1/users/me",
+      "status": "PENDING_USER_AUTHORIZATION"
+    }
+  }
+}

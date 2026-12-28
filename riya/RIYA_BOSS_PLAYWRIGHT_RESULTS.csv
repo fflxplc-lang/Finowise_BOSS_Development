@@ -1,0 +1,33 @@
+Suite,Scope,Environment,Status,Notes,Evidence_Path
+ria-active-client-pill,Mandatory RIA Playwright (29),Windows Chrome + BOSS Express (wiped store),PASS,ALL CLEAN,task-501.log
+ria-attendance,Mandatory RIA Playwright (29),Windows Chrome + BOSS Express (wiped store),PASS,ALL CLEAN,task-501.log
+ria-birthday,Mandatory RIA Playwright (29),Windows Chrome + BOSS Express (wiped store),PASS,ALL CLEAN,task-501.log
+ria-clear-chat,Mandatory RIA Playwright (29),Windows Chrome + BOSS Express (wiped store),PASS,ALL CLEAN,task-501.log
+ria-cms-count,Mandatory RIA Playwright (29),Windows Chrome + BOSS Express (wiped store),PASS,ALL CLEAN,task-501.log
+ria-dashboard-qa,Mandatory RIA Playwright (29),Windows Chrome + BOSS Express (wiped store),PASS,ALL CLEAN,task-501.log
+ria-demat-review,Mandatory RIA Playwright (29),Windows Chrome + BOSS Express (wiped store),PASS,ALL CLEAN,task-501.log
+ria-diagnostics,Mandatory RIA Playwright (29),Windows Chrome + BOSS Express (wiped store),PASS,ALL CLEAN,task-501.log
+ria-hold-reduce-switch,Mandatory RIA Playwright (29),Windows Chrome + BOSS Express (wiped store),PASS,ALL CLEAN,task-501.log
+ria-module-qa,Mandatory RIA Playwright (29),Windows Chrome + BOSS Express (wiped store),PASS,ALL CLEAN,task-501.log
+ria-onboarding,Mandatory RIA Playwright (29),Windows Chrome + BOSS Express (wiped store),PASS,ALL CLEAN,task-501.log
+ria-quartile-matrix,Mandatory RIA Playwright (29),Windows Chrome + BOSS Express (wiped store),PASS,ALL CLEAN,task-501.log
+ria-ai-fallback,Mandatory RIA Playwright (29),Windows Chrome + BOSS Express (wiped store),FAIL,"All functional assertions PASS (30 API answers, fallback chain, 25 charts, PDFs, guided desk, zero busy). After navFast + rAF + alignTableHeads batching: warm open DWT = 35.6ms idle / 49.7ms load (PASS <=50ms), warm DWT dikhao = 26.7ms (PASS), cold 1st DWT dikhao = 61.3ms idle / 86.8ms load (was 136.9-190ms) vs <=50ms timer.",task-517.log; task-532.log; task-579.log; task-605.log; task-675.log
+ria-real-schemes,Mandatory RIA Playwright (29),Windows Chrome + BOSS Express (wiped store),PASS,ALL CLEAN,task-517.log
+ria-report-card,Mandatory RIA Playwright (29),Windows Chrome + BOSS Express (wiped store),PASS,ALL CLEAN,task-517.log
+ria-role-qa,Mandatory RIA Playwright (29),Windows Chrome + BOSS Express (wiped store),PASS,ALL CLEAN,task-517.log
+ria-scoped-access,Mandatory RIA Playwright (29),Windows Chrome + BOSS Express (wiped store),PASS,ALL CLEAN,task-517.log
+ria-short-forms,Mandatory RIA Playwright (29),Windows Chrome + BOSS Express (wiped store),PASS,ALL CLEAN,task-517.log
+ria-sop-guides,Mandatory RIA Playwright (29),Windows Chrome + BOSS Express (wiped store),PASS,ALL CLEAN,task-517.log
+ria-total-aum,Mandatory RIA Playwright (29),Windows Chrome + BOSS Express (wiped store),PASS,ALL CLEAN,task-517.log
+ria-upload-research,Mandatory RIA Playwright (29),Windows Chrome + BOSS Express (wiped store),PASS,ALL CLEAN,task-517.log
+ria-upload-review,Mandatory RIA Playwright (29),Windows Chrome + BOSS Express (wiped store),PASS,ALL CLEAN,task-517.log
+ria-value-matrix,Mandatory RIA Playwright (29),Windows Chrome + BOSS Express (wiped store),PASS,ALL CLEAN,task-517.log
+ria-engine,"Mandatory RIA Playwright (29, Python engine)",Windows Chrome + BOSS Express + Python 3.13 ria_engine,PASS,ALL CLEAN (cross-platform python/python3 lookup; zero assertions changed),task-525.log
+ria-financial-plan,"Mandatory RIA Playwright (29, Python engine)",Windows Chrome + BOSS Express + Python 3.13 ria_engine,PASS,ALL CLEAN (cross-platform python/python3 lookup; zero assertions changed),task-525.log
+ria-macro,"Mandatory RIA Playwright (29, Python engine)",Windows Chrome + BOSS Express + Python 3.13 ria_engine,PASS,ALL CLEAN (cross-platform python/python3 lookup; zero assertions changed),task-525.log
+ria-market-mf,"Mandatory RIA Playwright (29, Python engine)",Windows Chrome + BOSS Express + Python 3.13 ria_engine,PASS,ALL CLEAN (cross-platform python/python3 lookup; zero assertions changed),task-525.log
+ria-report-order,"Mandatory RIA Playwright (29, Python engine)",Windows Chrome + BOSS Express + Python 3.13 ria_engine,PASS,ALL CLEAN (cross-platform python/python3 lookup; zero assertions changed),task-525.log
+ria-research,"Mandatory RIA Playwright (29, Python engine)",Windows Chrome + BOSS Express + Python 3.13 ria_engine,PASS,ALL CLEAN (cross-platform python/python3 lookup; zero assertions changed),task-525.log
+dwt-week-table,Post-fix & Employee Chat Regression,Windows Chrome + BOSS Express (wiped store),PASS,ALL CLEAN — verified rAF dwtScrollToFocus() fix,task-614.log
+dwt-add-same-time,Post-fix & Employee Chat Regression,Windows Chrome + BOSS Express (wiped store),PASS,ALL CLEAN — verified DWT block dialog & grid,task-614.log
+chat,Post-fix & Employee Chat Regression,Windows Chrome + BOSS Express (wiped store),PASS,"ALL CLEAN — BOSS Employee Chat (chat.db, 3 browsers)",task-614.log

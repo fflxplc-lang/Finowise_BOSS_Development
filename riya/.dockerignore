@@ -1,0 +1,13 @@
+# Never copy secrets, API keys, or local runtime state into Docker build context
+.env
+.env.*
+!.env.example
+*.env
+*.bak*
+config/api_keys.json
+memory/
+__pycache__
+*.pyc
+.pytest_cache
+.venv
+indian-market-mcp/.venv

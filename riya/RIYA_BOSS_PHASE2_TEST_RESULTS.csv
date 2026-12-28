@@ -1,0 +1,16 @@
+Test_ID,Suite_Or_Check,Environment,Status,Evidence
+PHASE2-ISO,Test DB Isolation (memory/security.db),RIYA pytest + conftest.py,PASS,"Before: tasks=398, memory_entries=60, approvals=41; After: identical (0 drift)"
+PHASE2-OPTC,tests/test_option_c_plus_integration.py,RIYA + real Express boss-riya-bridge.js,PASS,"6/6 passed in 5.59s (HMAC, direct tools w/o ria_engine, isolation, pan-match, open_app, DA, gemini)"
+PHASE2-BOSS-PY,BOSS ria_engine/tests (6 files),BOSS working copy,PASS,115/115 passed in 3.372s (regression clean)
+PHASE2-MCP-LIVE,indian-market-mcp 9 live stdio tool probes,RIYA active workspace PYTHONPATH,PASS,"9/9 returned clean structured JSON (NIFTY 50, VIX, breadth 14/35/1, sectors, TCS NSE/Yahoo, MF NAV 96.4192)"
+PHASE2-MCP-UNIT,indian-market-mcp/tests/test_fetchers.py,indian-market-mcp/.venv,PARTIAL,"11 passed, 3 skipped (ALPHA_VANTAGE_API_KEY not configured)"
+PHASE2-SKILL-CREATOR,skills/native/skill-creator/scripts/test_*.py,RIYA pytest,PASS,15/15 passed in 3.14s
+PHASE2-MEM-8TYPES,8 memory types + goals + learning (isolated temp DB),RIYA ContextAndMemoryEngine,PASS,"11/11 passed, 0 cross-user leaks"
+PHASE2-2A-BATCH,Phase 2A regression batch (5 files),RIYA pytest (isolated),PARTIAL,"43 passed, 3 failed (pwiz.py in .venv, 504 retry count expectation, DEGRADED vs LIVE expectation)"
+PHASE2-FE-LINT,npm run lint (tsc --noEmit),RIYA React/TS frontend,PASS,0 errors
+PHASE2-FE-BUILD,npm run build (vite build),RIYA React/Vite frontend,PASS,Built dist/ in 23.41s
+PHASE2-BOSS-JS,node --check server.js / boss-riya-bridge.js / boss-riya-chat.js,BOSS working copy,PASS,exit=0 on all 3 files
+PHASE2-BOSS-PW,BOSS 29 tests/suites/ria-*.js Playwright suites,BOSS tests/,BLOCKED,tests/node_modules (playwright-core) not installed
+PHASE2-OPENCLAW,vendor/openclaw-agents CLI runtime,RIYA,BLOCKED,dist/ not built
+PHASE2-OLLAMA,Local Ollama fallback,127.0.0.1:11434,BLOCKED,URLError (Ollama not running)
+PHASE2-DEVICE,Live paired Windows Device Agent execution,user_devices,BLOCKED,0 paired devices in DB; stubbed ACKs replaced with honest NOT_SUPPORTED

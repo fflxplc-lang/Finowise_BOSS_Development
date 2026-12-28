@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "indian-market-mcp": {
+      "command": "python",
+      "args": ["-m", "indian_market_mcp"],
+      "cwd": "<PROJECT_ROOT>/indian-market-mcp",
+      "env": {
+        "ALPHA_VANTAGE_API_KEY": "YOUR_API_KEY_HERE"
+      }
+    }
+  }
+}

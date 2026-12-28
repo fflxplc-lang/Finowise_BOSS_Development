@@ -1,0 +1,13 @@
+{
+  "gemini_api_key": "",
+  "os_system": "linux",
+  "dashboard_mode": "local",
+  "dashboard_host": "127.0.0.1",
+  "dashboard_port": 8000,
+  "dashboard_ssl": false,
+  "dashboard_auto_open": false,
+  "browser_headless": true,
+  "browser_use_system_profile": false,
+  "morning_brief_enabled": false,
+  "proactive_audio": false
+}

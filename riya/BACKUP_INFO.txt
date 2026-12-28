@@ -1,0 +1,14 @@
+RIYA project backup (pre-modification, permission upgrade task)
+Created: 2026-11-23 21:51:07 (local, Asia/Kolkata)
+Source: C:\Users\lenovo\Desktop\Sze clude Combained Zip file\RIYA-Safe-Review-with-agents (2)\Mark-LIV-Riya-Advanced-Email-Security-v6 (3)
+Destination: C:\Users\lenovo\Desktop\RIYA_Project_Backups\Mark-LIV-Riya-Advanced-Email-Security-v6_20261123_215107
+Method: robocopy /E, exclusions: node_modules, .git, __pycache__, .pytest_cache, junctions/reparse points
+Robocopy exit code: 3 (files copied + extras present; success)
+Backup size: 716.3 MB
+Verified present: main.py, ui.py, core/permission_manager.py, core/audit_logger.py,
+core/policy_gate.py, core/confirm.py, core/action_loader.py, core/plugin_loader.py,
+core/intelligence/agent_orchestrator.py, tests/test_permission_manager.py,
+tests/test_policy_gate.py, requirements.txt
+Note: previous backup for the same project exists at
+C:\Users\lenovo\Desktop\RIYA_Project_Backups\Mark-LIV-Riya-Advanced-Email-Security-v6_20261123_124414
+Do not modify or delete the backup folders during the upgrade task.

@@ -1,0 +1,9 @@
+{
+  "name": "riya-playwright-mcp",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Pinned official Microsoft Playwright MCP server for RIYA",
+  "dependencies": {
+    "@playwright/mcp": "0.0.88"
+  }
+}

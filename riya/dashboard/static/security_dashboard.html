@@ -1,0 +1,780 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RIYA // ADMIN & EMAIL SECURITY SHIELD</title>
+  
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  
+  <!-- Google Fonts: Orbitron, Rajdhani, Share Tech Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;600;700;900&family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            jarvis: {
+              bg: '#020409',
+              panel: '#040b18',
+              panel2: '#061328',
+              cyan: '#00f0ff',
+              blue: '#0088ff',
+              amber: '#ff9900',
+              emerald: '#10b981',
+              crimson: '#ef4444',
+              border: 'rgba(0, 240, 255, 0.25)',
+              borderDim: 'rgba(0, 240, 255, 0.12)',
+              glow: 'rgba(0, 240, 255, 0.35)',
+            }
+          },
+          fontFamily: {
+            orbitron: ['Orbitron', 'sans-serif'],
+            rajdhani: ['Rajdhani', 'sans-serif'],
+            mono: ['"Share Tech Mono"', 'monospace'],
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: #020409;
+      color: #c8e6ff;
+      font-family: 'Rajdhani', sans-serif;
+      min-height: 100vh;
+      width: 100vw;
+      background-image: 
+        radial-gradient(circle at 50% 20%, rgba(0, 110, 255, 0.12) 0%, transparent 70%),
+        linear-gradient(rgba(0, 240, 255, 0.03) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(0, 240, 255, 0.03) 1px, transparent 1px);
+      background-size: 100% 100%, 36px 36px, 36px 36px;
+    }
+    .hud-panel {
+      background: rgba(4, 11, 24, 0.85);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(0, 240, 255, 0.22);
+      box-shadow: 0 0 25px rgba(0, 240, 255, 0.06), inset 0 0 15px rgba(0, 240, 255, 0.03);
+      position: relative;
+    }
+    .hud-panel::before {
+      content: ""; position: absolute; top: -1px; left: -1px; width: 8px; height: 8px;
+      border-top: 2px solid #00f0ff; border-left: 2px solid #00f0ff; pointer-events: none;
+    }
+    .hud-panel::after {
+      content: ""; position: absolute; bottom: -1px; right: -1px; width: 8px; height: 8px;
+      border-bottom: 2px solid #00f0ff; border-right: 2px solid #00f0ff; pointer-events: none;
+    }
+    .hud-glow-cyan { text-shadow: 0 0 12px rgba(0, 240, 255, 0.7); }
+    .hud-glow-crimson { text-shadow: 0 0 12px rgba(239, 68, 68, 0.7); }
+    .hud-glow-emerald { text-shadow: 0 0 12px rgba(16, 185, 129, 0.7); }
+    .hud-glow-amber { text-shadow: 0 0 12px rgba(255, 153, 0, 0.7); }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: rgba(2, 4, 9, 0.8); }
+    ::-webkit-scrollbar-thumb { background: rgba(0, 240, 255, 0.3); border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #00f0ff; }
+  </style>
+</head>
+
+<body class="p-4 md:p-6 overflow-x-hidden">
+  <!-- Top Navigation & Header -->
+  <header class="hud-panel p-4 mb-6 flex flex-wrap items-center justify-between gap-4">
+    <div class="flex items-center gap-3">
+      <div class="w-3 h-3 bg-jarvis-cyan rounded-full animate-ping"></div>
+      <div>
+        <h1 class="text-2xl font-orbitron font-bold text-jarvis-cyan hud-glow-cyan tracking-wider">RIYA // SECURITY SHIELD</h1>
+        <p class="text-xs font-mono text-cyan-300/70 tracking-widest uppercase">Admin Authentication & Email Defense Center</p>
+      </div>
+    </div>
+
+    <!-- Active User & Status -->
+    <div class="flex items-center gap-4 text-sm font-mono">
+      <div id="user-badge" class="hidden items-center gap-2 px-3 py-1 bg-jarvis-panel2 border border-jarvis-cyan/30 rounded">
+        <span class="text-gray-400">OPERATOR:</span>
+        <span id="operator-name" class="text-jarvis-cyan font-bold">Boss</span>
+        <span id="operator-role" class="px-2 py-0.5 text-xs bg-cyan-900/60 text-cyan-300 rounded border border-cyan-500/30">Admin</span>
+      </div>
+      <div id="security-pill" class="px-3 py-1 bg-emerald-950/80 border border-emerald-500/50 text-emerald-300 font-bold rounded flex items-center gap-2">
+        <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+        <span id="security-status-text">SHIELD ACTIVE</span>
+      </div>
+      <button onclick="handleLogout()" class="px-3 py-1 bg-red-950/60 hover:bg-red-900 border border-red-500/40 text-red-300 rounded transition text-xs font-bold">
+        LOGOUT
+      </button>
+      <a href="/" class="px-3 py-1 bg-blue-950/60 hover:bg-blue-900 border border-blue-500/40 text-blue-300 rounded transition text-xs font-bold">
+        BOSS COMMAND CENTER &rarr;
+      </a>
+    </div>
+  </header>
+
+  <!-- Login & 2FA Modal Container (Shown when not authenticated) -->
+  <div id="auth-modal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md">
+    <div class="hud-panel w-full max-w-md p-6 m-4 border-jarvis-cyan/40">
+      <div class="flex items-center gap-3 mb-4 pb-3 border-b border-jarvis-cyan/20">
+        <div class="w-2.5 h-2.5 bg-jarvis-cyan rounded-full animate-pulse"></div>
+        <h2 class="font-orbitron font-bold text-lg text-jarvis-cyan hud-glow-cyan">ADMIN PORTAL AUTHENTICATION</h2>
+      </div>
+
+      <!-- Step 1: Username & Password -->
+      <form id="login-step1-form" onsubmit="submitStep1(event)" class="space-y-4">
+        <div>
+          <label class="block text-xs font-mono text-cyan-300/80 mb-1">ADMIN USERNAME</label>
+          <input type="text" id="login-username" required placeholder="Enter username" autocomplete="username" class="w-full px-3 py-2 bg-jarvis-panel2 border border-jarvis-cyan/30 rounded text-cyan-100 font-mono focus:border-jarvis-cyan focus:outline-none">
+        </div>
+        <div>
+          <label class="block text-xs font-mono text-cyan-300/80 mb-1">PASSWORD</label>
+          <input type="password" id="login-password" required placeholder="••••••••••••" class="w-full px-3 py-2 bg-jarvis-panel2 border border-jarvis-cyan/30 rounded text-cyan-100 font-mono focus:border-jarvis-cyan focus:outline-none">
+        </div>
+        <div id="step1-error" class="hidden text-xs text-red-400 font-mono"></div>
+        <button type="submit" class="w-full py-2.5 bg-jarvis-cyan/20 hover:bg-jarvis-cyan/30 border border-jarvis-cyan text-jarvis-cyan font-bold font-orbitron tracking-wider rounded transition">
+          VERIFY CREDENTIALS
+        </button>
+      </form>
+
+      <!-- Step 2: 2FA TOTP Code -->
+      <form id="login-step2-form" onsubmit="submitStep2(event)" class="space-y-4 hidden">
+        <div class="p-3 bg-cyan-950/40 border border-cyan-500/20 rounded text-xs text-cyan-200">
+          Enter 6-digit Authenticator code (Google/Microsoft Authenticator) or an 8-character emergency backup code.
+        </div>
+        <div>
+          <label class="block text-xs font-mono text-cyan-300/80 mb-1">2FA / TOTP CODE</label>
+          <input type="text" id="login-totp" required placeholder="123456" maxlength="12" class="w-full px-3 py-2 bg-jarvis-panel2 border border-jarvis-cyan/30 rounded text-cyan-100 font-mono text-center text-xl tracking-widest focus:border-jarvis-cyan focus:outline-none">
+        </div>
+        <div id="step2-error" class="hidden text-xs text-red-400 font-mono"></div>
+        <div class="flex gap-2">
+          <button type="button" onclick="backToStep1()" class="w-1/3 py-2 bg-gray-800 hover:bg-gray-700 text-gray-300 font-mono text-xs rounded transition">
+            CANCEL
+          </button>
+          <button type="submit" class="w-2/3 py-2 bg-emerald-600/30 hover:bg-emerald-600/50 border border-emerald-400 text-emerald-300 font-bold font-orbitron text-xs rounded tracking-wider transition">
+            AUTHENTICATE & UNLOCK
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Dashboard Main Grid (11 Sections) -->
+  <main id="dashboard-content" class="space-y-6">
+    <!-- SECTION 1: Security Overview (Metrics & Threat Posture) -->
+    <section class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+      <div class="hud-panel p-4">
+        <p class="text-xs font-mono text-gray-400">SHIELD STATUS</p>
+        <h3 id="stat-status" class="text-xl font-orbitron font-bold text-emerald-400 hud-glow-emerald">HEALTHY</h3>
+        <p class="text-[10px] text-cyan-400/60 mt-1">Real-time Defense</p>
+      </div>
+      <div class="hud-panel p-4">
+        <p class="text-xs font-mono text-gray-400">CONNECTED ACCOUNTS</p>
+        <h3 id="stat-accounts" class="text-xl font-orbitron font-bold text-jarvis-cyan">0</h3>
+        <p class="text-[10px] text-cyan-400/60 mt-1">Google OAuth 2.0</p>
+      </div>
+      <div class="hud-panel p-4">
+        <p class="text-xs font-mono text-gray-400">EMAILS SCANNED</p>
+        <h3 id="stat-scanned" class="text-xl font-orbitron font-bold text-cyan-300">0</h3>
+        <p class="text-[10px] text-cyan-400/60 mt-1">Total Ingested</p>
+      </div>
+      <div class="hud-panel p-4">
+        <p class="text-xs font-mono text-gray-400">THREATS BLOCKED</p>
+        <h3 id="stat-threats" class="text-xl font-orbitron font-bold text-amber-400 hud-glow-amber">0</h3>
+        <p class="text-[10px] text-cyan-400/60 mt-1">High & Critical</p>
+      </div>
+      <div class="hud-panel p-4">
+        <p class="text-xs font-mono text-gray-400">ACTIVE ALERTS</p>
+        <h3 id="stat-alerts" class="text-xl font-orbitron font-bold text-red-400 hud-glow-crimson">0</h3>
+        <p class="text-[10px] text-cyan-400/60 mt-1">Unresolved Events</p>
+      </div>
+      <div class="hud-panel p-4">
+        <p class="text-xs font-mono text-gray-400">PENDING APPROVALS</p>
+        <h3 id="stat-approvals" class="text-xl font-orbitron font-bold text-yellow-300">0</h3>
+        <p class="text-[10px] text-cyan-400/60 mt-1">Boss Authorization</p>
+      </div>
+    </section>
+
+    <!-- Row 2: Gmail Security & Actions -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <!-- SECTION 2: Gmail Security Management -->
+      <section class="hud-panel p-5 lg:col-span-2">
+        <div class="flex items-center justify-between mb-4 pb-2 border-b border-jarvis-border">
+          <h2 class="font-orbitron font-bold text-base text-jarvis-cyan flex items-center gap-2">
+            <span>📫</span> GMAIL THREAT DEFENSE & INBOX MONITOR
+          </h2>
+          <div class="flex gap-2">
+            <button onclick="triggerInboxScan()" class="px-3 py-1 bg-jarvis-cyan/20 hover:bg-jarvis-cyan/40 border border-jarvis-cyan text-jarvis-cyan text-xs font-mono font-bold rounded transition">
+              ⚡ SCAN INBOX NOW
+            </button>
+            <button onclick="simulatePhishing('credential_harvesting')" class="px-3 py-1 bg-amber-950/50 hover:bg-amber-900/60 border border-amber-500/40 text-amber-300 text-xs font-mono rounded transition">
+              🧪 TEST PHISHING SIM
+            </button>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs font-mono">
+            <thead class="bg-jarvis-panel2/80 text-cyan-300/70 border-b border-jarvis-borderDim">
+              <tr>
+                <th class="p-2">SCAN ID</th>
+                <th class="p-2">ACCOUNT</th>
+                <th class="p-2">SCANNED</th>
+                <th class="p-2">THREATS</th>
+                <th class="p-2">SAFE</th>
+                <th class="p-2">STATUS</th>
+                <th class="p-2">TIME</th>
+              </tr>
+            </thead>
+            <tbody id="scan-history-tbody">
+              <tr><td colspan="7" class="p-3 text-center text-gray-500">Loading scan history...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- SECTION 3: Admin Access & Session Security -->
+      <section class="hud-panel p-5">
+        <div class="flex items-center justify-between mb-4 pb-2 border-b border-jarvis-border">
+          <h2 class="font-orbitron font-bold text-base text-jarvis-cyan flex items-center gap-2">
+            <span>🛡️</span> ADMIN SESSION SECURITY
+          </h2>
+          <span class="text-[10px] font-mono px-2 py-0.5 bg-emerald-950 border border-emerald-500/40 text-emerald-300 rounded">2FA ACTIVE</span>
+        </div>
+        <div class="space-y-3 text-xs font-mono">
+          <div class="p-3 bg-jarvis-panel2 border border-jarvis-borderDim rounded">
+            <div class="flex justify-between text-gray-400"><span>POLICY:</span><span class="text-cyan-300 font-bold">Mandatory TOTP / 2FA</span></div>
+            <div class="flex justify-between text-gray-400 mt-1"><span>SESSION TIMEOUT:</span><span class="text-cyan-300">60 Minutes</span></div>
+            <div class="flex justify-between text-gray-400 mt-1"><span>BRUTE FORCE LIMIT:</span><span class="text-amber-400 font-bold">5 Attempts / 15m Lock</span></div>
+            <div class="flex justify-between text-gray-400 mt-1"><span>RBAC ENFORCEMENT:</span><span class="text-emerald-400">Strict Backend (401/403)</span></div>
+          </div>
+          <div class="text-[11px] text-cyan-300/70 italic">
+            "My Boss Dashboard must never automatically open the Admin Page without proper authentication and authorization."
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Row 3: Phishing, Spam & Attachments Detection Grid -->
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+      <!-- SECTION 4: Phishing Detection -->
+      <section class="hud-panel p-5">
+        <h2 class="font-orbitron font-bold text-sm text-amber-400 mb-3 flex items-center gap-2">
+          <span>🎣</span> PHISHING & SENDER SPOOFING
+        </h2>
+        <div id="phishing-list" class="space-y-2 text-xs font-mono max-h-60 overflow-y-auto">
+          <p class="text-gray-500">Scanning for brand typosquatting & spoofed domains...</p>
+        </div>
+      </section>
+
+      <!-- SECTION 5: Spam & BEC Scams -->
+      <section class="hud-panel p-5">
+        <h2 class="font-orbitron font-bold text-sm text-cyan-300 mb-3 flex items-center gap-2">
+          <span>💰</span> BUSINESS EMAIL COMPROMISE (BEC)
+        </h2>
+        <div id="bec-list" class="space-y-2 text-xs font-mono max-h-60 overflow-y-auto">
+          <p class="text-gray-500">Monitoring urgent payment & wire transfer requests...</p>
+        </div>
+      </section>
+
+      <!-- SECTION 6: Suspicious Attachments -->
+      <section class="hud-panel p-5">
+        <h2 class="font-orbitron font-bold text-sm text-red-400 mb-3 flex items-center gap-2">
+          <span>📎</span> SUSPICIOUS ATTACHMENTS
+        </h2>
+        <div id="attachment-list" class="space-y-2 text-xs font-mono max-h-60 overflow-y-auto">
+          <p class="text-gray-500">Watching for .exe, .scr, double extensions, and macros...</p>
+        </div>
+      </section>
+    </div>
+
+    <!-- Row 4: Unauthorized Access & Security Alerts -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <!-- SECTION 7: Unauthorized Access Alerts -->
+      <section class="hud-panel p-5">
+        <div class="flex items-center justify-between mb-3 pb-2 border-b border-jarvis-border">
+          <h2 class="font-orbitron font-bold text-base text-red-400 flex items-center gap-2">
+            <span>🚨</span> UNAUTHORIZED ACCESS ATTEMPTS & ALERTS
+          </h2>
+          <span class="text-xs font-mono text-gray-400">Live Guardrail</span>
+        </div>
+        <div id="alerts-container" class="space-y-2 text-xs font-mono max-h-72 overflow-y-auto">
+          <p class="text-gray-500">No active unauthorized security alerts.</p>
+        </div>
+      </section>
+
+      <!-- SECTION 11: Approval Center -->
+      <section class="hud-panel p-5">
+        <div class="flex items-center justify-between mb-3 pb-2 border-b border-jarvis-border">
+          <h2 class="font-orbitron font-bold text-base text-yellow-300 flex items-center gap-2">
+            <span>⚖️</span> BOSS APPROVAL CENTER
+          </h2>
+          <span class="text-xs font-mono text-yellow-400 font-bold">Explicit Authorization</span>
+        </div>
+        <div id="approvals-container" class="space-y-2 text-xs font-mono max-h-72 overflow-y-auto">
+          <p class="text-gray-500">No critical actions pending review.</p>
+        </div>
+      </section>
+    </div>
+
+    <!-- Row 5: Connected Accounts & Security Settings -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <!-- SECTION 9: Connected Accounts -->
+      <section class="hud-panel p-5">
+        <div class="flex items-center justify-between mb-3 pb-2 border-b border-jarvis-border">
+          <h2 class="font-orbitron font-bold text-base text-jarvis-cyan flex items-center gap-2">
+            <span>🔑</span> CONNECTED GMAIL ACCOUNTS (OAUTH 2.0)
+          </h2>
+          <button onclick="showConnectAccountModal()" class="px-2 py-1 bg-cyan-950 border border-cyan-500/40 text-cyan-300 text-xs rounded hover:bg-cyan-900">
+            + Connect Account
+          </button>
+        </div>
+        <div id="accounts-container" class="space-y-2 text-xs font-mono">
+          <p class="text-gray-500">Loading connected accounts...</p>
+        </div>
+      </section>
+
+      <!-- SECTION 10: Security Settings -->
+      <section class="hud-panel p-5">
+        <div class="flex items-center justify-between mb-3 pb-2 border-b border-jarvis-border">
+          <h2 class="font-orbitron font-bold text-base text-jarvis-cyan flex items-center gap-2">
+            <span>⚙️</span> SECURITY POLICY CONFIGURATION
+          </h2>
+        </div>
+        <div id="settings-container" class="grid grid-cols-2 gap-3 text-xs font-mono">
+          <p class="text-gray-500 col-span-2">Loading security policies...</p>
+        </div>
+      </section>
+    </div>
+
+    <!-- Row 6: SECTION 8: Security Activity & Audit Logs -->
+    <section class="hud-panel p-5">
+      <div class="flex items-center justify-between mb-3 pb-2 border-b border-jarvis-border">
+        <h2 class="font-orbitron font-bold text-base text-jarvis-cyan flex items-center gap-2">
+          <span>📜</span> CENTRALIZED SECURITY ACTIVITY & AUDIT LOGS
+        </h2>
+        <input type="text" id="log-search" oninput="filterLogs()" placeholder="Filter logs by user, action, or IP..." class="px-3 py-1 bg-jarvis-panel2 border border-jarvis-borderDim rounded text-xs font-mono text-cyan-200 focus:outline-none w-64">
+      </div>
+      <div class="overflow-x-auto max-h-80 overflow-y-auto">
+        <table class="w-full text-left text-xs font-mono">
+          <thead class="bg-jarvis-panel2/80 text-cyan-300/70 border-b border-jarvis-borderDim sticky top-0">
+            <tr>
+              <th class="p-2">TIMESTAMP</th>
+              <th class="p-2">OPERATOR</th>
+              <th class="p-2">ACTION</th>
+              <th class="p-2">TARGET</th>
+              <th class="p-2">IP ADDRESS</th>
+            </tr>
+          </thead>
+          <tbody id="audit-logs-tbody">
+            <tr><td colspan="5" class="p-3 text-center text-gray-500">Loading audit history...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let sessionToken = sessionStorage.getItem('riya_security_token') || '';
+    let tempToken = '';
+    let cachedAuditLogs = [];
+
+    // Check auth on load
+    document.addEventListener('DOMContentLoaded', () => {
+      if (sessionToken) {
+        verifySession();
+      } else {
+        showAuthModal();
+      }
+    });
+
+    function showAuthModal() {
+      document.getElementById('auth-modal').classList.remove('hidden');
+      document.getElementById('login-step1-form').classList.remove('hidden');
+      document.getElementById('login-step2-form').classList.add('hidden');
+    }
+
+    function hideAuthModal() {
+      document.getElementById('auth-modal').classList.add('hidden');
+    }
+
+    async function submitStep1(e) {
+      e.preventDefault();
+      const u = document.getElementById('login-username').value;
+      const p = document.getElementById('login-password').value;
+      const err = document.getElementById('step1-error');
+      err.classList.add('hidden');
+
+      try {
+        const res = await fetch('/api/security/auth/login-step1', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: u, password: p })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || data.error || 'Login failed');
+
+        if (data.requires_2fa) {
+          tempToken = data.temp_token;
+          document.getElementById('login-step1-form').classList.add('hidden');
+          document.getElementById('login-step2-form').classList.remove('hidden');
+          document.getElementById('login-totp').focus();
+        } else if (data.session_token) {
+          onAuthSuccess(data.session_token, data.username, data.role, data.csrf_token || '');
+        }
+      } catch (errExp) {
+        err.innerText = errExp.message;
+        err.classList.remove('hidden');
+      }
+    }
+
+    function backToStep1() {
+      document.getElementById('login-step2-form').classList.add('hidden');
+      document.getElementById('login-step1-form').classList.remove('hidden');
+    }
+
+    async function submitStep2(e) {
+      e.preventDefault();
+      const code = document.getElementById('login-totp').value;
+      const err = document.getElementById('step2-error');
+      err.classList.add('hidden');
+
+      try {
+        const res = await fetch('/api/security/auth/login-step2', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ temp_token: tempToken, code: code })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || data.error || '2FA Failed');
+
+        onAuthSuccess(data.session_token, data.username, data.role, data.csrf_token || '');
+      } catch (errExp) {
+        err.innerText = errExp.message;
+        err.classList.remove('hidden');
+      }
+    }
+
+    function esc(s) {
+      return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    function onAuthSuccess(token, username, role, csrfToken = '') {
+      sessionToken = token;
+      sessionStorage.setItem('riya_security_token', token);
+      if (csrfToken) sessionStorage.setItem('riya_security_csrf', csrfToken);
+      hideAuthModal();
+      document.getElementById('user-badge').classList.remove('hidden');
+      document.getElementById('user-badge').classList.add('flex');
+      document.getElementById('operator-name').innerText = username;
+      document.getElementById('operator-role').innerText = role;
+      refreshAllData();
+    }
+
+    async function verifySession() {
+      try {
+        const res = await authFetch('/api/security/auth/me');
+        if (!res.ok) throw new Error('Session invalid');
+        const user = await res.json();
+        document.getElementById('user-badge').classList.remove('hidden');
+        document.getElementById('user-badge').classList.add('flex');
+        document.getElementById('operator-name').innerText = user.username;
+        document.getElementById('operator-role').innerText = user.role;
+        hideAuthModal();
+        refreshAllData();
+      } catch (e) {
+        sessionStorage.removeItem('riya_security_token');
+        showAuthModal();
+      }
+    }
+
+    async function handleLogout() {
+      try {
+        await authFetch('/api/security/auth/logout', { method: 'POST' });
+      } catch (e) {}
+      sessionStorage.removeItem('riya_security_token');
+      sessionStorage.removeItem('riya_security_csrf');
+      sessionToken = '';
+      location.reload();
+    }
+
+    function authFetch(url, opts = {}) {
+      opts.headers = opts.headers || {};
+      if (sessionToken) opts.headers['Authorization'] = 'Bearer ' + sessionToken;
+      const csrf = sessionStorage.getItem('riya_security_csrf') || '';
+      if (csrf && opts.method && opts.method.toUpperCase() !== 'GET') {
+        opts.headers['X-CSRF-Token'] = csrf;
+      }
+      opts.headers['Content-Type'] = 'application/json';
+      opts.credentials = 'same-origin';
+      return fetch(url, opts);
+    }
+
+    // Refresh all 11 sections
+    async function refreshAllData() {
+      loadOverview();
+      loadScans();
+      loadThreats();
+      loadAlerts();
+      loadApprovals();
+      loadAccounts();
+      loadSettings();
+      loadAuditLogs();
+    }
+
+    async function loadOverview() {
+      try {
+        const res = await authFetch('/api/security/overview');
+        if (!res.ok) return;
+        const d = await res.json();
+        document.getElementById('stat-status').innerText = d.security_status;
+        document.getElementById('stat-accounts').innerText = d.total_accounts;
+        document.getElementById('stat-scanned').innerText = d.total_scanned;
+        document.getElementById('stat-threats').innerText = d.total_threats;
+        document.getElementById('stat-alerts').innerText = d.unread_alerts;
+        document.getElementById('stat-approvals').innerText = d.pending_approvals;
+        
+        const pill = document.getElementById('security-status-text');
+        pill.innerText = d.security_status === 'HEALTHY' ? 'SHIELD ACTIVE' : (d.security_status === 'DANGER' ? 'THREAT DETECTED' : 'WARNING');
+      } catch(e) {}
+    }
+
+    async function loadScans() {
+      try {
+        const res = await authFetch('/api/security/emails/scans');
+        if (!res.ok) return;
+        const scans = await res.json();
+        const tbody = document.getElementById('scan-history-tbody');
+        if (!scans.length) {
+          tbody.innerHTML = '<tr><td colspan="7" class="p-3 text-center text-gray-500">No scans executed yet. Click "Scan Inbox Now".</td></tr>';
+          return;
+        }
+        tbody.innerHTML = scans.map(s => `
+          <tr class="border-b border-jarvis-borderDim/50 hover:bg-cyan-950/20">
+            <td class="p-2 font-mono text-cyan-300">${s.scan_id}</td>
+            <td class="p-2">${s.account_id || 'All'}</td>
+            <td class="p-2 font-bold">${s.emails_scanned}</td>
+            <td class="p-2 font-bold ${s.threats_found > 0 ? 'text-red-400' : 'text-emerald-400'}">${s.threats_found}</td>
+            <td class="p-2 text-emerald-400">${s.safe_count}</td>
+            <td class="p-2"><span class="px-1.5 py-0.5 rounded text-[10px] ${s.status === 'completed' ? 'bg-emerald-950 text-emerald-300' : 'bg-amber-950 text-amber-300'}">${s.status}</span></td>
+            <td class="p-2 text-gray-400">${new Date(s.started_at).toLocaleTimeString()}</td>
+          </tr>
+        `).join('');
+      } catch(e) {}
+    }
+
+    async function triggerInboxScan() {
+      try {
+        const res = await authFetch('/api/security/emails/scan', {
+          method: 'POST',
+          body: JSON.stringify({})
+        });
+        if (res.ok) {
+          refreshAllData();
+        }
+      } catch (e) {}
+    }
+
+    async function simulatePhishing(type) {
+      try {
+        const res = await authFetch('/api/security/emails/simulate', {
+          method: 'POST',
+          body: JSON.stringify({ account_id: 'default_primary', simulation_type: type })
+        });
+        if (res.ok) {
+          await triggerInboxScan();
+        }
+      } catch(e) {}
+    }
+
+    async function loadThreats() {
+      try {
+        const res = await authFetch('/api/security/emails/threats');
+        if (!res.ok) return;
+        const threats = await res.json();
+        
+        const phishContainer = document.getElementById('phishing-list');
+        const becContainer = document.getElementById('bec-list');
+        const attContainer = document.getElementById('attachment-list');
+
+        const phishing = threats.filter(t => t.threat_category.includes('Phishing') || t.threat_category.includes('Impersonation') || t.threat_category.includes('Credential'));
+        const bec = threats.filter(t => t.threat_category.includes('Compromise') || t.threat_category.includes('Spam'));
+        const att = threats.filter(t => t.threat_category.includes('Attachment'));
+
+        phishContainer.innerHTML = phishing.length ? phishing.map(t => renderThreatCard(t)).join('') : '<p class="text-gray-500">No phishing threats detected.</p>';
+        becContainer.innerHTML = bec.length ? bec.map(t => renderThreatCard(t)).join('') : '<p class="text-gray-500">No BEC threats detected.</p>';
+        attContainer.innerHTML = att.length ? att.map(t => renderThreatCard(t)).join('') : '<p class="text-gray-500">No malicious attachments detected.</p>';
+      } catch(e) {}
+    }
+
+    function renderThreatCard(t) {
+      return `
+        <div class="p-2.5 bg-jarvis-panel2 border border-red-500/30 rounded">
+          <div class="flex justify-between items-center">
+            <span class="text-red-300 font-bold">${esc(t.threat_category)}</span>
+            <span class="px-1.5 py-0.5 bg-red-950 text-red-400 font-bold rounded text-[10px]">${esc(t.risk_tier)} (${esc(t.risk_score)}/100)</span>
+          </div>
+          <p class="text-gray-300 text-[11px] truncate mt-1">From: ${esc(t.sender)}</p>
+          <p class="text-cyan-200/90 text-[11px] truncate font-sans">Subj: ${esc(t.subject)}</p>
+          <p class="text-gray-400 text-[10px] mt-1">${esc(t.recommended_action)}</p>
+        </div>
+      `;
+    }
+
+    async function loadAlerts() {
+      try {
+        const res = await authFetch('/api/security/alerts?unresolved_only=true');
+        if (!res.ok) return;
+        const alerts = await res.json();
+        const container = document.getElementById('alerts-container');
+        if (!alerts.length) {
+          container.innerHTML = '<p class="text-emerald-400/80 p-2 bg-emerald-950/20 border border-emerald-500/20 rounded">✓ All systems secure. No active unauthorized access or threat alerts.</p>';
+          return;
+        }
+        container.innerHTML = alerts.map(a => `
+          <div class="p-3 bg-red-950/40 border border-red-500/40 rounded flex items-start justify-between gap-2">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="px-1.5 py-0.5 bg-red-900 text-red-200 text-[10px] font-bold rounded">${esc(a.severity)}</span>
+                <span class="text-red-300 font-bold">${esc(a.title)}</span>
+              </div>
+              <p class="text-gray-300 text-xs mt-1">${esc(a.description)}</p>
+              <p class="text-gray-500 text-[10px] mt-1">${esc(new Date(a.created_at).toLocaleString())}</p>
+            </div>
+            <button onclick="resolveAlert(${Number(a.id)})" class="px-2 py-1 bg-red-900/60 hover:bg-red-800 text-red-200 text-[10px] font-mono rounded">
+              Resolve
+            </button>
+          </div>
+        `).join('');
+      } catch(e) {}
+    }
+
+    async function resolveAlert(id) {
+      try {
+        const res = await authFetch('/api/security/alerts/' + id + '/resolve', { method: 'POST' });
+        if (res.ok) loadAlerts();
+      } catch(e) {}
+    }
+
+    async function loadApprovals() {
+      try {
+        const res = await authFetch('/api/security/approvals?status=pending');
+        if (!res.ok) return;
+        const apps = await res.json();
+        const container = document.getElementById('approvals-container');
+        if (!apps.length) {
+          container.innerHTML = '<p class="text-gray-500 p-2">No pending actions requiring review.</p>';
+          return;
+        }
+        container.innerHTML = apps.map(app => `
+          <div class="p-3 bg-amber-950/30 border border-amber-500/30 rounded">
+            <div class="flex justify-between items-center">
+              <span class="text-amber-300 font-bold">${esc(app.action_type)}</span>
+              <span class="text-[10px] text-gray-400">${esc(new Date(app.requested_at).toLocaleTimeString())}</span>
+            </div>
+            <p class="text-gray-300 text-xs mt-1">${esc(app.description)}</p>
+            <div class="flex gap-2 mt-2">
+              <button onclick="reviewApproval('${esc(app.request_id)}', 'approved')" class="px-3 py-1 bg-emerald-600/30 hover:bg-emerald-600/50 border border-emerald-400 text-emerald-300 text-xs font-bold rounded">
+                APPROVE
+              </button>
+              <button onclick="reviewApproval('${esc(app.request_id)}', 'rejected')" class="px-3 py-1 bg-red-600/30 hover:bg-red-600/50 border border-red-400 text-red-300 text-xs font-bold rounded">
+                REJECT
+              </button>
+            </div>
+          </div>
+        `).join('');
+      } catch(e) {}
+    }
+
+    async function reviewApproval(reqId, decision) {
+      try {
+        const res = await authFetch('/api/security/approvals/' + reqId + '/review', {
+          method: 'POST',
+          body: JSON.stringify({ decision: decision, reason: 'Reviewed from Security Dashboard' })
+        });
+        if (res.ok) {
+          loadApprovals();
+          loadOverview();
+        }
+      } catch(e) {}
+    }
+
+    async function loadAccounts() {
+      try {
+        const res = await authFetch('/api/security/accounts');
+        if (!res.ok) return;
+        const accs = await res.json();
+        const container = document.getElementById('accounts-container');
+        if (!accs.length) {
+          container.innerHTML = '<p class="text-gray-500">No external accounts connected yet. Using protected mock sandbox.</p>';
+          return;
+        }
+        container.innerHTML = accs.map(a => `
+          <div class="p-3 bg-jarvis-panel2 border border-jarvis-borderDim rounded flex items-center justify-between">
+            <div>
+              <p class="text-cyan-200 font-bold">${esc(a.account_email)}</p>
+              <p class="text-gray-400 text-[10px]">${esc(a.display_name)} • ${esc(a.scopes)}</p>
+            </div>
+            <button onclick="disconnectAccount('${esc(a.id)}')" class="px-2 py-1 bg-red-950 hover:bg-red-900 text-red-300 border border-red-500/30 rounded text-[10px]">
+              Disconnect
+            </button>
+          </div>
+        `).join('');
+      } catch(e) {}
+    }
+
+    async function loadSettings() {
+      try {
+        const res = await authFetch('/api/security/settings');
+        if (!res.ok) return;
+        const s = await res.json();
+        const container = document.getElementById('settings-container');
+        container.innerHTML = Object.entries(s).map(([k, v]) => `
+          <div class="p-2.5 bg-jarvis-panel2 border border-jarvis-borderDim rounded flex justify-between items-center">
+            <span class="text-gray-400 truncate">${esc(k)}</span>
+            <span class="px-2 py-0.5 bg-cyan-950 text-cyan-300 rounded font-bold">${esc(v)}</span>
+          </div>
+        `).join('');
+      } catch(e) {}
+    }
+
+    async function loadAuditLogs() {
+      try {
+        const res = await authFetch('/api/security/logs/audit');
+        if (!res.ok) return;
+        cachedAuditLogs = await res.json();
+        renderAuditLogs(cachedAuditLogs);
+      } catch(e) {}
+    }
+
+    function renderAuditLogs(logs) {
+      const tbody = document.getElementById('audit-logs-tbody');
+      if (!logs.length) {
+        tbody.innerHTML = '<tr><td colspan="5" class="p-3 text-center text-gray-500">No activity logs recorded.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = logs.map(l => `
+        <tr class="border-b border-jarvis-borderDim/40 hover:bg-cyan-950/10">
+          <td class="p-2 text-gray-400">${esc(new Date(l.created_at).toLocaleString())}</td>
+          <td class="p-2 font-bold text-cyan-300">${esc(l.username)}</td>
+          <td class="p-2 text-emerald-300 font-mono">${esc(l.action)}</td>
+          <td class="p-2 text-gray-300">${esc(l.target || '-')}</td>
+          <td class="p-2 font-mono text-gray-400">${esc(l.ip_address || '127.0.0.1')}</td>
+        </tr>
+      `).join('');
+    }
+
+    function filterLogs() {
+      const q = document.getElementById('log-search').value.toLowerCase();
+      const filtered = cachedAuditLogs.filter(l => 
+        (l.username && l.username.toLowerCase().includes(q)) ||
+        (l.action && l.action.toLowerCase().includes(q)) ||
+        (l.target && l.target.toLowerCase().includes(q)) ||
+        (l.ip_address && l.ip_address.toLowerCase().includes(q))
+      );
+      renderAuditLogs(filtered);
+    }
+  </script>
+</body>
+</html>

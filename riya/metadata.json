@@ -1,0 +1,6 @@
+{
+  "name": "RIYA Dashboard",
+  "description": "An AI developer workspace and session dashboard inspired by Google AI Studio",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

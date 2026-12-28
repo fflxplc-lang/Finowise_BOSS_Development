@@ -1,0 +1,20 @@
+RIYA MUSIC SAFETY PATCH (2026-10-30)
+
+Changes:
+- Music stop now attempts to stop Riya's active player and only legacy hidden PowerShell MediaPlayer processes whose command line matches both MediaPlayer/presentationCore and the Riya_Media music_cache path.
+- It does NOT kill Chrome, mute Windows, shut down/restart the PC, or close unrelated applications.
+- Riya's system prompt now explicitly says music failure must be handled with music-specific tools and must never trigger shutdown/restart/mute/browser-wide force close.
+- Existing shutdown/restart confirmation flow remains in place.
+- Existing online-only stream URL approach is retained; no song download behavior was added by this patch.
+
+Validation performed in this environment:
+- Python syntax compilation passed for 95 Python files.
+- Focused static assertions passed.
+
+Not verified here:
+- Actual Windows audio playback and process termination on the user's computer.
+- Live YouTube tab reuse; this patch does not implement a new tab-reuse mechanism.
+
+SECURITY:
+- config/api_keys.json in this ZIP has the gemini_api_key field blanked for safety. Restore your own key locally; do not share it.
+- Keep your existing project as a backup and test this extracted copy first.

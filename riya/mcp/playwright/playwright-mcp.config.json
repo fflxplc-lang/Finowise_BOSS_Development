@@ -1,0 +1,19 @@
+{
+  "browser": {
+    "browserName": "chromium",
+    "isolated": false,
+    "launchOptions": {
+      "headless": true
+    },
+    "contextOptions": {
+      "viewport": {
+        "width": 1280,
+        "height": 720
+      },
+      "serviceWorkers": "block"
+    }
+  },
+  "server": {
+    "capabilities": ["core", "pdf"]
+  }
+}

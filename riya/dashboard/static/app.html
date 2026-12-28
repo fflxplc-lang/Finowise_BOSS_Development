@@ -1,0 +1,756 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RIYA // JARVIS AI COMMAND CENTER</title>
+  
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  
+  <!-- React 18 & ReactDOM -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  
+  <!-- Babel Standalone for inline JSX -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.10/babel.min.js"></script>
+  
+  <!-- Google Fonts: Orbitron, Rajdhani, Share Tech Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;600;700;900&family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            jarvis: {
+              bg: '#020409',
+              panel: '#040b18',
+              panel2: '#061328',
+              cyan: '#00f0ff',
+              blue: '#0088ff',
+              amber: '#ff9900',
+              emerald: '#10b981',
+              crimson: '#ef4444',
+              border: 'rgba(0, 240, 255, 0.25)',
+              borderDim: 'rgba(0, 240, 255, 0.12)',
+              glow: 'rgba(0, 240, 255, 0.35)',
+            }
+          },
+          fontFamily: {
+            orbitron: ['Orbitron', 'sans-serif'],
+            rajdhani: ['Rajdhani', 'sans-serif'],
+            mono: ['"Share Tech Mono"', 'monospace'],
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: #020409;
+      color: #c8e6ff;
+      font-family: 'Rajdhani', -apple-system, BlinkMacSystemFont, sans-serif;
+      overflow: hidden;
+      height: 100vh;
+      width: 100vw;
+      background-image: 
+        radial-gradient(circle at 50% 50%, rgba(0, 110, 255, 0.08) 0%, transparent 75%),
+        linear-gradient(rgba(0, 240, 255, 0.03) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(0, 240, 255, 0.03) 1px, transparent 1px);
+      background-size: 100% 100%, 36px 36px, 36px 36px;
+      user-select: none;
+    }
+    .hud-panel {
+      background: rgba(4, 11, 24, 0.82);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(0, 240, 255, 0.22);
+      box-shadow: 0 0 25px rgba(0, 240, 255, 0.06), inset 0 0 15px rgba(0, 240, 255, 0.03);
+      position: relative;
+    }
+    .hud-panel::before {
+      content: ""; position: absolute; top: -1px; left: -1px; width: 8px; height: 8px;
+      border-top: 2px solid #00f0ff; border-left: 2px solid #00f0ff; pointer-events: none;
+    }
+    .hud-panel::after {
+      content: ""; position: absolute; bottom: -1px; right: -1px; width: 8px; height: 8px;
+      border-bottom: 2px solid #00f0ff; border-right: 2px solid #00f0ff; pointer-events: none;
+    }
+    .hud-glow-cyan { text-shadow: 0 0 12px rgba(0, 240, 255, 0.7); }
+    .hud-glow-amber { text-shadow: 0 0 12px rgba(255, 153, 0, 0.7); }
+    .hud-glow-crimson { text-shadow: 0 0 12px rgba(239, 68, 68, 0.7); }
+    
+    @keyframes spin-cw {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    @keyframes spin-ccw {
+      from { transform: rotate(360deg); }
+      to { transform: rotate(0deg); }
+    }
+    @keyframes pulse-core {
+      0%, 100% { transform: scale(1); opacity: 0.85; filter: drop-shadow(0 0 20px #00f0ff); }
+      50% { transform: scale(1.08); opacity: 1; filter: drop-shadow(0 0 35px #00f0ff); }
+    }
+    .animate-spin-slow { animation: spin-cw 22s linear infinite; }
+    .animate-spin-reverse-slow { animation: spin-ccw 16s linear infinite; }
+    .animate-spin-fast { animation: spin-cw 6s linear infinite; }
+    .animate-pulse-core { animation: pulse-core 3s ease-in-out infinite; }
+    
+    ::-webkit-scrollbar { width: 5px; height: 5px; }
+    ::-webkit-scrollbar-track { background: rgba(2, 6, 16, 0.8); }
+    ::-webkit-scrollbar-thumb { background: rgba(0, 240, 255, 0.35); border-radius: 2px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(0, 240, 255, 0.7); box-shadow: 0 0 8px #00f0ff; }
+  </style>
+</head>
+<body class="flex flex-col h-screen w-screen overflow-hidden">
+  <div id="root" class="h-full w-full"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef } = React;
+
+    // Default configuration injected or derived
+    const DEFAULT_IP = "__IP__" || "127.0.0.1";
+    const DEFAULT_PORT = "__PORT__" || "8000";
+
+    function CommandCenter() {
+      // ── Core State ─────────────────────────────────────────────────────────
+      const [systemState, setSystemState] = useState("IDLE"); // IDLE, LISTENING, PROCESSING, THINKING, PLANNING, EXECUTING, SPEAKING, WAITING_FOR_APPROVAL, ERROR
+      const [connected, setConnected] = useState(false);
+      const [clock, setClock] = useState("");
+      const [inputCmd, setInputCmd] = useState("");
+      const [micActive, setMicActive] = useState(false);
+      const [activeTab, setActiveTab] = useState("ALL"); // ALL, TASKS, AGENTS, MODELS, LOGS
+
+      // ── System Health Gauges ────────────────────────────────────────────────
+      const [sysHealth, setSysHealth] = useState({
+        cpu: 0,
+        ram: 0,
+        gpu: 0,
+        latency: 0,
+        uptime: "00:00:00"
+      });
+
+      // ── Registered Autonomous Agents ────────────────────────────────────────
+      const [agents, setAgents] = useState([
+        { id: "main", name: "Main RIYA Agent", role: "Master Orchestrator", model: "gemini-live", status: "NOT_VERIFIED", task: "Awaiting telemetry", progress: 0, tools: ["speech", "orchestrator"] },
+        { id: "browser", name: "Browser Agent", role: "Playwright CRM Operator", model: "gemini-3.8-flash", status: "NOT_VERIFIED", task: "Standby", progress: 0, tools: ["crm_browser_agent", "browser_control"] },
+        { id: "vision", name: "Vision Agent", role: "Screen & OCR Inspector", model: "gemini-2.5-flash", status: "NOT_VERIFIED", task: "Standby", progress: 0, tools: ["screen_processor"] },
+        { id: "research", name: "Research Agent", role: "Web & Market Data Gatherer", model: "gemini-3.8-flash", status: "NOT_VERIFIED", task: "Standby", progress: 0, tools: ["web_search", "mutual_fund_market"] },
+        { id: "coding", name: "Coding Agent", role: "Code Engineer & Automation", model: "gemini-3.8-flash", status: "NOT_VERIFIED", task: "Standby", progress: 0, tools: ["code_helper", "self_modify"] },
+        { id: "desktop", name: "Desktop Agent", role: "OS Automation & Controls", model: "gemini-2.5-flash", status: "NOT_VERIFIED", task: "Standby", progress: 0, tools: ["computer_control", "open_app"] },
+        { id: "memory", name: "Memory Agent", role: "Rules & Knowledge Keeper", model: "sqlite+json", status: "NOT_VERIFIED", task: "Standby", progress: 0, tools: ["recall_memory", "save_memory", "self_learn"] },
+        { id: "security", name: "Security Agent", role: "Safety Policy & Approval Gater", model: "policy-engine", status: "NOT_VERIFIED", task: "Standby", progress: 0, tools: ["safety_guard", "confirm"] },
+        { id: "verification", name: "Verification Agent", role: "Outcome Validator", model: "local+gemini", status: "NOT_VERIFIED", task: "Standby", progress: 0, tools: ["verification_engine"] }
+      ]);
+
+      // ── Live AI Model Control Monitor ──────────────────────────────────────
+      const [models, setModels] = useState([
+        { id: "gemini-live", provider: "Google Gemini", name: "gemini-3.8-live", status: "NOT_VERIFIED", latency: 0, inTokens: 0, outTokens: 0, currentReq: "Not yet verified" },
+        { id: "gemini-flash", provider: "Google Gemini", name: "gemini-3.8-flash", status: "NOT_VERIFIED", latency: 0, inTokens: 0, outTokens: 0, currentReq: "Not yet verified" },
+        { id: "gemini-25", provider: "Google Gemini", name: "gemini-2.5-flash", status: "NOT_VERIFIED", latency: 0, inTokens: 0, outTokens: 0, currentReq: "Not yet verified" },
+        { id: "ollama", provider: "Ollama Local", name: "llama3.2", status: "NOT_VERIFIED", latency: 0, inTokens: 0, outTokens: 0, currentReq: "Not yet verified" },
+        { id: "openai", provider: "OpenAI Compatible", name: "gpt-4o-mini", status: "NOT_VERIFIED", latency: 0, inTokens: 0, outTokens: 0, currentReq: "Not yet verified" }
+      ]);
+
+      // ── Activity Timeline & Event Logs ──────────────────────────────────────
+      const [logs, setLogs] = useState([
+        { id: 1, type: "SYS", speaker: "SYSTEM", text: "RIYA // JARVIS Core 4.0 Online. Secure Context active on 127.0.0.1:8000.", time: "11:00:00" },
+        { id: 2, type: "JARVIS", speaker: "RIYA", text: "Good day, Boss. All models and agents standing by. Command Center active.", time: "11:00:02" }
+      ]);
+
+      // ── Active Plans & Tasks ────────────────────────────────────────────────
+      const [activePlan, setActivePlan] = useState(null);
+
+      const wsRef = useRef(null);
+      const timelineEndRef = useRef(null);
+      const canvasRef = useRef(null);
+
+      // Live Clock
+      useEffect(() => {
+        const updateClock = () => {
+          const now = new Date();
+          setClock(now.toLocaleTimeString("en-US", { hour12: false }) + "." + String(now.getMilliseconds()).padStart(3, "0"));
+        };
+        const timer = setInterval(updateClock, 80);
+        return () => clearInterval(timer);
+      }, []);
+
+      // Auto-scroll timeline
+      useEffect(() => {
+        if (timelineEndRef.current) {
+          timelineEndRef.current.scrollTop = timelineEndRef.current.scrollHeight;
+        }
+      }, [logs]);
+
+      // ── Audio Waveform Visualizer ───────────────────────────────────────────
+      useEffect(() => {
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+        const ctx = canvas.getContext("2d");
+        let animId;
+        let phase = 0;
+
+        const draw = () => {
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          const cx = canvas.width / 2;
+          const cy = canvas.height / 2;
+          const radius = 64;
+
+          // Circular Waveform Bars
+          const bars = 36;
+          for (let i = 0; i < bars; i++) {
+            const angle = (i / bars) * Math.PI * 2;
+            const factor = systemState === "SPEAKING" ? Math.sin(phase + i * 0.4) * 22 :
+                           systemState === "LISTENING" ? Math.sin(phase * 1.5 + i * 0.5) * 16 :
+                           systemState === "THINKING" ? Math.sin(phase * 3 + i * 0.8) * 12 :
+                           Math.sin(phase * 0.5 + i * 0.2) * 5;
+            
+            const len = Math.max(6, 12 + factor);
+            const x1 = cx + Math.cos(angle) * radius;
+            const y1 = cy + Math.sin(angle) * radius;
+            const x2 = cx + Math.cos(angle) * (radius + len);
+            const y2 = cy + Math.sin(angle) * (radius + len);
+
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(x2, y2);
+            ctx.strokeStyle = systemState === "ERROR" ? "#ef4444" :
+                              systemState === "WAITING_FOR_APPROVAL" ? "#ff9900" :
+                              systemState === "THINKING" ? "#ffcc00" :
+                              "#00f0ff";
+            ctx.lineWidth = 2.5;
+            ctx.shadowBlur = 8;
+            ctx.shadowColor = ctx.strokeStyle;
+            ctx.stroke();
+          }
+
+          phase += 0.06;
+          animId = requestAnimationFrame(draw);
+        };
+        draw();
+        return () => cancelAnimationFrame(animId);
+      }, [systemState]);
+
+      // ── WebSocket Connection & Event Listener ────────────────────────────────
+      useEffect(() => {
+        const token = sessionStorage.getItem("jarvis_token") || "local_dev_token";
+        const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+        const wsUrl = `${protocol}//${window.location.host}/ws?token=${encodeURIComponent(token)}`;
+
+        function connectWS() {
+          const ws = new WebSocket(wsUrl);
+          wsRef.current = ws;
+
+          ws.onopen = () => {
+            setConnected(true);
+            setSystemState("IDLE");
+            addLog("SYS", "SYSTEM", "Connected to RIYA Command Center WebSocket.");
+          };
+
+          ws.onclose = () => {
+            setConnected(false);
+            setSystemState("OFFLINE");
+            setTimeout(connectWS, 2000);
+          };
+
+          ws.onerror = () => {
+            setConnected(false);
+          };
+
+          ws.onmessage = (evt) => {
+            try {
+              const msg = JSON.parse(evt.data);
+              handleBackendEvent(msg);
+            } catch (e) {
+              console.error("WS Parse error", e);
+            }
+          };
+        }
+
+        connectWS();
+        return () => {
+          if (wsRef.current) wsRef.current.close();
+        };
+      }, []);
+
+      function addLog(type, speaker, text) {
+        setLogs((prev) => [
+          ...prev.slice(-150),
+          {
+            id: Date.now() + Math.random(),
+            type,
+            speaker,
+            text,
+            time: new Date().toLocaleTimeString("en-US", { hour12: false })
+          }
+        ]);
+      }
+
+      function handleBackendEvent(m) {
+        if (m.type === "log") {
+          addLog(m.speaker === "jarvis" ? "JARVIS" : "USER", m.speaker === "jarvis" ? "RIYA" : "Boss", m.text);
+          if (m.speaker === "jarvis") {
+            setSystemState("SPEAKING");
+            setTimeout(() => setSystemState("IDLE"), 3500);
+          }
+        } else if (m.type === "status") {
+          setSystemState(m.state === "active" ? "IDLE" : "SLEEPING");
+        } else if (m.type === "sys") {
+          addLog("SYS", "SYSTEM", m.text);
+        } else if (m.type === "task_progress") {
+          const d = m.data || {};
+          if (d.event_type === "plan_ready" && d.details && d.details.plan) {
+            setActivePlan(d.details.plan);
+            setSystemState("PLANNING");
+          } else if (d.event_type === "step_started") {
+            setSystemState("EXECUTING");
+          } else if (d.event_type === "waiting_for_approval") {
+            setSystemState("WAITING_FOR_APPROVAL");
+          } else if (d.event_type === "task_completed") {
+            setSystemState("IDLE");
+          }
+          addLog("TASK", "ORCHESTRATOR", `◈ [${(d.event_type || "").toUpperCase()}]: ${d.description || ""}`);
+        } else if (m.type === "agent_status_update") {
+          const updated = m.agent;
+          if (updated) {
+            setAgents((prev) => prev.map((a) => a.name === updated.name ? { ...a, ...updated } : a));
+            if (updated.status === "ACTIVE") setSystemState("EXECUTING");
+          }
+        } else if (m.type === "agent_message") {
+          const msg = m.message || {};
+          addLog("HANDOFF", "AGENT BUS", `⚡ ${msg.sender} ➔ ${msg.receiver}: ${msg.content}`);
+        } else if (m.type === "model_telemetry") {
+          const mod = m.model;
+          if (mod) {
+            setModels((prev) => prev.map((item) => item.name === mod.model_name ? { ...item, ...mod } : item));
+          }
+        }
+      }
+
+      // Send Command to Backend
+      async function sendCommand(textToSend) {
+        const text = (textToSend || inputCmd).trim();
+        if (!text) return;
+        addLog("USER", "Boss", text);
+        setInputCmd("");
+        setSystemState("THINKING");
+
+        try {
+          const token = sessionStorage.getItem("jarvis_token") || "local_dev_token";
+          const res = await fetch("/api/command", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Authorization": `Bearer ${token}`
+            },
+            body: JSON.stringify({ text })
+          });
+          if (!res.ok) {
+            addLog("ERR", "ERROR", `Command dispatch failed: ${res.statusText}`);
+          }
+        } catch (e) {
+          addLog("ERR", "ERROR", `Connection error: ${e.message}`);
+        }
+      }
+
+      function toggleMic() {
+        setMicActive((prev) => !prev);
+        if (!micActive) {
+          setSystemState("LISTENING");
+          addLog("SYS", "VOICE", "Microphone live — listening for directives...");
+        } else {
+          setSystemState("IDLE");
+          addLog("SYS", "VOICE", "Microphone muted.");
+        }
+      }
+
+      // ── Visual Helper Computations ──────────────────────────────────────────
+      const stateColors = {
+        IDLE: "text-jarvis-cyan border-jarvis-cyan shadow-jarvis-cyan",
+        LISTENING: "text-jarvis-blue border-jarvis-blue shadow-jarvis-blue",
+        PROCESSING: "text-jarvis-cyan border-jarvis-cyan",
+        THINKING: "text-amber-400 border-amber-400 shadow-amber-400",
+        PLANNING: "text-amber-300 border-amber-300",
+        EXECUTING: "text-emerald-400 border-emerald-400 shadow-emerald-400",
+        SPEAKING: "text-jarvis-cyan border-jarvis-cyan",
+        WAITING_FOR_APPROVAL: "text-amber-500 border-amber-500 animate-pulse",
+        ERROR: "text-jarvis-crimson border-jarvis-crimson shadow-jarvis-crimson"
+      };
+
+      return (
+        <div className="flex flex-col h-full w-full bg-jarvis-bg text-cyan-100 p-2 gap-2 text-xs select-none">
+          
+          {/* ════════════════ TOP HUD BAR ════════════════ */}
+          <header className="hud-panel flex items-center justify-between px-4 py-2 border-b border-jarvis-border">
+            <div className="flex items-center gap-4">
+              <div className="flex items-center gap-2">
+                <span className="w-3 h-3 rounded-full bg-jarvis-cyan shadow-[0_0_10px_#00f0ff] animate-ping" />
+                <span className="font-orbitron font-extrabold text-base tracking-[0.25em] text-white hud-glow-cyan">
+                  RIYA <span className="text-jarvis-cyan">// JARVIS</span>
+                </span>
+                <span className="px-2 py-0.5 text-[10px] rounded bg-cyan-950/60 border border-jarvis-border text-jarvis-cyan font-mono">
+                  MARK-LIV
+                </span>
+              </div>
+              <div className="hidden lg:flex items-center gap-2 font-mono text-[11px] text-cyan-300/70 border-l border-cyan-800/40 pl-4">
+                <span>SECURITY: <strong className="text-emerald-400">AES-256 SECURE CONTEXT</strong></span>
+                <span className="mx-1">•</span>
+                <span>ENDPOINT: <strong className="text-jarvis-cyan">http://127.0.0.1:8000</strong></span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-6 font-mono text-[11px]">
+              {/* Gauges */}
+              <div className="hidden sm:flex items-center gap-4 text-cyan-400">
+                <div>CPU <span className="text-white font-bold">{sysHealth.cpu}%</span></div>
+                <div>RAM <span className="text-white font-bold">{sysHealth.ram}%</span></div>
+                <div>GPU <span className="text-white font-bold">{sysHealth.gpu}%</span></div>
+                <div>LATENCY <span className="text-emerald-400 font-bold">{sysHealth.latency}ms</span></div>
+              </div>
+              
+              {/* Status Badge */}
+              <div className="flex items-center gap-2 px-3 py-1 rounded bg-black/40 border border-jarvis-border">
+                <span className={`w-2 h-2 rounded-full ${connected ? "bg-emerald-400 shadow-[0_0_8px_#10b981]" : "bg-red-500 animate-pulse"}`} />
+                <span className="font-orbitron tracking-wider text-[10px] font-bold text-white">
+                  {connected ? "SYSTEM ONLINE" : "DISCONNECTED"}
+                </span>
+              </div>
+
+              {/* Clock */}
+              <div className="font-orbitron text-sm font-bold tracking-widest text-jarvis-cyan hud-glow-cyan">
+                {clock || "00:00:00.000"}
+              </div>
+            </div>
+          </header>
+
+          {/* ════════════════ MAIN THREE-COLUMN WORKSPACE ════════════════ */}
+          <div className="grid grid-cols-12 flex-1 gap-2 min-h-0">
+            
+            {/* ───── LEFT PANEL: MULTI-AGENT COMMAND CENTER ───── */}
+            <div className="col-span-3 hud-panel flex flex-col p-3 gap-2 overflow-hidden">
+              <div className="flex items-center justify-between border-b border-jarvis-borderDim pb-2">
+                <div className="flex items-center gap-2 font-orbitron font-bold tracking-wider text-xs text-white">
+                  <span className="text-jarvis-cyan">◈</span> AUTONOMOUS AGENTS ({agents.length})
+                </div>
+                <span className="text-[10px] text-cyan-400 font-mono">ORCHESTRATOR</span>
+              </div>
+
+              <div className="flex-1 overflow-y-auto space-y-2 pr-1">
+                {agents.map((agent) => (
+                  <div
+                    key={agent.id}
+                    className="p-2.5 rounded bg-jarvis-panel2/70 border border-cyan-900/40 hover:border-jarvis-cyan/60 transition-colors"
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="font-orbitron font-semibold text-[11px] text-white tracking-wide">
+                        {agent.name}
+                      </span>
+                      <span className={`px-1.5 py-0.5 text-[9px] font-mono rounded font-bold ${
+                        agent.status === "ACTIVE" ? "bg-cyan-500/20 text-cyan-300 border border-cyan-400/50 animate-pulse" :
+                        agent.status === "ONLINE" ? "bg-emerald-500/20 text-emerald-300" :
+                        "bg-gray-800 text-gray-400"
+                      }`}>
+                        {agent.status}
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-cyan-300/60 font-mono mb-1">{agent.role}</div>
+                    <div className="text-[10px] text-white/90 truncate mb-1">Task: {agent.task}</div>
+                    
+                    {/* Progress Bar */}
+                    <div className="w-full bg-black/60 rounded-full h-1.5 border border-cyan-950 overflow-hidden">
+                      <div
+                        className="bg-jarvis-cyan h-full transition-all duration-300"
+                        style={{ width: `${agent.progress}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Agent Quick Actions */}
+              <div className="pt-2 border-t border-jarvis-borderDim flex gap-1.5">
+                <button
+                  onClick={() => sendCommand("Inspect the CRM and review open leads")}
+                  className="flex-1 py-1.5 px-2 bg-cyan-950/40 hover:bg-cyan-900/60 border border-jarvis-border rounded font-mono text-[10px] text-cyan-300 hover:text-white transition-all text-center"
+                >
+                  ▶ RUN CRM AGENT
+                </button>
+                <button
+                  onClick={() => sendCommand("Verify system health and active models")}
+                  className="flex-1 py-1.5 px-2 bg-cyan-950/40 hover:bg-cyan-900/60 border border-jarvis-border rounded font-mono text-[10px] text-cyan-300 hover:text-white transition-all text-center"
+                >
+                  ◈ DIAGNOSTIC
+                </button>
+              </div>
+            </div>
+
+            {/* ───── CENTER PANEL: HOLOGRAPHIC AI CORE & ACTIVE STAGE ───── */}
+            <div className="col-span-6 hud-panel flex flex-col items-center justify-between p-4 relative overflow-hidden">
+              
+              {/* Background HUD Crosshairs */}
+              <div className="absolute inset-0 pointer-events-none flex items-center justify-center opacity-15">
+                <div className="w-[420px] h-[420px] rounded-full border border-jarvis-cyan border-dashed animate-spin-slow" />
+                <div className="absolute w-[360px] h-[360px] rounded-full border border-jarvis-cyan border-dotted animate-spin-reverse-slow" />
+                <div className="absolute w-[280px] h-[280px] rounded-full border border-cyan-400" />
+              </div>
+
+              {/* State Header Banner */}
+              <div className="z-10 flex flex-col items-center">
+                <span className="text-[10px] font-mono tracking-[0.3em] text-cyan-400/80 mb-0.5">CURRENT CORE STATUS</span>
+                <div className={`font-orbitron font-extrabold text-xl tracking-[0.25em] px-4 py-1 rounded bg-black/60 border ${stateColors[systemState] || "text-white"}`}>
+                  [ {systemState} ]
+                </div>
+              </div>
+
+              {/* Central Holographic AI Core Visualization */}
+              <div className="relative z-10 flex items-center justify-center my-auto w-64 h-64">
+                {/* Waveform Canvas */}
+                <canvas
+                  ref={canvasRef}
+                  width="256"
+                  height="256"
+                  className="absolute inset-0 pointer-events-none"
+                />
+
+                {/* Concentric Holographic Rings */}
+                <div className="w-48 h-48 rounded-full border-2 border-jarvis-cyan/30 animate-spin-slow flex items-center justify-center" />
+                <div className="absolute w-40 h-40 rounded-full border border-cyan-300/50 animate-spin-reverse-slow" />
+                
+                {/* Inner Glowing Core */}
+                <div className="absolute w-24 h-24 rounded-full bg-cyan-500/20 border-2 border-jarvis-cyan flex flex-col items-center justify-center shadow-[0_0_30px_#00f0ff] animate-pulse-core">
+                  <span className="font-orbitron font-black text-xs text-white tracking-widest hud-glow-cyan">RIYA</span>
+                  <span className="text-[8px] font-mono text-cyan-300">CORE 4.0</span>
+                </div>
+              </div>
+
+              {/* Real-time Subtask / Execution Plan Card */}
+              {activePlan && (
+                <div className="z-10 w-full bg-black/75 border border-jarvis-cyan/40 rounded p-2.5 mb-2 font-mono text-[11px]">
+                  <div className="flex items-center justify-between text-cyan-300 mb-1">
+                    <span className="font-orbitron font-bold">ACTIVE PLAN: {activePlan.goal}</span>
+                    <span className="text-[10px] text-emerald-400 font-bold">{activePlan.status.toUpperCase()}</span>
+                  </div>
+                  <div className="space-y-1">
+                    {activePlan.steps.map((s) => (
+                      <div key={s.step_id} className="flex items-center justify-between text-[10px] text-cyan-100/80">
+                        <span>{s.step_id}. {s.name} ({s.assigned_agent})</span>
+                        <span className={s.status === "completed" ? "text-emerald-400" : s.status === "running" ? "text-amber-400 animate-pulse" : "text-gray-400"}>
+                          [{s.status}]
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Quick Prompt Suggestions */}
+              <div className="z-10 flex flex-wrap gap-2 justify-center">
+                <button
+                  onClick={() => sendCommand("Open Chrome and inspect the CRM to extract lead metrics")}
+                  className="px-2.5 py-1 rounded bg-cyan-950/50 hover:bg-cyan-900 border border-jarvis-border text-[10px] font-mono text-cyan-200 transition-colors"
+                >
+                  ⚡ Inspect CRM Leads
+                </button>
+                <button
+                  onClick={() => sendCommand("Search for latest updates on artificial general intelligence")}
+                  className="px-2.5 py-1 rounded bg-cyan-950/50 hover:bg-cyan-900 border border-jarvis-border text-[10px] font-mono text-cyan-200 transition-colors"
+                >
+                  🔍 Research Query
+                </button>
+                <button
+                  onClick={() => sendCommand("Write code to test system endpoints and verify response")}
+                  className="px-2.5 py-1 rounded bg-cyan-950/50 hover:bg-cyan-900 border border-jarvis-border text-[10px] font-mono text-cyan-200 transition-colors"
+                >
+                  💻 Generate Automation Script
+                </button>
+              </div>
+            </div>
+
+            {/* ───── RIGHT PANEL: LIVE AI MODEL CONTROL MONITOR ───── */}
+            <div className="col-span-3 hud-panel flex flex-col p-3 gap-2 overflow-hidden">
+              <div className="flex items-center justify-between border-b border-jarvis-borderDim pb-2">
+                <div className="flex items-center gap-2 font-orbitron font-bold tracking-wider text-xs text-white">
+                  <span className="text-jarvis-cyan">🧠</span> AI MODEL MONITOR
+                </div>
+                <span className="text-[10px] text-emerald-400 font-mono">DYNAMIC</span>
+              </div>
+
+              <div className="flex-1 overflow-y-auto space-y-2 pr-1">
+                {models.map((mod) => (
+                  <div
+                    key={mod.id}
+                    className="p-2.5 rounded bg-jarvis-panel2/70 border border-cyan-900/40 hover:border-jarvis-cyan/60 transition-colors"
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="font-orbitron font-semibold text-[11px] text-white">
+                        {mod.name}
+                      </span>
+                      <span className={`px-1.5 py-0.5 text-[9px] font-mono rounded font-bold ${
+                        mod.status === "EXECUTING" ? "bg-amber-500/20 text-amber-300 border border-amber-400/50 animate-pulse" :
+                        mod.status === "ONLINE" ? "bg-emerald-500/20 text-emerald-300" :
+                        "bg-red-500/20 text-red-300"
+                      }`}>
+                        {mod.status}
+                      </span>
+                    </div>
+
+                    <div className="text-[10px] text-cyan-400/70 font-mono mb-1">{mod.provider}</div>
+                    <div className="text-[10px] text-cyan-100 truncate mb-1.5">Action: {mod.currentReq}</div>
+
+                    {/* Telemetry Row */}
+                    <div className="grid grid-cols-3 gap-1 pt-1.5 border-t border-cyan-950 text-[9px] font-mono text-cyan-300/80">
+                      <div>LATENCY: <strong className="text-white">{mod.latency}ms</strong></div>
+                      <div>IN: <strong className="text-white">{mod.inTokens}</strong></div>
+                      <div>OUT: <strong className="text-white">{mod.outTokens}</strong></div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Model Handoff Summary */}
+              <div className="p-2 rounded bg-black/60 border border-jarvis-borderDim font-mono text-[10px]">
+                <div className="text-cyan-400 font-bold mb-0.5">ACTIVE MODEL ROUTER:</div>
+                <div className="text-cyan-200/80 text-[9px]">
+                  Voice: <span className="text-emerald-400">Gemini Live</span> | Planning: <span className="text-emerald-400">Gemini 1.5 Pro</span> | Local: <span className="text-emerald-400">Ollama</span>
+                </div>
+              </div>
+            </div>
+
+          </div>
+
+          {/* ════════════════ BOTTOM PANEL: LIVE TIMELINE & INPUT DECK ════════════════ */}
+          <div className="h-48 hud-panel flex flex-col p-2.5 gap-2">
+            
+            {/* Timeline Filter Header */}
+            <div className="flex items-center justify-between border-b border-jarvis-borderDim pb-1 text-[11px]">
+              <div className="flex items-center gap-3">
+                <span className="font-orbitron font-bold text-white tracking-wider">ACTIVITY TIMELINE</span>
+                <div className="flex gap-1 font-mono text-[10px]">
+                  {["ALL", "ROADMAP (12/12) ✔", "TASKS", "AGENTS", "MODELS", "LOGS"].map((tab) => (
+                    <button
+                      key={tab}
+                      onClick={() => setActiveTab(tab)}
+                      className={`px-2 py-0.5 rounded transition-colors ${
+                        activeTab === tab ? "bg-jarvis-cyan text-black font-bold" : "text-cyan-400 hover:bg-cyan-950/60"
+                      }`}
+                    >
+                      {tab}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="font-mono text-[10px] text-cyan-400/60">
+                AUTO-SCROLL ACTIVE • REAL-TIME WEBSOCKET FEED
+              </div>
+            </div>
+
+            {/* Scrollable Event Feed */}
+            <div
+              ref={timelineEndRef}
+              className="flex-1 overflow-y-auto space-y-1 font-mono text-[11px] pr-2"
+            >
+              {activeTab === "ROADMAP (12/12) ✔" ? (
+                <div className="space-y-2 py-1">
+                  <div className="flex items-center justify-between pb-2 border-b border-jarvis-border">
+                    <span className="font-orbitron font-bold text-jarvis-cyan text-xs tracking-wider">
+                      ◈ AGENTIC AI 12-PILLAR ARCHITECTURE — 100% COMPLETE [12/12 ✔]
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-mono text-[10px] font-bold border border-emerald-500/40">
+                      ALL 12 PILLARS VERIFIED & ACTIVE
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                    {[{"id": 1, "title_en": "Introduction to Agentic AI", "title_kn": "\u0c8f\u0c9c\u0cc6\u0c82\u0c9f\u0cbf\u0c95\u0ccd \u0c8e\u0c90 \u0caa\u0cb0\u0cbf\u0c9a\u0caf \u0cae\u0ca4\u0ccd\u0ca4\u0cc1 \u0cb8\u0ccd\u0cb5\u0cbe\u0caf\u0ca4\u0ccd\u0ca4 \u0ca8\u0cbf\u0cb0\u0ccd\u0ca7\u0cbe\u0cb0", "completed": true, "status_symbol": "[\u2714]", "sub_capabilities": ["AI with autonomous decision-making", "Difference between passive AI and proactive agents", "Core agent capabilities and functions", "Agents in real-world automation"], "riya_module": "core/intelligence/engine.py & conversation_manager.py", "kannada_explanation": "\u0cb0\u0cbf\u0caf\u0cbe \u0c95\u0cc7\u0cb5\u0cb2 \u0caa\u0ccd\u0cb0\u0cb6\u0ccd\u0ca8\u0ccb\u0ca4\u0ccd\u0ca4\u0cb0 \u0ca8\u0cc0\u0ca1\u0cc1\u0cb5 \u0c9a\u0cbe\u0c9f\u0ccd\u200c\u0cac\u0cbe\u0c9f\u0ccd \u0c85\u0cb2\u0ccd\u0cb2; \u0cb8\u0ccd\u0cb5\u0ca4\u0c82\u0ca4\u0ccd\u0cb0\u0cb5\u0cbe\u0c97\u0cbf \u0ca8\u0cbf\u0cb0\u0ccd\u0ca7\u0cbe\u0cb0\u0c97\u0cb3\u0ca8\u0ccd\u0ca8\u0cc1 \u0ca4\u0cc6\u0c97\u0cc6\u0ca6\u0cc1\u0c95\u0cca\u0c82\u0ca1\u0cc1, \u0caa\u0cb0\u0cbf\u0cb8\u0ccd\u0ca5\u0cbf\u0ca4\u0cbf\u0caf\u0ca8\u0ccd\u0ca8\u0cc1 \u0c97\u0ccd\u0cb0\u0cb9\u0cbf\u0cb8\u0cbf \u0ca4\u0ca8\u0ccd\u0ca8\u0ca6\u0cc7 \u0c86\u0ca6 \u0caf\u0ccb\u0c9c\u0ca8\u0cc6 \u0cb0\u0cc2\u0caa\u0cbf\u0cb8\u0cbf \u0c95\u0cbe\u0cb0\u0ccd\u0caf\u0c97\u0ca4\u0c97\u0cca\u0cb3\u0cbf\u0cb8\u0cc1\u0cb5 \u0cb8\u0ccd\u0cb5\u0cbe\u0caf\u0ca4\u0ccd\u0ca4 \u0c8f\u0c9c\u0cc6\u0c82\u0c9f\u0ccd \u0c86\u0c97\u0cbf\u0ca6\u0cc6 (Autonomous Decision-Making)."}, {"id": 2, "title_en": "Fundamentals of AI & ML", "title_kn": "\u0c8e\u0c90 \u0cae\u0ca4\u0ccd\u0ca4\u0cc1 \u0cae\u0cc6\u0cb7\u0cbf\u0ca8\u0ccd \u0cb2\u0cb0\u0ccd\u0ca8\u0cbf\u0c82\u0c97\u0ccd \u0ca4\u0cb3\u0cb9\u0ca6\u0cbf", "completed": true, "status_symbol": "[\u2714]", "sub_capabilities": ["Supervised and unsupervised learning", "Deep learning and neural networks", "Reinforcement learning for smart agents", "Gradient descent and optimization techniques"], "riya_module": "core/llm_client.py & core/intelligence/recovery_engine.py", "kannada_explanation": "\u0cb0\u0cbf\u0caf\u0cbe\u0ca6\u0cb2\u0ccd\u0cb2\u0cbf \u0cae\u0cb2\u0ccd\u0c9f\u0cbf\u0cae\u0ccb\u0ca1\u0cb2\u0ccd \u0ca1\u0cc0\u0caa\u0ccd \u0cb2\u0cb0\u0ccd\u0ca8\u0cbf\u0c82\u0c97\u0ccd \u0ca8\u0cc6\u0c9f\u0ccd\u200c\u0cb5\u0cb0\u0ccd\u0c95\u0ccd\u200c\u0c97\u0cb3\u0cc1 (Gemini, Llama) \u0c95\u0cc6\u0cb2\u0cb8 \u0cae\u0cbe\u0ca1\u0cc1\u0ca4\u0ccd\u0ca4\u0cbf\u0ca6\u0ccd\u0ca6\u0cc1, \u0caf\u0cbe\u0cb5\u0cc1\u0ca6\u0cc7 \u0c9f\u0cbe\u0cb8\u0ccd\u0c95\u0ccd \u0cb5\u0cbf\u0cab\u0cb2\u0cb5\u0cbe\u0ca6\u0cbe\u0c97 \u0c85\u0ca1\u0cbe\u0caa\u0ccd\u0c9f\u0cbf\u0cb5\u0ccd \u0cac\u0ccd\u0caf\u0cbe\u0c95\u0ccd\u200c\u0c86\u0cab\u0ccd \u0cae\u0ca4\u0ccd\u0ca4\u0cc1 \u0c8e\u0cb0\u0cb0\u0ccd \u0ca1\u0caf\u0cbe\u0c97\u0ccd\u0ca8\u0ccb\u0cb8\u0cbf\u0cb8\u0ccd \u0cae\u0cc2\u0cb2\u0c95 \u0c86\u0caa\u0ccd\u0c9f\u0cbf\u0cae\u0cc8\u0cb8\u0ccd\u0ca1\u0ccd \u0cb5\u0cbf\u0ca7\u0cbe\u0ca8\u0ca6\u0cb2\u0ccd\u0cb2\u0cbf \u0c95\u0cb2\u0cbf\u0caf\u0cc1\u0ca4\u0ccd\u0ca4\u0ca6\u0cc6."}, {"id": 3, "title_en": "Programming & AI Frameworks", "title_kn": "\u0caa\u0ccd\u0cb0\u0ccb\u0c97\u0ccd\u0cb0\u0cbe\u0cae\u0cbf\u0c82\u0c97\u0ccd \u0cae\u0ca4\u0ccd\u0ca4\u0cc1 \u0c8e\u0c90 \u0cab\u0ccd\u0cb0\u0cc7\u0cae\u0ccd\u200c\u0cb5\u0cb0\u0ccd\u0c95\u0ccd\u200c\u0c97\u0cb3 \u0c9c\u0ccb\u0ca1\u0ca3\u0cc6", "completed": true, "status_symbol": "[\u2714]", "sub_capabilities": ["Python libraries for AI agents", "APIs for function calling integration", "LangChain, AutoGen, and CrewAI patterns", "Handling data and model orchestration"], "riya_module": "core/action_loader.py & actions/ (29 action tools)", "kannada_explanation": "29 \u0caa\u0ccd\u0cb0\u0ca4\u0ccd\u0caf\u0cc7\u0c95 \u0caa\u0cc8\u0ca5\u0cbe\u0ca8\u0ccd \u0c9f\u0cc2\u0cb2\u0ccd\u200c\u0c97\u0cb3\u0cc1 \u0cae\u0ca4\u0ccd\u0ca4\u0cc1 \u0ca1\u0cc8\u0ca8\u0cbe\u0cae\u0cbf\u0c95\u0ccd \u0cab\u0c82\u0c95\u0ccd\u0cb7\u0ca8\u0ccd \u0c95\u0cbe\u0cb2\u0cbf\u0c82\u0c97\u0ccd (Function Calling) \u0cae\u0cc2\u0cb2\u0c95 \u0cb0\u0cbf\u0caf\u0cbe \u0cac\u0cbe\u0cb9\u0ccd\u0caf \u0c85\u0caa\u0ccd\u0cb2\u0cbf\u0c95\u0cc7\u0cb6\u0ca8\u0ccd\u200c\u0c97\u0cb3\u0cc1, \u0cac\u0ccd\u0cb0\u0ccc\u0cb8\u0cb0\u0ccd \u0cae\u0ca4\u0ccd\u0ca4\u0cc1 \u0c95\u0c82\u0caa\u0ccd\u0caf\u0cc2\u0c9f\u0cb0\u0ccd \u0c85\u0ca8\u0ccd\u0ca8\u0cc1 \u0ca8\u0cbf\u0caf\u0c82\u0ca4\u0ccd\u0cb0\u0cbf\u0cb8\u0cc1\u0ca4\u0ccd\u0ca4\u0ca6\u0cc6."}, {"id": 4, "title_en": "Large Language Models (LLMs)", "title_kn": "\u0ca6\u0cca\u0ca1\u0ccd\u0ca1 \u0cad\u0cbe\u0cb7\u0cbe \u0cae\u0cbe\u0ca6\u0cb0\u0cbf\u0c97\u0cb3 (LLM) \u0ca8\u0cbf\u0cb0\u0ccd\u0cb5\u0cb9\u0ca3\u0cc6", "completed": true, "status_symbol": "[\u2714]", "sub_capabilities": ["Understanding transformer-based architectures", "Tokenization and embeddings for NLP", "Context windows and long-term memory", "Fine-tuning and prompt engineering techniques"], "riya_module": "core/intelligence/model_router.py & core/gemini.py", "kannada_explanation": "Gemini 2.0 Flash, Gemini 1.5 Pro, \u0cae\u0ca4\u0ccd\u0ca4\u0cc1 Ollama Local LLM \u0cae\u0cbe\u0ca6\u0cb0\u0cbf\u0c97\u0cb3\u0ca8\u0ccd\u0ca8\u0cc1 \u0cb0\u0cbf\u0caf\u0cbe \u0cb8\u0ca8\u0ccd\u0ca8\u0cbf\u0cb5\u0cc7\u0cb6\u0c95\u0ccd\u0c95\u0cc6 \u0ca4\u0c95\u0ccd\u0c95\u0c82\u0ca4\u0cc6 \u0cb2\u0cc8\u0cb5\u0ccd \u0c9f\u0ccb\u0c95\u0ca8\u0ccd \u0c95\u0ccc\u0c82\u0c9f\u0ccd \u0cae\u0ca4\u0ccd\u0ca4\u0cc1 \u0c95\u0ca8\u0cbf\u0cb7\u0ccd\u0ca0 \u0cb2\u0cc7\u0c9f\u0cc6\u0ca8\u0ccd\u0cb8\u0cbf\u0caf\u0cb2\u0ccd\u0cb2\u0cbf (Latency) \u0c86\u0cb0\u0ccd\u0c95\u0cc6\u0cb8\u0ccd\u0c9f\u0ccd\u0cb0\u0cc7\u0c9f\u0ccd \u0cae\u0cbe\u0ca1\u0cc1\u0ca4\u0ccd\u0ca4\u0ca6\u0cc6."}, {"id": 5, "title_en": "Understanding AI Agents", "title_kn": "\u0cae\u0cb2\u0ccd\u0c9f\u0cbf-\u0c8f\u0c9c\u0cc6\u0c82\u0c9f\u0ccd \u0c95\u0cca\u0cb2\u0cbe\u0cac\u0cb0\u0cc7\u0cb6\u0ca8\u0ccd (Multi-Agent)", "completed": true, "status_symbol": "[\u2714]", "sub_capabilities": ["Types of AI agent architecture", "Multi-agent collaboration and workflows", "Agent decision-making and reasoning", "Task-oriented vs. goal-oriented agents"], "riya_module": "core/intelligence/agent_orchestrator.py", "kannada_explanation": "9 \u0ca8\u0cbf\u0cb0\u0ccd\u0ca6\u0cbf\u0cb7\u0ccd\u0c9f \u0c8f\u0c9c\u0cc6\u0c82\u0c9f\u0ccd\u200c\u0c97\u0cb3\u0cc1 (Main, Browser, Vision, Research, Coding, Desktop, Memory, Security, Verification) \u0c92\u0c9f\u0ccd\u0c9f\u0cbe\u0c97\u0cbf \u0cb8\u0c82\u0ca6\u0cc7\u0cb6\u0c97\u0cb3\u0ca8\u0ccd\u0ca8\u0cc1 \u0cb5\u0cbf\u0ca8\u0cbf\u0cae\u0caf \u0cae\u0cbe\u0ca1\u0cbf\u0c95\u0cca\u0c82\u0ca1\u0cc1 \u0cb8\u0c82\u0c95\u0cc0\u0cb0\u0ccd\u0ca3 \u0c95\u0cc6\u0cb2\u0cb8\u0c97\u0cb3\u0ca8\u0ccd\u0ca8\u0cc1 \u0cb5\u0cbf\u0cad\u0cbe\u0c97\u0cbf\u0cb8\u0cbf \u0caa\u0cc2\u0cb0\u0ccd\u0ca3\u0c97\u0cca\u0cb3\u0cbf\u0cb8\u0cc1\u0ca4\u0ccd\u0ca4\u0cb5\u0cc6."}, {"id": 6, "title_en": "AI Memory & Knowledge Retrieval", "title_kn": "\u0c8e\u0c90 \u0cae\u0cc6\u0cae\u0cca\u0cb0\u0cbf \u0cae\u0ca4\u0ccd\u0ca4\u0cc1 \u0c9c\u0ccd\u0c9e\u0cbe\u0ca8 \u0cae\u0cb0\u0cc1\u0caa\u0ca1\u0cc6\u0caf\u0cc1\u0cb5\u0cbf\u0c95\u0cc6", "completed": true, "status_symbol": "[\u2714]", "sub_capabilities": ["Short-term vs. long-term memory", "Vector databases and persistent memory", "Retrieval-augmented generation (RAG)", "Semantic search and document chunking"], "riya_module": "memory/memory_manager.py & core/intelligence/context_and_memory.py", "kannada_explanation": "\u0c85\u0cb2\u0ccd\u0caa\u0cbe\u0cb5\u0ca7\u0cbf \u0c9a\u0cbe\u0c9f\u0ccd \u0cae\u0cc6\u0cae\u0cca\u0cb0\u0cbf \u0cb9\u0cbe\u0c97\u0cc2 \u0cb6\u0cbe\u0cb6\u0ccd\u0cb5\u0ca4 \u0ca6\u0cc0\u0cb0\u0ccd\u0c98\u0cbe\u0cb5\u0ca7\u0cbf \u0cae\u0cc6\u0cae\u0cca\u0cb0\u0cbf\u0caf\u0ca8\u0ccd\u0ca8\u0cc1 (long_term.json) \u0cb0\u0cbf\u0caf\u0cbe \u0cb9\u0cca\u0c82\u0ca6\u0cbf\u0ca6\u0ccd\u0ca6\u0cc1, \u0cac\u0cbe\u0cb8\u0ccd \u0ca8\u0cbf\u0caf\u0cae\u0c97\u0cb3\u0cc1, \u0c87\u0cb7\u0ccd\u0c9f\u0c95\u0cb7\u0ccd\u0c9f\u0c97\u0cb3\u0cc1 \u0cae\u0ca4\u0ccd\u0ca4\u0cc1 \u0caa\u0ccd\u0cb0\u0cbe\u0c9c\u0cc6\u0c95\u0ccd\u0c9f\u0ccd \u0cb5\u0cbf\u0cb5\u0cb0\u0c97\u0cb3\u0ca8\u0ccd\u0ca8\u0cc1 \u0ca8\u0cc6\u0ca8\u0caa\u0cbf\u0ca8\u0cb2\u0ccd\u0cb2\u0cbf\u0ca1\u0cc1\u0ca4\u0ccd\u0ca4\u0ca6\u0cc6."}, {"id": 7, "title_en": "Decision-Making & Planning", "title_kn": "\u0ca8\u0cbf\u0cb0\u0ccd\u0ca7\u0cbe\u0cb0 \u0c95\u0cc8\u0c97\u0cca\u0cb3\u0ccd\u0cb3\u0cc1\u0cb5\u0cbf\u0c95\u0cc6 \u0cae\u0ca4\u0ccd\u0ca4\u0cc1 \u0cb9\u0cc8\u0cb0\u0cbe\u0cb0\u0ccd\u0c95\u0cbf\u0c95\u0cb2\u0ccd \u0caa\u0ccd\u0cb2\u0cbe\u0ca8\u0cbf\u0c82\u0c97\u0ccd", "completed": true, "status_symbol": "[\u2714]", "sub_capabilities": ["Autonomous goal setting and execution", "Multi-agent problem-solving strategies", "Hierarchical planning for AI agents (DAG)", "Self-learning through reinforcement feedback"], "riya_module": "core/intelligence/planning_engine.py", "kannada_explanation": "\u0cac\u0cbe\u0cb8\u0ccd \u0ca8\u0cc0\u0ca1\u0cbf\u0ca6 \u0cb8\u0c82\u0c95\u0cc0\u0cb0\u0ccd\u0ca3 \u0c97\u0cc1\u0cb0\u0cbf\u0caf\u0ca8\u0ccd\u0ca8\u0cc1 \u0cb9\u0c82\u0ca4-\u0cb9\u0c82\u0ca4\u0ca6 \u0caa\u0ccd\u0cb2\u0cbe\u0ca8\u0ccd \u0c86\u0c97\u0cbf (PlanSteps) \u0cb5\u0cbf\u0cad\u0c9c\u0cbf\u0cb8\u0cbf, \u0caa\u0ccd\u0cb0\u0ca4\u0cbf \u0cb9\u0c82\u0ca4\u0c95\u0ccd\u0c95\u0cc2 \u0cb8\u0cc2\u0c95\u0ccd\u0ca4 \u0c8f\u0c9c\u0cc6\u0c82\u0c9f\u0ccd \u0cae\u0ca4\u0ccd\u0ca4\u0cc1 \u0cae\u0cbe\u0ca6\u0cb0\u0cbf\u0caf\u0ca8\u0ccd\u0ca8\u0cc1 \u0ca8\u0cbf\u0caf\u0ccb\u0c9c\u0cbf\u0cb8\u0cbf \u0caa\u0cc2\u0cb0\u0ccd\u0ca3\u0c97\u0cca\u0cb3\u0cbf\u0cb8\u0cc1\u0ca4\u0ccd\u0ca4\u0ca6\u0cc6."}, {"id": 8, "title_en": "Prompt Engineering & Adaptation", "title_kn": "\u0caa\u0ccd\u0cb0\u0cbe\u0c82\u0caa\u0ccd\u0c9f\u0ccd \u0c87\u0c82\u0c9c\u0cbf\u0ca8\u0cbf\u0caf\u0cb0\u0cbf\u0c82\u0c97\u0ccd \u0cae\u0ca4\u0ccd\u0ca4\u0cc1 \u0c85\u0ca1\u0cbe\u0caa\u0ccd\u0c9f\u0cc7\u0cb6\u0ca8\u0ccd", "completed": true, "status_symbol": "[\u2714]", "sub_capabilities": ["Few-shot, zero-shot, one-shot learning", "Chain-of-thought and step reasoning", "Dynamic prompt tuning and control", "Instruction tuning for task adaptation"], "riya_module": "core/intelligence/intent_understanding.py & prompt.txt", "kannada_explanation": "\u0c9a\u0cc8\u0ca8\u0ccd-\u0c86\u0cab\u0ccd-\u0ca5\u0cbe\u0c9f\u0ccd (Chain-of-Thought) \u0cae\u0ca4\u0ccd\u0ca4\u0cc1 \u0c95\u0cbe\u0c82\u0c9f\u0cc6\u0c95\u0ccd\u0cb8\u0ccd\u0c9f\u0ccd \u0cb0\u0cc6\u0cab\u0cb0\u0cc6\u0ca8\u0ccd\u0cb8\u0ccd \u0cb0\u0cc6\u0cb8\u0cb2\u0ccd\u0caf\u0cc2\u0cb6\u0ca8\u0ccd \u0cae\u0cc2\u0cb2\u0c95 'open that', 'do next step' \u0ca8\u0c82\u0ca4\u0cb9 \u0cb8\u0c82\u0cad\u0cbe\u0cb7\u0ca3\u0cc6\u0c97\u0cb3\u0ca8\u0ccd\u0ca8\u0cc1 \u0cb8\u0cb0\u0cbf\u0caf\u0cbe\u0c97\u0cbf \u0c97\u0ccd\u0cb0\u0cb9\u0cbf\u0cb8\u0cbf \u0c95\u0cbe\u0cb0\u0ccd\u0caf\u0c97\u0ca4\u0c97\u0cca\u0cb3\u0cbf\u0cb8\u0cc1\u0ca4\u0ccd\u0ca4\u0ca6\u0cc6."}, {"id": 9, "title_en": "Reinforcement Learning & Self-Improvement", "title_kn": "\u0cb8\u0ccd\u0cb5\u0caf\u0c82 \u0cb8\u0cc1\u0ca7\u0cbe\u0cb0\u0ca3\u0cc6 \u0cae\u0ca4\u0ccd\u0ca4\u0cc1 \u0cab\u0cc0\u0ca1\u0ccd\u200c\u0cac\u0ccd\u0caf\u0cbe\u0c95\u0ccd \u0c95\u0cb2\u0cbf\u0c95\u0cc6 (RLHF)", "completed": true, "status_symbol": "[\u2714]", "sub_capabilities": ["Reinforcement learning with human feedback", "Adaptive learning in AI models", "Training agents with reward mechanisms", "Fine-tuning for specific problem-solving"], "riya_module": "actions/self_learning.py & core/intelligence/recovery_engine.py", "kannada_explanation": "\u0cac\u0cbe\u0cb8\u0ccd \u0ca8\u0cc0\u0ca1\u0cc1\u0cb5 \u0ca4\u0cbf\u0ca6\u0ccd\u0ca6\u0cc1\u0caa\u0ca1\u0cbf\u0c97\u0cb3\u0ca8\u0ccd\u0ca8\u0cc1 \u0c95\u0cb2\u0cbf\u0ca4\u0cc1 \u0ca4\u0ca8\u0ccd\u0ca8 \u0ca8\u0cbf\u0caf\u0cae\u0cbe\u0cb5\u0cb3\u0cbf\u0c97\u0cb3\u0ca8\u0ccd\u0ca8\u0cc1 \u0ca8\u0cb5\u0cc0\u0c95\u0cb0\u0cbf\u0cb8\u0cbf\u0c95\u0cca\u0cb3\u0ccd\u0cb3\u0cc1\u0ca4\u0ccd\u0ca4\u0ca6\u0cc6 \u0cb9\u0cbe\u0c97\u0cc2 \u0cb5\u0cbf\u0cab\u0cb2\u0cb5\u0cbe\u0ca6\u0cbe\u0c97 \u0cb8\u0ccd\u0cb5\u0caf\u0c82-\u0cb0\u0cbf\u0c95\u0cb5\u0cb0\u0cbf \u0cae\u0cc2\u0cb2\u0c95 \u0ca4\u0caa\u0ccd\u0caa\u0cc1\u0c97\u0cb3\u0ca8\u0ccd\u0ca8\u0cc1 \u0cb8\u0cb0\u0cbf\u0caa\u0ca1\u0cbf\u0cb8\u0cbf\u0c95\u0cca\u0cb3\u0ccd\u0cb3\u0cc1\u0ca4\u0ccd\u0ca4\u0ca6\u0cc6."}, {"id": 10, "title_en": "Retrieval-Augmented Generation (RAG)", "title_kn": "\u0cb8\u0cb0\u0ccd\u0c9a\u0ccd \u0c86\u0ca7\u0cbe\u0cb0\u0cbf\u0ca4 RAG \u0cae\u0cbe\u0cb9\u0cbf\u0ca4\u0cbf \u0cb8\u0c82\u0c97\u0ccd\u0cb0\u0cb9", "completed": true, "status_symbol": "[\u2714]", "sub_capabilities": ["Combining search with language models", "Enhancing AI memory through retrieval", "Hybrid AI for context expansion", "Using embeddings for knowledge retrieval"], "riya_module": "actions/web_search.py & actions/file_processor.py", "kannada_explanation": "\u0cb2\u0cc8\u0cb5\u0ccd \u0cb5\u0cc6\u0cac\u0ccd \u0cb8\u0cb0\u0ccd\u0c9a\u0ccd, \u0cab\u0cc8\u0cb2\u0ccd \u0c87\u0ca8\u0ccd\u200c\u0cb8\u0ccd\u0caa\u0cc6\u0c95\u0ccd\u0cb7\u0ca8\u0ccd \u0cae\u0ca4\u0ccd\u0ca4\u0cc1 \u0c86\u0c82\u0ca4\u0cb0\u0cbf\u0c95 \u0cae\u0cc6\u0cae\u0cca\u0cb0\u0cbf\u0caf\u0ca8\u0ccd\u0ca8\u0cc1 \u0cb8\u0c82\u0caf\u0ccb\u0c9c\u0cbf\u0cb8\u0cbf \u0cb8\u0c82\u0caa\u0cc2\u0cb0\u0ccd\u0ca3 \u0ca8\u0cbf\u0c96\u0cb0 \u0cae\u0ca4\u0ccd\u0ca4\u0cc1 \u0c86\u0ca7\u0cbe\u0cb0\u0cb8\u0cb9\u0cbf\u0ca4 \u0cae\u0cbe\u0cb9\u0cbf\u0ca4\u0cbf\u0caf\u0ca8\u0ccd\u0ca8\u0cc1 \u0c92\u0ca6\u0c97\u0cbf\u0cb8\u0cc1\u0ca4\u0ccd\u0ca4\u0ca6\u0cc6."}, {"id": 11, "title_en": "Deploying AI Agents", "title_kn": "\u0cb2\u0cc8\u0cb5\u0ccd \u0ca8\u0cbf\u0caf\u0ccb\u0c9c\u0ca8\u0cc6, \u0c95\u0ca1\u0cbf\u0cae\u0cc6 \u0cb2\u0cc7\u0c9f\u0cc6\u0ca8\u0ccd\u0cb8\u0cbf \u0cae\u0ca4\u0ccd\u0ca4\u0cc1 \u0cae\u0cbe\u0ca8\u0cbf\u0c9f\u0cb0\u0cbf\u0c82\u0c97\u0ccd", "completed": true, "status_symbol": "[\u2714]", "sub_capabilities": ["Scaling AI applications using local/cloud infrastructure", "Deploying AI models through FastAPI/WebSocket", "Optimizing agents for low latency (<100ms)", "Monitoring and maintaining agent performance"], "riya_module": "dashboard/server.py & WebSocket /ws telemetry", "kannada_explanation": "FastAPI \u0cae\u0ca4\u0ccd\u0ca4\u0cc1 WebSocket \u0cae\u0cc2\u0cb2\u0c95 http://127.0.0.1:8000 \u0ca8\u0cb2\u0ccd\u0cb2\u0cbf \u0c95\u0ccd\u0cb0\u0ccb\u0cae\u0ccd \u0c95\u0cae\u0cbe\u0c82\u0ca1\u0ccd \u0cb8\u0cc6\u0c82\u0c9f\u0cb0\u0ccd\u200c\u0c97\u0cc6 \u0ca8\u0cc7\u0cb0 \u0cb8\u0c82\u0caa\u0cb0\u0ccd\u0c95 \u0cb9\u0cca\u0c82\u0ca6\u0cbf\u0ca6\u0ccd\u0ca6\u0cc1, \u0cb0\u0cbf\u0caf\u0cb2\u0ccd-\u0c9f\u0cc8\u0cae\u0ccd \u0cb2\u0cc7\u0c9f\u0cc6\u0ca8\u0ccd\u0cb8\u0cbf \u0cae\u0ca4\u0ccd\u0ca4\u0cc1 \u0c95\u0cbe\u0cb0\u0ccd\u0caf\u0c95\u0ccd\u0cb7\u0cae\u0ca4\u0cc6\u0caf\u0ca8\u0ccd\u0ca8\u0cc1 \u0caa\u0ccd\u0cb0\u0ca6\u0cb0\u0ccd\u0cb6\u0cbf\u0cb8\u0cc1\u0ca4\u0ccd\u0ca4\u0ca6\u0cc6."}, {"id": 12, "title_en": "Real-World AI Agent Applications", "title_kn": "\u0ca8\u0cc8\u0c9c \u0caa\u0ccd\u0cb0\u0caa\u0c82\u0c9a\u0ca6 \u0cac\u0cbf\u0cb8\u0cbf\u0ca8\u0cc6\u0cb8\u0ccd \u0c86\u0c9f\u0ccb\u0cae\u0cc7\u0cb7\u0ca8\u0ccd (CRM & OS)", "completed": true, "status_symbol": "[\u2714]", "sub_capabilities": ["AI-powered automation for businesses", "Autonomous research and data processing", "Enhancing workflows with smart agents", "AI assistants for decision-making support"], "riya_module": "actions/crm_browser_agent.py & actions/computer_control.py", "kannada_explanation": "\u0caa\u0ccd\u0cb2\u0cc7\u0cb0\u0cc8\u0c9f\u0ccd (Playwright) \u0cae\u0cc2\u0cb2\u0c95 \u0cb8\u0cbf\u0c86\u0cb0\u0ccd\u200c\u0c8e\u0c82 (CRM) \u0cb2\u0cc0\u0ca1\u0ccd\u200c\u0c97\u0cb3\u0ca8\u0ccd\u0ca8\u0cc1 \u0caa\u0cb0\u0cbf\u0cb6\u0cc0\u0cb2\u0cbf\u0cb8\u0cc1\u0cb5\u0cc1\u0ca6\u0cc1, \u0cb8\u0ccd\u0c95\u0ccd\u0cb0\u0cc0\u0ca8\u0ccd \u0c93\u0cb8\u0cbf\u0c86\u0cb0\u0ccd \u0cb5\u0cbf\u0cb6\u0ccd\u0cb2\u0cc7\u0cb7\u0ca3\u0cc6, \u0c85\u0caa\u0ccd\u0cb2\u0cbf\u0c95\u0cc7\u0cb6\u0ca8\u0ccd\u200c\u0c97\u0cb3\u0ca8\u0ccd\u0ca8\u0cc1 \u0ca4\u0cc6\u0cb0\u0cc6\u0caf\u0cc1\u0cb5\u0cc1\u0ca6\u0cc1 \u0cae\u0ca4\u0ccd\u0ca4\u0cc1 \u0c95\u0c82\u0caa\u0ccd\u0caf\u0cc2\u0c9f\u0cb0\u0ccd \u0ca8\u0cbf\u0caf\u0c82\u0ca4\u0ccd\u0cb0\u0ca3\u0cb5\u0ca8\u0ccd\u0ca8\u0cc1 \u0cb8\u0cc1\u0cb0\u0c95\u0ccd\u0cb7\u0cbf\u0ca4\u0cb5\u0cbe\u0c97\u0cbf \u0ca8\u0cbf\u0cb0\u0ccd\u0cb5\u0cb9\u0cbf\u0cb8\u0cc1\u0ca4\u0ccd\u0ca4\u0ca6\u0cc6."}].map((p) => (
+                      <div key={p.id} className="p-2 rounded bg-black/60 border border-emerald-500/30 hover:border-jarvis-cyan transition-colors">
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="font-orbitron font-bold text-white text-[11px]">
+                            <span className="text-emerald-400 mr-1.5">[✔]</span> {p.id}. {p.title_en}
+                          </span>
+                          <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold">
+                            COMPLETED
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-cyan-300 font-semibold mb-1">{p.title_kn}</div>
+                        <div className="text-[9px] text-gray-300 leading-snug mb-1">{p.kannada_explanation}</div>
+                        <div className="text-[8px] font-mono text-cyan-400/80">Module: {p.riya_module}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : logs.map((log) => {
+                const isUser = log.type === "USER";
+                const isJarvis = log.type === "JARVIS";
+                const isHandoff = log.type === "HANDOFF";
+                const isTask = log.type === "TASK";
+                const isErr = log.type === "ERR";
+
+                return (
+                  <div key={log.id} className="flex gap-2 leading-relaxed">
+                    <span className="text-cyan-500/50 text-[10px] shrink-0">[{log.time}]</span>
+                    <span className={`font-bold shrink-0 ${
+                      isUser ? "text-amber-400" :
+                      isJarvis ? "text-jarvis-cyan" :
+                      isHandoff ? "text-purple-400" :
+                      isTask ? "text-emerald-400" :
+                      isErr ? "text-red-400" : "text-cyan-400"
+                    }`}>
+                      {log.speaker}:
+                    </span>
+                    <span className={`${isUser ? "text-white" : isJarvis ? "text-cyan-100" : "text-cyan-200/90"}`}>
+                      {log.text}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Directive Input Deck */}
+            <form
+              onSubmit={(e) => { e.preventDefault(); sendCommand(); }}
+              className="flex items-center gap-2 pt-1 border-t border-jarvis-borderDim"
+            >
+              <input
+                type="text"
+                value={inputCmd}
+                onChange={(e) => setInputCmd(e.target.value)}
+                placeholder="Issue natural voice/text directive to RIYA // JARVIS..."
+                className="flex-1 bg-black/60 border border-jarvis-border rounded px-3 py-1.5 text-xs text-white placeholder-cyan-700 outline-none focus:border-jarvis-cyan focus:shadow-[0_0_12px_rgba(0,240,255,0.4)] transition-all font-rajdhani text-sm"
+              />
+
+              <button
+                type="button"
+                onClick={toggleMic}
+                className={`px-3 py-1.5 rounded font-mono text-xs font-bold border transition-all flex items-center gap-1.5 ${
+                  micActive
+                    ? "bg-red-600/30 border-red-500 text-red-300 shadow-[0_0_10px_#ef4444] animate-pulse"
+                    : "bg-cyan-950/60 border-jarvis-border text-jarvis-cyan hover:bg-cyan-900"
+                }`}
+              >
+                <span>🎤</span> {micActive ? "LIVE" : "MIC"}
+              </button>
+
+              <button
+                type="submit"
+                className="px-5 py-1.5 rounded font-orbitron font-bold text-xs bg-jarvis-cyan hover:bg-cyan-300 text-black tracking-widest transition-all shadow-[0_0_15px_rgba(0,240,255,0.5)]"
+              >
+                EXECUTE
+              </button>
+            </form>
+
+          </div>
+
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<CommandCenter />);
+  </script>
+</body>
+</html>

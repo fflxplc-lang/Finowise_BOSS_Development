@@ -1,0 +1,34 @@
+Riya project patch notes (2026-10-30)
+
+Changed files:
+- actions/background_music.py
+  * Checks yt-dlp installation exit status and verifies import after installation.
+  * Captures player stdout/stderr to Desktop/Riya_Media/music_player.log.
+  * Waits longer before accepting a player process as started.
+  * Checks download return status before using a cached file.
+  * Removes the unreliable headless-browser-as-audio-player success fallback.
+  * Note: a running player process still cannot prove that sound is audible; test on the target Windows audio device.
+
+- actions/youtube_video.py
+  * Summarize action uses the supplied URL instead of always opening a URL dialog.
+  * Transcript retrieval supports both old and current youtube-transcript-api interfaces.
+  * Fixes the invalid import from a nonexistent config.py helper module by using sys.platform checks.
+  * Treats failures to initialize optional pyautogui as a disabled optional capability rather than crashing module import.
+  * URL parameter description now covers summarize and get_info.
+
+- actions/youtube_analysis.py
+  * Transcript retrieval supports both old and current youtube-transcript-api interfaces and handles dict/object transcript entries.
+
+- plugins/smart_notifications.py
+  * Keeps notification history between tool calls in the current process.
+  * Announces supplied notification details using the UI request_say speech bridge.
+  * Adds announce/list/status actions and avoids claiming that system-wide Windows notifications are automatically monitored.
+
+Validation performed in the patch environment:
+- All 84 project Python files passed py_compile syntax checks.
+- Notification speech callback smoke test passed with a dummy UI callback.
+- YouTube module import and supplied-URL summary-handler smoke test passed with transcript/LLM calls mocked.
+
+Not verified here:
+- Actual Windows audio output, YouTube/network transcript retrieval, Gemini calls, and Windows toast monitoring.
+- This plugin does not yet intercept all Windows notifications automatically. That needs a separate Windows-specific listener/integration and permission/capability checks.

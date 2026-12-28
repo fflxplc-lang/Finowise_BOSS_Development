@@ -1,0 +1,14 @@
+RIYA MEDIA PLAYBACK MODES
+
+- Songs, music, playlists, party songs, audio songs, and video songs are routed to the online background music player. The player is intended to stream without downloading files and continue through matching tracks until Stop music. A new play request stops the prior Riya-managed stream before starting the replacement.
+- Movies, shows, episodes, cartoons, anime, documentaries, trailers, and other watchable video requests are routed to YouTube in the managed browser's existing tab using browser_control go_to. Navigating that tab replaces the previous video in that tab.
+- Ambiguous requests default to foreground video. Say “play [song title] song” for background audio or “watch [title]” / “play [title] movie” for foreground viewing.
+- If the managed browser controller is unavailable, the action reports that it could not reuse the existing tab rather than intentionally opening a new tab as a fallback.
+- Online streaming and audible output must still be validated on the user's Windows device. This patch does not prove that physical speakers emit audio.
+
+
+V4 playback fixes (needs Windows verification):
+- Foreground video action attempts the YouTube player Play control after navigating the existing managed tab.
+- It attempts only YouTube's visible Skip Ad button when present; it does not bypass non-skippable ads.
+- Tool description separates foreground videos from songs/music to reduce duplicate tool calls.
+- If Play cannot be activated, the response no longer claims confirmed playback.

@@ -1,0 +1,36 @@
+Test_ID,Workflow,Environment,Agent_Or_Tool,Data_Source,Actual_Result,Status
+E2E-01,Search authorized BOSS client,Live dual-server BOSS->RIYA,ExecutionAgent / boss_crm_search,BOSS /api/internal/ria/clients,HTTP 200 status=LIVE (filler-word cleanup applied),PASS
+E2E-02,Retrieve client profile (masked PII),Live dual-server BOSS->RIYA,ExecutionAgent / boss_crm_search,BOSS /api/internal/ria/clients,PAN masked ******234F; Bob client hidden,PASS
+E2E-03,Retrieve portfolio holdings,Live dual-server BOSS->RIYA,ExecutionAgent / boss_portfolio,BOSS /api/internal/ria/portfolio,HTTP 200 status=LIVE; total_current=96420 (ria_engine offline),PASS
+E2E-04,Analyze asset allocation,Live dual-server BOSS->RIYA,ExecutionAgent / boss_portfolio,BOSS /api/internal/ria/portfolio,Structured allocation_by_class returned directly,PASS
+E2E-05,Retrieve portfolio performance,Live bridge harness,boss_portfolio,BOSS platformHoldings,invested/current/unrealized_gain returned; live prod XIRR awaits prod DB,PARTIAL
+E2E-06,Retrieve financial planning info,Live dual-server BOSS->RIYA,ExecutionAgent / boss_financial_plan,BOSS clientGoals,HTTP 200 status=LIVE (independent of ria_engine),PASS
+E2E-07,SOP answer with source reference,Live dual-server BOSS->RIYA,ExecutionAgent / boss_sop_search,sop-registry.json (108 SOPs),HTTP 200 status=LIVE; docNo & PDF URLs returned,PASS
+E2E-08,Retrieve business report,Live dual-server BOSS->RIYA,ExecutionAgent / boss_reports,BOSS reviewReports/book-aum,HTTP 200 status=LIVE,PASS
+E2E-09,Retrieve SDC/LMS info,Live dual-server BOSS->RIYA,ExecutionAgent / boss_sdc_lookup,BOSS sdcCourses/lmsVideos,HTTP 200 status=LIVE,PASS
+E2E-10,Independent analysis without RIA,Live dual-server BOSS->RIYA,ExecutionAgent / boss_*,BOSS direct APIs (ria_engine=503),All 7 domains returned HTTP 200 status=LIVE w/ ria_engine down,PASS
+E2E-11,NIFTY 50 quote,indian-market-mcp live stdio,indian_market_mcp,NSE + Yahoo,"NSE 25447.2, Yahoo 25443.4 clean JSON",PASS
+E2E-12,India VIX quote,indian-market-mcp live stdio,indian_market_mcp,NSE + Yahoo,"NSE 13.29, Yahoo 13.2975 clean JSON",PASS
+E2E-13,Mutual fund NAV,indian-market-mcp live stdio,indian_market_mcp,AMFI NAVAll.txt,122639 Parag Parikh NAV 96.4192 (2026-12-21),PASS
+E2E-14,Equity quote,indian-market-mcp live stdio,indian_market_mcp,NSE + Yahoo,"TCS NSE 2502.6, Yahoo 2502.0 clean JSON",PASS
+E2E-15,Combine BOSS portfolio + market MCP,Pending Gemini quota + prod DB,Multi-agent,BOSS + IM MCP,Phase 4 live Gemini 50-tool call hit transient 503 UNAVAILABLE (retried cleanly) and exceeded 55s timeout; single-turn Gemini LIVE verified (400ms),BLOCKED
+E2E-16,Execute existing RIYA skill,Standalone pytest,skill-creator,skills/native/skill-creator,15/15 PASS; BOSS chat UI click pending,PARTIAL
+E2E-17,Execute existing RIYA plugin,Standalone PluginRegistry,smart_notifications,plugins/smart_notifications.py,Live status/announce/list passed; BOSS UI pending,PARTIAL
+E2E-18,Discover & execute MCP tool,Live stdio + proxy,indian_market_mcp + playwright,51 tools discovered,18 verified PASS (15 IM + 3 PW),PASS
+E2E-19,Web research task,Live dual-server (DDG fallback),ResearchAgent / web_search,DDG (Gemini quota hit),Live DDG call succeeded; live BOSS UI pending,PARTIAL
+E2E-20,Capture & display real browser screenshot,Live Playwright Chromium,playwright_mcp,https://example.com,"Real 45,662-byte valid PNG captured; BOSS UI display pending",PARTIAL
+E2E-21,Multi-agent retrieval,Live dual-server,Orchestrator,21 agents exposed via proxy,Full live LLM multi-agent turn blocked by Gemini quota,BLOCKED
+E2E-22,Continue previous conversation,Standalone + proxy,chat_sessions/messages,security.db (iso),test_dashboard_chat_history PASS; live browser reload pending,PARTIAL
+E2E-23,Retrieve stored user preference,Live BOSS HMAC bridge API,ContextAndMemoryEngine,security.db (iso),"Alice=Kannada, Bob=0 leak",PASS
+E2E-24,Create & retrieve existing goal,Live dual-server BOSS proxy,Goals API,security.db (iso),POST+GET /api/ria/v1/goals HTTP 200 (1 goal),PASS
+E2E-25,Learning & procedural memory,Isolated temp DB,ContextAndMemoryEngine,security.db (iso),11/11 PASS (0 cross-user leak),PARTIAL
+E2E-26,Background music playback,Web/Desktop boundary,play_background_music,Device Agent / desktop,0 paired devices; server ffplay blocked,BLOCKED
+E2E-27,Video playback,Web/Desktop boundary,youtube_video,Device Agent / desktop,0 paired devices; server playback blocked,BLOCKED
+E2E-28,Harmless paired Device Agent action,Mock WS + code fix,DeviceAgentManager,user_devices=0,0 paired devices; 15 fake ACKs fixed to NOT_SUPPORTED,BLOCKED
+E2E-29,Display & enforce approval request,Bridge + unit tests,ApprovalCenter / boss_create_task,security_approvals + BOSS tasks,Refused w/o approval; created TSK-RIYA-* when approved,PARTIAL
+E2E-30,Background task progress & completion,Live dual-server,TaskProgressManager,security.db tasks,Unit tests pass; live UI streaming pending,BLOCKED
+E2E-31,Portfolio + market MCP combined,Pending Gemini quota + prod DB,Multi-tool,BOSS + IM MCP,Phase 4 live Gemini 50-tool call hit transient 503 UNAVAILABLE (retried cleanly) and exceeded 55s timeout; single-turn Gemini LIVE verified (400ms),BLOCKED
+E2E-32,SOP + business question combined,Pending Gemini quota + prod DB,Multi-tool,BOSS SOP + CRM,Phase 4 live Gemini 50-tool call hit transient 503 UNAVAILABLE (retried cleanly) and exceeded 55s timeout; single-turn Gemini LIVE verified (400ms),BLOCKED
+E2E-33,CRM + portfolio + plan combined,Pending Gemini quota + prod DB,Multi-tool,BOSS CRM/PF/Plan,Phase 4 live Gemini 50-tool call hit transient 503 UNAVAILABLE (retried cleanly) and exceeded 55s timeout; single-turn Gemini LIVE verified (400ms),BLOCKED
+E2E-34,Multiple RIYA tools in one workflow,Pending Gemini quota,Orchestrator,Multi-tool,Phase 4 live Gemini 50-tool call hit transient 503 UNAVAILABLE (retried cleanly) and exceeded 55s timeout; single-turn Gemini LIVE verified (400ms),BLOCKED
+E2E-35,Evidence-based answer when RIA unavailable,Live dual-server,ExecutionAgent,BOSS direct APIs (ria_engine=503),7/7 domains returned HTTP 200 LIVE w/ ria_engine offline,PASS
