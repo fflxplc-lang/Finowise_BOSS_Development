@@ -66326,7 +66326,7 @@ const CONNECTOR_CATALOG = [
      stored against them. */
   {id:'bossai', kind:'selfhosted', name:'RIA AI (your own model)', channel:'AI Insights',
    desc:'A model the firm runs, or an enterprise endpoint it contracts for, behind an OpenAI-compatible API. The only connector through which BOSS data never reaches a shared service.',
-   selfNote:'Ollama, vLLM, LM Studio and every enterprise gateway worth the name speak the OpenAI chat format, so one setting covers them all: the base URL (usually ending <b>/v1</b>) and the model it serves. A key is needed only if your own server asks for one. Because the endpoint is yours, nothing sent through it leaves your infrastructure \u2014 which is why this connector is privacy-verified by what it is, and the public APIs below are not.'},
+   selfNote:'Ollama, vLLM, LM Studio and every enterprise gateway worth the name speak the OpenAI chat format, so one setting covers them all: the base URL (usually ending <b>/v1</b>) and the model it serves. A key is needed only if your own server asks for one. Test Connection looks up the real IP address behind the URL: a private or local address (your server, your office network) is verified by itself; a public one \u2014 a tunnel such as trycloudflare.com, or a hosted endpoint \u2014 carries client data over the internet, and BOSS sends it nothing until an administrator ticks the privacy box below.'},
   {id:'claude', kind:'https', name:'Claude (Anthropic)', channel:'AI Insights',
    desc:'An Anthropic API key, for the AI Insights panel on a review. The key is held by the server and never reaches the browser.',
    extra:[{k:'model', label:'Model', help:'The model identifier from your Anthropic account’s documentation. Left blank, the panel asks for one before it runs anything.'}],
@@ -66562,7 +66562,7 @@ function connectorForm(def, c){
   }else if(def.kind==='selfhosted'){
     fields = `<div class="small-note" style="margin:0 0 10px">${def.selfNote||''}</div>`
       + connField(id,'baseUrl','Endpoint (base URL)', v.baseUrl, {placeholder:'http://10.0.0.21:11434/v1',
-          help:'Where your model server listens. Plain http is accepted here and only here \u2014 the traffic never leaves your own network.'})
+          help:'Where your model server listens. Plain http is allowed only for a private or local address; a public address must be https. A tunnel URL (trycloudflare.com) changes when the tunnel restarts \u2014 paste the new one and test again.'})
       + connField(id,'model','Model', v.model, {placeholder:'the model your server serves',
           help:'Test Connection lists what the server actually serves, so a name that is nearly right is caught here rather than at the first question.'})
       + connField(id,'apiKey','Key, if your server wants one', '', {type:'password',
@@ -67622,7 +67622,7 @@ function aiDrawPanel(){
           ? `<span class="badge ${conn.reach==='private'?'ok':'warn'}">${conn.id==='riya-option-c-plus'
               ? 'RIYA Option C+ connected — primary AI gateway online'
               : conn.reach==='private'
-              ? 'Your own model — nothing leaves your infrastructure'
+              ? 'Your own model, on a private address'
               : 'A public API, privacy verified by an administrator'}</span>`
           : `<span class="badge danger">Not available</span>`}
       </div>
@@ -78353,16 +78353,16 @@ const CONNECTOR_GUIDES = {
          {l:'Endpoint (base URL)', v:'http://10.0.0.21:11434/v1', mono:1},
          {l:'Model', v:'the model your server serves', hl:1},
          {l:'Key, if your server wants one', v:'(usually blank)'}]}),
-       cap:'Plain http is accepted here and only here: the traffic never leaves your network.'},
+       cap:'Plain http only for a private or local address. A public address (a tunnel, a hosted endpoint) needs an administrator\u2019s privacy tick before BOSS sends it anything.'},
       {t:'Save, then test',
        d:'The test asks your server what it serves. A model name that does not match what came back is caught here, with the real list printed, rather than at the first question somebody asks the assistant.',
        art:()=>artResult({name:'RIA AI (your own model)', ok:true,
-         message:'Connected. Your own model server answered and serves 1 model(s). Nothing from BOSS leaves your infrastructure through this connector.'}),
+         message:'Model server answered and serves 1 model(s). Resolved only to private IP(s): 10.0.0.21.'}),
        cap:'This is the only connector whose pass includes that last sentence.'},
     ],
     confirm: {
-      text:'Connected, and the channel enabled. Then open the assistant from the ✨ in the top bar: the strip at the top of the panel should read “Your own model — nothing leaves your infrastructure”. That strip is read from the server, not from this screen, so it is the honest answer to “where is our data going?”. Ask it something small and watch your own server’s log: the request appears there and nowhere else.',
-      success:'Connected · “Your own model server answered… Nothing from BOSS leaves your infrastructure through this connector.”',
+      text:'Connected, and the channel enabled. Then open the assistant from the ✨ in the top bar: the strip at the top of the panel should read “Your own model, on a private address”. That strip is read from the server, not from this screen, so it is the honest answer to “where is our data going?”. Ask it something small and watch your own server’s log: the request appears there and nowhere else.',
+      success:'Connected · “Model server answered… Resolved only to private IP(s)…”',
     },
     errors: [
       {e:'Could not reach the model server — ECONNREFUSED', why:'Nothing is listening on that address, or the BOSS server cannot route to it.', fix:'Check the model server is running and that the BOSS server, not your laptop, can reach it.'},

@@ -4497,10 +4497,12 @@ app.post('/api/connections/:id/test', checkApiKey, async (req, res) => {
         return finish({ ok: false, message: 'The server answered, but it does not serve \u201c' + config.model
           + '\u201d. It serves: ' + list.slice(0, 8).join(', ') + '.' });
       const privNote = check.classification === 'private_verified'
-        ? 'Resolved exclusively to private/loopback IP(s): ' + check.addresses.join(', ') + '.'
-        : 'NOTE: Endpoint resolved to PUBLIC IP(s) (' + check.addresses.join(', ') + ') — administrator privacy attestation is required before BOSS sends business data.';
+        ? 'Resolved only to private IP(s): ' + check.addresses.join(', ') + '. Verified: client data stays on your network.'
+        : config.privacyVerified === true
+          ? 'This address is public (' + check.addresses.join(', ') + '); an administrator has ticked the privacy box, so BOSS uses it.'
+          : 'This address is public (' + check.addresses.join(', ') + '), so client data would travel over the internet. BOSS sends it nothing until an administrator ticks the privacy box below.';
       logConnectorAudit('test_ok', id, adminUser, `cls=${check.classification} models=${list.length}`);
-      return finish({ ok: true, message: 'Connected. Model server answered'
+      return finish({ ok: true, message: 'Model server answered'
         + (list.length ? ' and serves ' + list.length + ' model(s)' : '')
         + '. ' + privNote });
     });
