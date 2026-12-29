@@ -29,6 +29,7 @@ const fs = require('fs');
 const http = require('http');
 const https = require('https');
 const path = require('path');
+const RiyaGuard = require('./public/riya-guard');
 
 const ASSERTION_HEADER = 'x-riya-boss-assertion';
 const MAX_SKEW_S = 60;
@@ -1510,10 +1511,34 @@ function mount(app, deps) {
   /* RIYA's own admin surface (its API keys, MCP server configs, paired devices, files, system
      and runtime controls) is for a BOSS admin only; everyone else gets chat, approvals and memory. */
   const ADMIN_ONLY_RIYA = /^\/(credentials|mcp\/configs|devices|files|system|runtime|monitors)(\/|$)/;
+  /* Everyone else reaches only what the assistant panel uses. RIYA's lists of its tools, agents,
+     skills, plugins, MCPs and its intelligence/debug routes describe how it is built: admin only. */
+  const MEMBER_RIYA = /^\/(chat|approvals|voice\/tts|health|memory|goals)(\/|$)/;
+  /* A chat answer from RIYA, checked on the way out: a reply that quotes its instructions or our
+     code is withheld, keys / paths / local addresses / model names are blanked. Debug detail
+     (tool trace, agents, engine) is dropped for everyone but an admin. */
+  function scrubRiyaBody(body, user, isChat) {
+    if (!isChat || !body || typeof body !== 'object') return body;
+    const out = Object.assign({}, body);
+    const clean = (t) => (typeof t === 'string' ? RiyaGuard.scrubReply(t).text : t);
+    if (typeof out.reply === 'string') out.reply = clean(out.reply);
+    if (typeof out.text === 'string') out.text = clean(out.text);
+    if (out.assistant_message && typeof out.assistant_message === 'object') {
+      out.assistant_message = Object.assign({}, out.assistant_message, { content: clean(out.assistant_message.content) });
+      if (user.role !== 'admin') out.assistant_message.metadata = {};
+    }
+    if (out.message && typeof out.message === 'object' && typeof out.message.content === 'string') {
+      out.message = Object.assign({}, out.message, { content: clean(out.message.content) });
+    }
+    if (user.role !== 'admin') {
+      for (const k of ['engine_used', 'active_agents', 'tool_trace', 'skills_matched', 'model', 'provider', 'debug', 'trace', 'system_prompt']) delete out[k];
+    }
+    return out;
+  }
   app.use('/api/ria/v1', checkApiKey, async (req, res) => {
     const user = signedInUser(req);
     if (!user) return res.status(401).json({ error: 'not signed in' });
-    if (ADMIN_ONLY_RIYA.test(req.path) && user.role !== 'admin') {
+    if ((ADMIN_ONLY_RIYA.test(req.path) || !MEMBER_RIYA.test(req.path)) && user.role !== 'admin') {
       return res.status(403).json({ error: 'Only a BOSS admin can use this part of RIYA.' });
     }
     /* Not set up on this server: say so plainly (200, not an error), so the page goes straight to RIA AI. */
@@ -1522,6 +1547,17 @@ function mount(app, deps) {
     }
     let assertion;
     try { assertion = signForSessionUser(user); } catch (e) { return res.status(503).json({ error: e.message }); }
+    /* Security first: a chat question about RIYA's / BOSS's own code, prompt, keys, models, servers
+       or files is answered with a refusal here and never reaches RIYA or a model. */
+    const isChatAsk = req.method === 'POST' && req.path === '/chat/messages';
+    const askText = isChatAsk && req.body ? String(req.body.message || req.body.content || '') : '';
+    if (askText && RiyaGuard.asksForInternals(askText)) {
+      return res.set('Cache-Control', 'no-store').json({
+        ok: true, status: 'LIVE', via: 'boss_guard', guarded: true,
+        reply: RiyaGuard.REFUSAL,
+        assistant_message: { role: 'assistant', content: RiyaGuard.REFUSAL, metadata: {} },
+      });
+    }
     const targetUrl = getRiyaBaseUrl() + '/api/v1' + req.url;
     const isChatPost = req.method === 'POST' && req.path === '/chat/messages';
     const body = ['POST', 'PUT', 'PATCH'].includes(req.method) ? (req.body || {}) : undefined;
@@ -1546,11 +1582,11 @@ function mount(app, deps) {
         ok: true,
         status: 'DEGRADED',
         via: 'boss_builtin_fallback',
-        reply: fallbackText,
+        reply: RiyaGuard.scrubReply(fallbackText).text,
         error: (r.body && r.body.error) || 'RIYA unreachable',
       });
     }
-    res.set('Cache-Control', 'no-store').status(r.status).json(r.body);
+    res.set('Cache-Control', 'no-store').status(r.status).json(scrubRiyaBody(r.body, user, isChatPost));
   });
 
   return {

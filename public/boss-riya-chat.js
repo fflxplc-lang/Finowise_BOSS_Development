@@ -113,6 +113,8 @@
   function formatRiyaReply(d) {
     if (!d) return 'RIYA did not return a response.';
     var text = String(d.reply || (d.assistant_message && d.assistant_message.content) || (d.message && d.message.content) || d.text || '');
+    /* checked again in the page: the server already did, this is the second lock */
+    if (root && root.RiyaGuard) text = root.RiyaGuard.scrubReply(text).text;
     var metaObj = (d.assistant_message && d.assistant_message.metadata) || {};
     var meta = [];
     // Hide Engine / Agents / Tools / Verify technical debug footer from normal chat bubbles.

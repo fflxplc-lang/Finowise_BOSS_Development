@@ -71,6 +71,9 @@
        merged profile; "Maurya ka DOB batao" lists distinct people by full
        name; the Varanasi DOB list has the investor once. Synthetic values
        in the shape of the live case. */
+/* The stand-in model tags its answer with a short form of its model id: BOSS blanks model names
+   in a chat answer (public/riya-guard.js), and the tag still says which model answered. */
+const MOCK_ANSWER = (which) => 'MOCK MODEL ANSWER from model ' + String(which).replace(/^gemini-/, 'g');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -105,7 +108,7 @@ const mock = http.createServer((req, res) => {
       res.statusCode = Number(m);
       return res.end(JSON.stringify({ error: { code: Number(m), message: m === '503' ? OVERLOAD : 'Resource has been exhausted (e.g. check quota).', status: m === '503' ? 'UNAVAILABLE' : 'RESOURCE_EXHAUSTED' } }));
     }
-    const text = m === 'empty' ? '' : 'MOCK MODEL ANSWER from ' + which;
+    const text = m === 'empty' ? '' : MOCK_ANSWER(which);
     if (gm) return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] }));
     res.end(JSON.stringify({ content: [{ type: 'text', text }] }));
   });
@@ -300,7 +303,7 @@ const timed = async (fn) => { const t0 = Date.now(); const r = await fn(); retur
       const n = seen.length;
       const a = await admin.post('/api/ai/chat', kycAsk());
       const calls = seen.slice(n);
-      if (a.status !== 200 || a.json.text !== 'MOCK MODEL ANSWER from gemini-2.5-flash' || calls.join() !== 'gemini-2.5-pro,gemini-2.5-flash' || a.json.fallback)
+      if (a.status !== 200 || a.json.text !== MOCK_ANSWER('gemini-2.5-flash') || calls.join() !== 'gemini-2.5-pro,gemini-2.5-flash' || a.json.fallback)
         throw new Error(JSON.stringify({ text: a.json && a.json.text, calls }));
       return 'calls: ' + calls.join(' → ') + '; gemini-2.5-flash answered';
     });
@@ -310,7 +313,7 @@ const timed = async (fn) => { const t0 = Date.now(); const r = await fn(); retur
       const n = seen.length;
       const a = await admin.post('/api/ai/chat', kycAsk());
       const calls = seen.slice(n);
-      if (a.status !== 200 || a.json.text !== 'MOCK MODEL ANSWER from gemini-1.5-flash' || calls.join() !== GEMINI.join() || a.json.fallback)
+      if (a.status !== 200 || a.json.text !== MOCK_ANSWER('gemini-1.5-flash') || calls.join() !== GEMINI.join() || a.json.fallback)
         throw new Error(JSON.stringify({ text: a.json && a.json.text, calls }));
       return 'calls: ' + calls.join(' → ');
     });
@@ -318,7 +321,7 @@ const timed = async (fn) => { const t0 = Date.now(); const r = await fn(); retur
     await step('a healthy provider’s answer passes through untouched', async () => {
       gemini('ok');
       const a = await admin.post('/api/ai/chat', kycAsk());
-      if (a.status !== 200 || a.json.text !== 'MOCK MODEL ANSWER from gemini-2.5-pro' || a.json.fallback) throw new Error(a.text.slice(0, 160));
+      if (a.status !== 200 || a.json.text !== MOCK_ANSWER('gemini-2.5-pro') || a.json.fallback) throw new Error(a.text.slice(0, 160));
       return 'model answer, no fallback';
     });
 
@@ -383,7 +386,7 @@ const timed = async (fn) => { const t0 = Date.now(); const r = await fn(); retur
       const n = bodies.length;
       const a = await admin.post('/api/ai/chat', chatAsk('give me suggestion of buckket strategy'));
       const sent = bodies.slice(n).join('');
-      if (a.json.text !== 'MOCK MODEL ANSWER from gemini-2.5-pro' || !/FINOWISE HOUSE VIEW/.test(sent) || !/Mirae Asset Arbitrage/.test(sent)) throw new Error(a.text.slice(0, 200));
+      if (a.json.text !== MOCK_ANSWER('gemini-2.5-pro') || !/FINOWISE HOUSE VIEW/.test(sent) || !/Mirae Asset Arbitrage/.test(sent)) throw new Error(a.text.slice(0, 200));
       const k = await admin.post('/api/ai/chat', kycAsk());
       const plain = bodies.slice(-1)[0];
       if (/FINOWISE HOUSE VIEW/.test(plain)) throw new Error('the house view was sent with a KYC question');
@@ -534,7 +537,7 @@ const timed = async (fn) => { const t0 = Date.now(); const r = await fn(); retur
         const r = await ask('how many kycs are pending');
         /* The question as sent (the user turn), not the system prompt, whose rules mention <sops> by name. */
         const asked = bodies.slice(n).map((b) => { try { return (JSON.parse(b).contents || []).map((c) => (c.parts || []).map((x) => x.text).join('')).join('\n'); } catch (e) { return ''; } }).join('\n');
-        if (r.text !== 'MOCK MODEL ANSWER from gemini-2.5-pro' || bodies.length - n !== 1 || !/countSummary/.test(asked) || !/KYC Status is not Validated/.test(asked) || /<sops>/.test(asked))
+        if (r.text !== MOCK_ANSWER('gemini-2.5-pro') || bodies.length - n !== 1 || !/countSummary/.test(asked) || !/KYC Status is not Validated/.test(asked) || /<sops>/.test(asked))
           throw new Error(JSON.stringify({ text: r.text, calls: bodies.length - n, sops: /<sops>/.test(asked), count: /countSummary/.test(asked) }));
         gemini('503');
         return 'one call, with <data> holding the count; no <sops>';

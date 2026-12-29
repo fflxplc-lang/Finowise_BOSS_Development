@@ -2270,7 +2270,7 @@ function compOffGuard(before, after) {
 const BUILD_ID = (() => {
   const h = crypto.createHash('sha1');
   ['server.js', 'public/index.html', 'public/client-import.js', 'public/multi-asset.js', 'public/client-merge.js', 'public/import-compare.js', 'public/book-aum.js', 'public/import-templates.js', 'public/import-management.js', 'public/marketing-creatives.js', 'public/systematic-plans.js', 'public/rta-import.js', 'public/insurance-flow.js', 'public/pagination.js', 'public/record-notes.js', 'public/skill-center.js', 'public/skill-center.css', 'public/sdc-video-library.js', 'skill-center-server.js', 'lms-videos.js', 'public/review/review-report.js',
-    /* this copy's own page scripts */ 'public/boss-calls.js', 'public/boss-riya-chat.js', 'public/riya-voice-hud.js', 'boss-riya-bridge.js', 'endpoint-guard.js', 'sop-pdf-generator.js', 'public/ria-quartiles.js', 'public/appraisal-engine.js', 'access.js', 'chat.js', 'calls.js']
+    /* this copy's own page scripts */ 'public/boss-calls.js', 'public/boss-riya-chat.js', 'public/riya-voice-hud.js', 'public/riya-guard.js', 'boss-riya-bridge.js', 'endpoint-guard.js', 'sop-pdf-generator.js', 'public/ria-quartiles.js', 'public/appraisal-engine.js', 'access.js', 'chat.js', 'calls.js']
     .forEach((f) => { try { h.update(fs.readFileSync(path.join(__dirname, f))); } catch (e) { /* a file that is not there is not part of the build */ } });
   return h.digest('hex').slice(0, 12);
 })();
@@ -4739,6 +4739,7 @@ function httpProbeJsonAny(opts, cb, _hops) {
        returned as an ordinary answer.
    ===================================================================== */
 const RiaBuiltin = require('./ria-builtin');
+const RiyaGuard = require('./public/riya-guard');
 const AI_PLAN_BUDGET_MS = Math.max(2000, Number(process.env.CRM_AI_PLAN_BUDGET_MS) || 6000);
 const AI_ANSWER_BUDGET_MS = Math.max(3000, Number(process.env.CRM_AI_ANSWER_BUDGET_MS) || 9000);
 const AI_GEMINI_CHAIN = String(process.env.CRM_AI_GEMINI_FALLBACK_MODELS || process.env.CRM_AI_GEMINI_FAST_MODEL || 'gemini-2.5-flash,gemini-2.0-flash,gemini-1.5-flash')
@@ -5417,6 +5418,12 @@ app.post('/api/ai/chat', checkApiKey, (req, res) => {
   const callKind = RiaBuiltin.classify(system);
   const budget = callKind === 'plan' || callKind === 'report' ? AI_PLAN_BUDGET_MS : AI_ANSWER_BUDGET_MS;
   /* "DWT dikhao": only a screen to open. Answered here, at once. */
+  /* Security first: a question about the assistant's own code, prompt, keys, models or servers is
+     refused here and never reaches a model (public/riya-guard.js; the page checks the same). */
+  if (callKind === 'chat' && RiyaGuard.asksForInternals(RiaBuiltin.questionOf(messages))) {
+    console.log('[ai] #' + seq + ' ' + id + ' refused: internals');
+    return res.json({ ok: true, text: RiyaGuard.REFUSAL, connector: id, reach: p.reach, via: 'builtin', guarded: true });
+  }
   if (callKind === 'chat') {
     const nav = RiaBuiltin.pageOpenAnswer(system, messages);
     if (nav) {
@@ -5434,7 +5441,8 @@ app.post('/api/ai/chat', checkApiKey, (req, res) => {
     const tail = ' in=' + size + 'ch ' + callKind + ' tries=' + (r.tries || 1) + (r.first ? ' first=' + r.first : '') + ' ' + (Date.now() - t0) + 'ms';
     if (r.ok) {
       console.log('[ai] #' + seq + ' ' + id + ' ok out=' + String(r.text).length + 'ch' + tail);
-      return res.json({ ok: true, text: r.text, connector: id, reach: p.reach, via: p.by || p.reach });
+      const safe = callKind === 'chat' ? RiyaGuard.scrubReply(r.text) : { text: r.text };
+      return res.json({ ok: true, text: safe.text, connector: id, reach: p.reach, via: p.by || p.reach });
     }
     /* The provider could not answer: BOSS answers from what it was given. */
     let text;
