@@ -273,7 +273,7 @@ function mount(app, deps) {
     store, access, findUserById, signedInUser, checkApiKey,
     riaEngineCall, RiaBuiltin, sdcServer, baseDir,
     writeHistory, publishChange, readStoreArr, writeStoreArr,
-    bookAum, getServerPort,
+    bookAum, attendanceGuard, attendanceRulesGuard, bizNow, hrConfigNow, getServerPort,
   } = deps;
 
   const getArr = readStoreArr || ((k) => {
@@ -604,6 +604,7 @@ function mount(app, deps) {
         pdf_source: x.pdfAvailable ? 'official_uploaded' : 'generated_from_registry',
         approval_status: approvalStatus,
         pdf_url: x.pdfAvailable ? '/api/sops/pdf/' + encodeURIComponent(x.s.pdfFile) : genUrl,
+        download_url: (x.pdfAvailable ? '/api/sops/pdf/' + encodeURIComponent(x.s.pdfFile) : genUrl) + '?download=1',
         generated_pdf_url: genUrl,
         pdf_note: x.pdfAvailable
           ? 'Official uploaded PDF'
@@ -1137,6 +1138,343 @@ function mount(app, deps) {
       warnings: plan.warnings,
       approval_id: approvalId,
       updated_at: nowIso,
+    });
+  });
+
+  // ── HR Attendance (Option B — real BOSS attendanceGuard + attendanceRulesGuard) ──
+  /* attendance is kept per team member (the page writes userId = the member's id) */
+  function _attUserIdOf(user) {
+    return String(user.member_id || '');
+  }
+  function _attTodayDate() {
+    if (typeof bizNow === 'function') {
+      try { return bizNow().date; } catch (e) {}
+    }
+    return new Date().toISOString().slice(0, 10);
+  }
+  function _attSummary(rec, date, attUid) {
+    const sessions = rec && Array.isArray(rec.sessions) ? rec.sessions.filter(Boolean) : [];
+    const open = sessions.find(s => s && s.in && !s.out) || null;
+    const last = sessions.length ? sessions[sessions.length - 1] : null;
+    return {
+      user_id: attUid,
+      date,
+      punched_in: sessions.length > 0,
+      currently_in: Boolean(open),
+      session_count: sessions.length,
+      last_in: last ? (last.in || null) : null,
+      last_out: last ? (last.out || null) : null,
+      sessions: sessions.map(s => ({
+        in: s.in || null,
+        out: s.out || null,
+        source: s.inLoc && s.inLoc.why ? s.inLoc.why : (s.inLoc && s.inLoc.ok ? 'gps' : 'not_captured'),
+      })),
+      attendance_url: '/?view=hr_att',
+      location_note: 'Browser GPS is not captured via RIYA chat; punch records state this honestly.',
+    };
+  }
+
+  app.get('/api/internal/ria/attendance/status', (req, res) => {
+    const user = resolveInternalUser(req, res); if (!user) return;
+    const attUid = _attUserIdOf(user);
+    const date = _attTodayDate();
+    const all = getArr('hrAttendance');
+    const rec = all.find(r => r && String(r.userId) === attUid && String(r.date) === date) || null;
+    res.set('Cache-Control', 'no-store').json({
+      ok: true,
+      attendance: _attSummary(rec, date, attUid),
+      note: 'Scheduled unattended auto-punch is intentionally NOT supported — employees must explicitly confirm each punch-in/out (daily 9:00 AM / 6:00 PM reminders can be used instead).',
+    });
+  });
+
+  app.post('/api/internal/ria/actions/attendance-punch', (req, res) => {
+    const user = resolveInternalUser(req, res); if (!user) return;
+    const approvalId = String(req.headers['x-riya-approval-id'] || (req.body && req.body.approval_id) || '').trim();
+    if (!approvalId) {
+      return res.status(403).json({ error: 'Explicit approval receipt (X-RIYA-Approval-Id) is required for attendance punch.' });
+    }
+    if (!_attUserIdOf(user)) {
+      return res.status(403).json({ error: 'This sign-in is not linked to a team member, and attendance is kept per team member.' });
+    }
+    /* where the firm requires a location for a punch, a chat cannot give one: punch on the HR page */
+    try {
+      const cfg = typeof hrConfigNow === 'function' ? hrConfigNow() : null;
+      if (cfg && cfg.location && cfg.location.required) {
+        return res.status(409).json({ error: 'Your firm requires your location for a punch, which a chat cannot give. Punch in on the HR > Attendance page.', attendance_url: '/?view=hr_att' });
+      }
+    } catch (e) { /* no HR config: the guards below still apply */ }
+    const action = String((req.body && req.body.action) || '').trim().toLowerCase();
+    if (action !== 'punch_in' && action !== 'punch_out') {
+      return res.status(400).json({ error: "action must be 'punch_in' or 'punch_out'." });
+    }
+
+    const attUid = _attUserIdOf(user);
+    const date = _attTodayDate();
+    const nowIso = new Date().toISOString();
+    const beforeList = getArr('hrAttendance');
+    const beforeStr = JSON.stringify(beforeList);
+    const nextList = beforeList.map(r => (r ? JSON.parse(JSON.stringify(r)) : r));
+    let rec = nextList.find(r => r && String(r.userId) === attUid && String(r.date) === date);
+    const beforeRec = rec ? JSON.parse(JSON.stringify(rec)) : null;
+    const locStamp = {
+      ok: false,
+      status: 'unavailable',
+      why: 'Recorded via RIYA chat (explicit user approval ' + approvalId + '; browser GPS not captured)',
+    };
+
+    if (action === 'punch_in') {
+      if (!rec) {
+        rec = { id: 'HRA-' + Date.now().toString(36).toUpperCase(), userId: attUid, date, sessions: [], createdAt: nowIso, createdBy: attUid };
+        nextList.push(rec);
+      }
+      rec.sessions = (Array.isArray(rec.sessions) ? rec.sessions : []).concat([{
+        in: nowIso, out: null, inBy: attUid, inLoc: locStamp,
+      }]);
+      rec.updatedAt = nowIso;
+    } else {
+      if (!rec || !Array.isArray(rec.sessions) || !rec.sessions.some(s => s && s.in)) {
+        return res.status(400).json({ error: 'You have not punched in today — punch in first before punching out.' });
+      }
+      const open = rec.sessions.find(s => s && s.in && !s.out) || rec.sessions.filter(s => s && s.in).slice(-1)[0];
+      if (!open) return res.status(400).json({ error: 'No attendance session found to punch out.' });
+      if (open.out) {
+        open.outHistory = (Array.isArray(open.outHistory) ? open.outHistory : []).concat([{
+          out: open.out, outBy: open.outBy, outLoc: open.outLoc,
+        }]);
+      }
+      open.out = nowIso;
+      open.outBy = attUid;
+      open.outLoc = locStamp;
+      rec.updatedAt = nowIso;
+    }
+
+    const afterStr = JSON.stringify(nextList);
+    if (typeof attendanceGuard === 'function') {
+      const g1 = attendanceGuard(beforeStr, afterStr);   /* null, or the reason as a string */
+      if (g1) {
+        return res.set('Cache-Control', 'no-store').status(400).json({ error: typeof g1 === 'string' ? g1 : ((g1.problems || []).join(' ') || 'Refused by the attendance rules.') });
+      }
+    }
+    if (typeof attendanceRulesGuard === 'function') {
+      const g2 = attendanceRulesGuard(beforeStr, afterStr);
+      if (g2) {
+        return res.set('Cache-Control', 'no-store').status(400).json({ error: String(g2) });
+      }
+    }
+
+    if (writeStoreArr) writeStoreArr('hrAttendance', nextList);
+    else store.hrAttendance = afterStr;
+    if (writeHistory) {
+      try {
+        writeHistory('hrAttendance', [{ op: beforeRec ? 'update' : 'insert', id: rec.id, before: beforeRec, after: rec }], user);
+      } catch (e) {}
+    }
+    if (publishChange) {
+      try { publishChange('hrAttendance', action === 'punch_in' ? 'riya_punch_in' : 'riya_punch_out'); } catch (e) {}
+    }
+    return res.set('Cache-Control', 'no-store').status(200).json({
+      ok: true,
+      action,
+      record_id: rec.id,
+      at: nowIso,
+      attendance: _attSummary(rec, date, attUid),
+    });
+  });
+
+  // ── Feature #1: Client Meeting Prep Briefing Card (read-only, strictly scoped) ──
+  app.get('/api/internal/ria/client-briefing', (req, res) => {
+    const user = resolveInternalUser(req, res); if (!user) return;
+    const cid = String(req.query.client_id || '').trim();
+    const q = String(req.query.q || '').trim().toLowerCase();
+    if (!cid && !q) {
+      return res.status(400).json({ error: 'Provide client_id or q (client name) for meeting briefing.' });
+    }
+    const scoped = scopedLiveClients(user);
+    const client = cid
+      ? scoped.find(c => String(c.id) === cid)
+      : scoped.find(c => String(c.cmsName || c.name || '').toLowerCase().includes(q) || String(c.id || '').toLowerCase() === q);
+    if (!client) {
+      return res.status(404).json({ error: 'Client not found or outside your authorized scope.' });
+    }
+    const targetId = String(client.id);
+    const holdings = getArr('platformHoldings').filter(h => h && !h.deletedAt);
+    const aumMap = _clientAumMap(holdings);
+    const clientHoldings = holdings.filter(h => String(h.clientId || '') === targetId);
+    const topHoldings = clientHoldings
+      .slice()
+      .sort((a, b) => num(b.currentValue || b.value || b.aum) - num(a.currentValue || a.value || a.aum))
+      .slice(0, 5)
+      .map(h => ({
+        scheme: h.schemeName || h.scheme || h.category || 'Holding',
+        category: h.category || '',
+        invested: Math.round(num(h.investedValue || h.invested)),
+        current_value: Math.round(num(h.currentValue || h.value || h.aum)),
+        xirr: h.xirr != null ? String(h.xirr) : null,
+      }));
+    const totalAum = Math.round(aumMap.get(targetId) || 0);
+    const totalSip = Math.round(num(client.sipAmount || client.liveSip || client.monthlySip));
+
+    // Family group (scoped only!)
+    const headId = client.familyMappingType === 'Family Head' ? targetId : String(client.familyHeadLookup || '').trim();
+    const familyRows = headId
+      ? scoped.filter(c => String(c.id) === headId || String(c.familyHeadLookup || '') === headId)
+      : [client];
+    const familyAum = Math.round(familyRows.reduce((s, c) => s + (aumMap.get(String(c.id)) || 0), 0));
+
+    // Tasks for this client
+    const tasks = getArr('tasks').filter(t => t && !t.deletedAt && String(t.clientId || '') === targetId);
+    const pendingTasks = tasks.filter(t => !/done|complete|closed|cancel/i.test(String(t.status || ''))).map(t => ({
+      id: t.id, title: t.title || t.taskType || 'Task', status: t.status || 'Open', due_date: t.dueDate || '',
+      task_url: '/?view=dst&id=' + encodeURIComponent(String(t.id)),
+    }));
+
+    // Detect real compliance / onboarding gaps (zero hallucination!)
+    const gaps = [];
+    const kycLow = String(client.kycStatus || '').toLowerCase();
+    if (!kycLow || /hold|reject|pend|not/i.test(kycLow)) gaps.push('KYC: ' + (client.kycStatus || 'Not recorded'));
+    const mandLow = String(client.mandateStatus || '').toLowerCase();
+    if (!mandLow || /reject|pend|fail|not/i.test(mandLow)) gaps.push('Mandate: ' + (client.mandateStatus || 'Not recorded'));
+    if (client.familyMappingType === 'Individual' || (!client.familyHeadLookup && client.familyMappingType !== 'Family Head')) {
+      gaps.push('Family mapping: Independent (unlinked)');
+    }
+    if (!totalAum) gaps.push('No active holdings recorded yet');
+
+    return res.set('Cache-Control', 'no-store').json({
+      ok: true,
+      briefing: {
+        client_id: targetId,
+        name: client.cmsName || client.name || targetId,
+        stage: client.cmsStage || client.stage || '',
+        kyc_status: client.kycStatus || '',
+        mandate_status: client.mandateStatus || '',
+        mandate_date: client.mandateDate || '',
+        risk_profile: client.riskProfile || '',
+        onboarding_date: client.dateOfOnboarding || client.onboardingDate || '',
+        live_aum: totalAum,
+        live_sip: totalSip,
+        holdings_count: clientHoldings.length,
+        top_holdings: topHoldings,
+        family: {
+          head_id: headId || '',
+          member_count: familyRows.length,
+          combined_aum: familyAum,
+          members: familyRows.map(m => ({ id: m.id, name: m.cmsName || m.name || m.id, role: m.familyMappingType || 'Individual', relationship: m.familyRelationship || '' })),
+        },
+        pending_tasks: pendingTasks,
+        gaps,
+        links: {
+          profile_url: '/?view=cms&id=' + encodeURIComponent(targetId),
+          aum_url: '/?view=cms&id=' + encodeURIComponent(targetId) + '&drill=aum',
+          sip_url: '/?view=cms&id=' + encodeURIComponent(targetId) + '&drill=sip',
+          review_url: '/?view=cms&id=' + encodeURIComponent(targetId) + '&drill=review',
+        },
+      },
+      source: 'BOSS CRM live records (read-only meeting prep briefing)',
+    });
+  });
+
+  // ── Feature #2: Daily Morning RM Digest (read-only, strictly scoped) ──
+  app.get('/api/internal/ria/morning-digest', (req, res) => {
+    const user = resolveInternalUser(req, res); if (!user) return;
+    const today = _attTodayDate();
+    const scoped = scopedLiveClients(user);
+    const scopedIds = new Set(scoped.map(c => String(c.id)));
+    const clientNameMap = new Map(scoped.map(c => [String(c.id), c.cmsName || c.name || String(c.id)]));
+
+    const tasks = getArr('tasks').filter(t => t && !t.deletedAt && (!t.clientId || scopedIds.has(String(t.clientId))));
+    const openTasks = tasks.filter(t => !/done|complete|closed|cancel/i.test(String(t.status || '')));
+    const overdueTasks = openTasks.filter(t => t.dueDate && String(t.dueDate).slice(0, 10) < today);
+    const dueTodayTasks = openTasks.filter(t => t.dueDate && String(t.dueDate).slice(0, 10) === today);
+
+    const meetings = getArr('meetings').filter(m => m && !m.deletedAt && String(m.date || m.start || '').slice(0, 10) === today);
+    const mandateWatch = scoped.filter(c => /pend|reject|init|fail|await/i.test(String(c.mandateStatus || ''))).map(c => ({
+      client_id: c.id, name: c.cmsName || c.name || c.id, mandate_status: c.mandateStatus,
+      profile_url: '/?view=cms&id=' + encodeURIComponent(String(c.id)),
+    }));
+    const kycWatch = scoped.filter(c => /hold|reject|pend|not/i.test(String(c.kycStatus || ''))).map(c => ({
+      client_id: c.id, name: c.cmsName || c.name || c.id, kyc_status: c.kycStatus,
+      profile_url: '/?view=cms&id=' + encodeURIComponent(String(c.id)),
+    }));
+
+    const attUid = _attUserIdOf(user);
+    const attRec = getArr('hrAttendance').find(r => r && String(r.userId) === attUid && String(r.date) === today) || null;
+    const fmtTask = t => ({
+      id: t.id, title: t.title || t.taskType || 'Task', due_date: t.dueDate || '',
+      client_name: t.clientId ? (clientNameMap.get(String(t.clientId)) || t.clientId) : '',
+      task_url: '/?view=dst&id=' + encodeURIComponent(String(t.id)),
+    });
+
+    return res.set('Cache-Control', 'no-store').json({
+      ok: true,
+      date: today,
+      digest: {
+        accessible_clients: scoped.length,
+        attendance: _attSummary(attRec, today, attUid),
+        meetings_today_count: meetings.length,
+        meetings_today: meetings.slice(0, 10).map(m => ({ id: m.id, title: m.title || m.subject || 'Meeting', time: m.time || m.start || '' })),
+        overdue_tasks_count: overdueTasks.length,
+        overdue_tasks: overdueTasks.slice(0, 10).map(fmtTask),
+        due_today_tasks_count: dueTodayTasks.length,
+        due_today_tasks: dueTodayTasks.slice(0, 10).map(fmtTask),
+        mandate_watchlist_count: mandateWatch.length,
+        mandate_watchlist: mandateWatch.slice(0, 10),
+        kyc_watchlist_count: kycWatch.length,
+        kyc_watchlist: kycWatch.slice(0, 10),
+      },
+      source: 'BOSS CRM live records (read-only morning RM digest)',
+    });
+  });
+
+  // ── Feature #3: Dashboard LIVE AUM & LIVE SIP Book Summary (exact BookAum parity, strictly scoped) ──
+  const BookAumBridge = require(path.join(__dirname, 'public', 'book-aum.js'));
+  function _groupBookRows(rows, keyOf, valOf) {
+    const by = {};
+    for (const r of rows) {
+      const k = String(keyOf(r) || '').trim() || '—';
+      by[k] = (by[k] || 0) + (Number(valOf(r)) || 0);
+    }
+    return Object.keys(by)
+      .map(label => ({ label, value: Math.round(by[label]) }))
+      .filter(x => x.value > 0)
+      .sort((a, b) => b.value - a.value);
+  }
+  function _bookCuts(rows, valOf) {
+    return {
+      product: _groupBookRows(rows, r => r.product, valOf),
+      asset: _groupBookRows(rows, r => r.asset, valOf),
+      platform: _groupBookRows(rows, r => r.platform, valOf),
+      branch: _groupBookRows(rows, r => r.branch, valOf),
+      rm: _groupBookRows(rows, r => r.rm, valOf),
+      source: _groupBookRows(rows, r => r.source, valOf),
+    };
+  }
+  app.get('/api/internal/ria/book-summary', (req, res) => {
+    const user = resolveInternalUser(req, res); if (!user) return;
+    const scoped = scopedLiveClients(user);
+    const scopedIds = new Set(scoped.map(c => String(c.id)));
+    const holdings = getArr('platformHoldings').filter(h => h && !h.deletedAt && scopedIds.has(String(h.clientId)));
+    const sips = getArr('platformSips').filter(s => s && !s.deletedAt && scopedIds.has(String(s.clientId)));
+    const txns = BookAumBridge.eligibleTxns(getArr('transactions')).filter(t => t && scopedIds.has(String(t.clientId)));
+    const input = { clients: scoped, holdings, sips, txns };
+    const book = BookAumBridge.bookRows(input);
+    const sum = BookAumBridge.aumSummary(book, input);
+    const aumRows = book.filter(r => r.aum > 0);
+    const sipRows = book.filter(r => r.sip > 0);
+    const liveSipTotal = Math.round(sipRows.reduce((acc, r) => acc + (Number(r.sip) || 0), 0));
+    const clientsWithSip = new Set(sipRows.map(r => String(r.clientId || r.id || ''))).size;
+    return res.set('Cache-Control', 'no-store').json({
+      ok: true,
+      scope_role: user.role,
+      clients_in_scope: scoped.length,
+      live_aum_total: Math.round(sum.total || 0),
+      live_sip_total: liveSipTotal,
+      clients_with_aum: sum.clientsWithAum || 0,
+      clients_with_sip: clientsWithSip,
+      platform_as_on: sum.platformAsOn || null,
+      aum_by: _bookCuts(aumRows, r => r.aum),
+      sip_by: _bookCuts(sipRows, r => r.sip),
+      links: { dashboard_url: '/?view=dashboard' },
+      source: 'BOSS Dashboard Live AUM & Live SIP (book-aum.js exact parity, role-scoped)',
     });
   });
 

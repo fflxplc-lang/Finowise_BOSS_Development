@@ -84,6 +84,7 @@
       method: 'POST',
       headers: headers(),
       credentials: 'same-origin',
+      signal: opts.signal || undefined,
       body: JSON.stringify(body),
     }).then(function (r) {
       return r.json().catch(function () { return { ok: false, status: 'ERROR', error: 'Invalid JSON from RIYA proxy' }; })

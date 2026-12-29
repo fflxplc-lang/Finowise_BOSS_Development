@@ -12,7 +12,7 @@ from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from dashboard.integration.session_adapter import get_integration_adapter
 from security.admin_auth import get_admin_auth_service
@@ -1025,3 +1025,129 @@ async def v1_websocket(websocket: WebSocket, token: str = ""):
         pass
     finally:
         adapter.event_bus.remove_client(websocket)
+
+
+class VoiceTtsRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=600)
+    lang: str = Field(default="en-IN", max_length=20)
+    voice: str = Field(default="kore", max_length=40)
+
+
+_EDGE_VOICE_PRESETS = {
+    "neerja_expr": "en-IN-NeerjaExpressiveNeural",
+    "neerja": "en-IN-NeerjaNeural",
+    "ava": "en-US-AvaNeural",
+    "emma": "en-US-EmmaNeural",
+    "aria": "en-US-AriaNeural",
+    "swara": "hi-IN-SwaraNeural",
+    "sapna": "kn-IN-SapnaNeural",
+}
+
+_TTS_VOICE_MAP = {
+    "en-in": "en-IN-NeerjaExpressiveNeural",
+    "hi-in": "hi-IN-SwaraNeural",
+    "kn-in": "kn-IN-SapnaNeural",
+    "en-us": "en-US-AvaNeural",
+}
+
+
+def _synth_gemini_kore_wav(text: str) -> bytes:
+    import base64
+    from core import gemini as cg
+    from google import genai
+
+    key = cg.api_key()
+    if not key:
+        raise RuntimeError("Gemini API key not configured")
+    client = genai.Client(api_key=key, http_options={"api_version": "v1beta"})
+    interaction = client.interactions.create(
+        model="gemini-3.8-flash-tts",
+        input=[{
+            "type": "user_input",
+            "content": [{
+                "type": "text",
+                "text": text,
+                "annotations": [{"type": "speech_metadata", "style": "warm, calm, clear, and helpful"}],
+            }],
+        }],
+        response_format={"type": "audio"},
+        generation_config={"speech_config": [{"voice": "Kore"}]},
+    )
+    out = getattr(interaction, "output_audio", None)
+    data = getattr(out, "data", None) if out is not None else None
+    if not data:
+        raise RuntimeError("Empty audio returned by Gemini TTS")
+    return base64.b64decode(data)
+
+
+@router.post("/voice/tts")
+async def synthesize_voice_tts(
+    body: VoiceTtsRequest,
+    _session: Dict[str, Any] = Depends(require_v1_permission("read", check_csrf=True)),
+):
+    """Synthesize neural speech for Voice Mode HUD (Kore via Gemini TTS default + expressive Edge-TTS fallback)."""
+    import base64
+    import re as _re
+
+    raw = str(body.text or "").strip()
+    clean = _re.sub(r"```[\s\S]*?```", " ", raw)
+    clean = _re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", clean)
+    clean = _re.sub(r"https?://\S+", " ", clean)
+    clean = _re.sub(r"[*_#`>|~•]+", " ", clean)
+    clean = _re.sub(r"\s+", " ", clean).strip()[:500]
+    if not clean:
+        raise HTTPException(status_code=400, detail="No speakable text provided")
+
+    req_voice = str(body.voice or "kore").strip().lower()
+    fallback_from = None
+
+    if req_voice == "kore":
+        try:
+            wav_bytes = await asyncio.to_thread(_synth_gemini_kore_wav, clean)
+            if wav_bytes:
+                return {
+                    "ok": True,
+                    "voice": "Kore (Gemini)",
+                    "engine": "gemini-3.8-flash-tts",
+                    "mime": "audio/wav",
+                    "bytes": len(wav_bytes),
+                    "audio_base64": base64.b64encode(wav_bytes).decode("ascii"),
+                }
+        except Exception as exc:
+            fallback_from = f"kore ({str(exc)[:100]})"
+
+    lang_key = str(body.lang or "en-IN").strip().lower()
+    # Smart script auto-detection so Hindi / Kannada spoken replies always get a matching neural voice
+    has_deva = any("\u0900" <= ch <= "\u097f" for ch in clean)
+    has_kn = any("\u0c80" <= ch <= "\u0cff" for ch in clean)
+    edge_voice = (
+        ("kn-IN-SapnaNeural" if has_kn else None)
+        or ("hi-IN-SwaraNeural" if has_deva else None)
+        or _EDGE_VOICE_PRESETS.get(req_voice)
+        or _TTS_VOICE_MAP.get(lang_key)
+        or _TTS_VOICE_MAP.get(lang_key.split("-")[0] + "-in")
+        or "en-IN-NeerjaExpressiveNeural"
+    )
+    try:
+        import edge_tts
+        buf = bytearray()
+        comm = edge_tts.Communicate(clean, edge_voice)
+        async for chunk in comm.stream():
+            if chunk.get("type") == "audio":
+                buf.extend(chunk["data"])
+        if not buf:
+            raise RuntimeError("Empty audio buffer returned by edge-tts")
+        resp: Dict[str, Any] = {
+            "ok": True,
+            "voice": edge_voice,
+            "engine": "edge-tts",
+            "mime": "audio/mpeg",
+            "bytes": len(buf),
+            "audio_base64": base64.b64encode(bytes(buf)).decode("ascii"),
+        }
+        if fallback_from:
+            resp["fallback_from"] = fallback_from
+        return resp
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"TTS synthesis unavailable: {exc}")
+

@@ -17,6 +17,7 @@
 <script src="/multi-asset.js"></script>
 <script src="/boss-calls.js" defer></script>
 <script src="/boss-riya-chat.js" defer></script>
+<script src="/riya-voice-hud.js" defer></script>
 <!-- The Live AUM book, as RIA AI's total AUM reads it (the server require()s the same file). -->
 <script src="/book-aum.js"></script>
 <!-- Merge Clients: duplicate detection, the merge, and the names a merged
@@ -3811,7 +3812,7 @@ html.dark #aiTurns .ria-tile:hover{border-color:var(--teal,#5EC2DE)!important;bo
 .ria-badge.amber{background:#FEF3C7;color:#D97706}.ria-badge.blue{background:#E0E7FF;color:#4338CA}.ria-badge.emerald{background:#D1FAE5;color:#059669}
 .ria-badge.violet{background:#EDE9FE;color:#7C3AED}.ria-badge.teal{background:#CCFBF1;color:#0F766E}.ria-badge.rose{background:#FFE4E6;color:#E11D48}.ria-badge.sky{background:#E0F2FE;color:#0284C7}.ria-badge.indigo{background:#E0E7FF;color:#3730A3}
 .ria-mode-switch{display:inline-flex;align-items:center;gap:4px;background:rgba(15,23,42,.06);border:1px solid var(--line,#e2e8f0);border-radius:999px;padding:3px;margin:8px 14px 4px;align-self:flex-start}
-.ria-mode-tab{appearance:none;border:0;background:transparent;color:var(--muted,#475569);font-size:12px;font-weight:700;padding:6px 14px;border-radius:999px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;transition:all .18s ease}
+.ria-mode-tab{appearance:none;border:0;background:transparent;color:var(--muted,#475569);font-size:12px;font-weight:700;padding:6px 10px;border-radius:999px;cursor:pointer;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;transition:all .18s ease}
 .ria-mode-tab:hover{color:var(--navy,#164B5E)}
 .ria-mode-tab.active{background:var(--navy,#164B5E);color:#fff;box-shadow:0 2px 8px rgba(22,75,94,.24)}
 .ria-mode-note{font-size:11px;color:var(--muted,#64748b);margin:0 14px 6px}
@@ -66648,19 +66649,22 @@ function toggleConnector(id){
    ===================================================================== */
 const AI_PANEL_KEY = '_aiPanel';
 const AI_CONNECTOR_IDS = ['bossai','claude','gemini'];
-const ai = {open:false, busy:false, turns:[], chatTurns:[], taskTurns:[], workspaceMode:(function(){ /* the person's own choice; with none, the classic desk until RIYA answers (aiRefreshStatus) */ try { const m = localStorage.getItem('boss_riya_workspace_mode'); return m==='chat'?'chat':'task'; } catch(e){ return 'task'; } })(), chatFlow:null, taskFlow:null, context:null, draft:'', selection:null, activeClient:null, upload:null, subject:null,
+const ai = {open:false, busy:false, turns:[], chatTurns:[], taskTurns:[], workspaceMode:(function(){ /* the person's own choice; with none, the classic desk until RIYA answers (aiRefreshStatus) */ try { const m = localStorage.getItem('boss_riya_workspace_mode'); return m==='chat'?'chat':(m==='voice'?'voice':'task'); } catch(e){ return 'task'; } })(), chatFlow:null, taskFlow:null, context:null, draft:'', selection:null, activeClient:null, upload:null, subject:null,
             status:null, statusAt:0, report:null, error:null};
 function aiSwitchMode(next){
-  const target = next === 'task' ? 'task' : 'chat';
+  const target = next === 'task' ? 'task' : (next === 'voice' ? 'voice' : 'chat');
   if(ai.busy) return;
   if(ai.workspaceMode === 'task'){ ai.taskTurns = ai.turns; ai.taskFlow = ai.flow || null; }
+  else if(ai.workspaceMode === 'voice'){ ai.voiceTurns = ai.turns; ai.voiceFlow = ai.flow || null; }
   else { ai.chatTurns = ai.turns; ai.chatFlow = ai.flow || null; }
   ai.workspaceMode = target;
   if(target === 'task'){ ai.turns = ai.taskTurns || []; ai.flow = ai.taskFlow || null; }
+  else if(target === 'voice'){ ai.turns = ai.voiceTurns || []; ai.flow = ai.voiceFlow || null; }
   else { ai.turns = ai.chatTurns || []; ai.flow = ai.chatFlow || null; }
   ai.error = null; ai.scrollAnchor = null;
   try { localStorage.setItem('boss_riya_workspace_mode', target); } catch(e){}
-  if(window.bossRiyaChat && typeof window.bossRiyaChat.setMode === 'function') window.bossRiyaChat.setMode(target);
+  if(window.bossRiyaChat && typeof window.bossRiyaChat.setMode === 'function') window.bossRiyaChat.setMode(target === 'voice' ? 'chat' : target);
+  if(window.riyaVoiceHud && target !== 'voice' && typeof window.riyaVoiceHud.detach === 'function') window.riyaVoiceHud.detach();
   aiDrawPanel();
 }
 function aiHandoffToChat(prompt){
@@ -67187,7 +67191,7 @@ function aiTogglePanel(){
   aiDrawPanel();
   if(ai.open) setTimeout(()=>{ const el = document.getElementById('aiInput'); if(el) el.focus(); }, 30);
 }
-function aiCloseP(){ if(window._riaRec) try{ window._riaRec.stop(); }catch(e){} ai.open = false; aiDrawPanel(); }
+function aiCloseP(){ if(window._riaRec) try{ window._riaRec.stop(); }catch(e){} if(window.riyaVoiceHud && typeof window.riyaVoiceHud.detach === 'function') window.riyaVoiceHud.detach(); ai.open = false; aiDrawPanel(); }
 function riaVoiceEnabled(){
   try { return localStorage.getItem('boss_riya_voice_notify') === '1'; } catch(e){ return false; }
 }
@@ -67355,6 +67359,49 @@ function riaInitDeskAlerts(){
   if(!window._riyaPendingTimer){
     window._riyaPendingTimer = setInterval(()=>{ try { riaDeskPendingSweep(); } catch(e){} }, 600000);
   }
+  // Daily 9:00 AM Punch-In & 6:00 PM Punch-Out REMINDERS (never silent auto-punch!)
+  setTimeout(()=>{ try { riaCheckPunchReminders(); } catch(e){} }, 4000);
+  if(!window._riyaPunchRemTimer){
+    window._riyaPunchRemTimer = setInterval(()=>{ try { riaCheckPunchReminders(); } catch(e){} }, 60000);
+  }
+}
+function riaCheckPunchReminders(){
+  try {
+    if(localStorage.getItem('boss_riya_punch_reminders') === '0') return;
+    const u = typeof me === 'function' ? me() : null;
+    if(!u || !u.id) return;
+    const now = new Date();
+    const hh = now.getHours();
+    const today = typeof hrToday === 'function' ? hrToday() : now.toISOString().slice(0, 10);
+    const rec = typeof hrAttendanceOf === 'function' ? hrAttendanceOf(u.id, today) : null;
+    const sessions = (rec && Array.isArray(rec.sessions)) ? rec.sessions.filter(Boolean) : [];
+    const punchedIn = sessions.length > 0;
+    const stillIn = sessions.some(s => s && s.in && !s.out);
+    const goAtt = ()=>{ try { if(typeof go === 'function') go('hr_att'); } catch(e){} };
+
+    if(hh === 9 && !punchedIn){
+      const k = 'boss_riya_rem_in_' + today;
+      if(localStorage.getItem(k) !== '1'){
+        localStorage.setItem(k, '1');
+        riaDeskNotify('⏰ Punch In Reminder (9:00 AM)', 'Boss, 9:00 AM ho gaya — apna Punch In confirm karein!', {
+          tag: 'riya-punch-in-' + today,
+          spoken: 'Boss, subah 9 baj gaye hain. Kripya apna Punch In confirm karein.',
+          onclick: goAtt,
+        });
+      }
+    }
+    if(hh === 18 && stillIn){
+      const k = 'boss_riya_rem_out_' + today;
+      if(localStorage.getItem(k) !== '1'){
+        localStorage.setItem(k, '1');
+        riaDeskNotify('⏰ Punch Out Reminder (6:00 PM)', 'Boss, 6:00 PM ho gaya — apna Punch Out confirm karein!', {
+          tag: 'riya-punch-out-' + today,
+          spoken: 'Boss, shaam 6 baj gaye hain. Kripya apna Punch Out confirm karein.',
+          onclick: goAtt,
+        });
+      }
+    }
+  } catch(e){}
 }
 function riaCheckLiveAlerts(changedKeys){
   if(!window._riyaTaskIds){ riaInitDeskAlerts(); return; }
@@ -67526,6 +67573,7 @@ function aiClearTurns(){
   ai.conv = (ai.conv || 0) + 1;
   ai.turns = [];
   if(ai.workspaceMode === 'task'){ ai.taskTurns = []; ai.taskFlow = null; ai.homeCat = null; }
+  else if(ai.workspaceMode === 'voice'){ ai.voiceTurns = []; ai.voiceFlow = null; if(window.riyaVoiceHud) window.riyaVoiceHud.clear(); }
   else { ai.chatTurns = []; ai.chatFlow = null; }
   ai.report = null; ai.error = null;
   ai.forceClient = null; ai.selection = null; ai.selectionEl = null; ai.activeClient = null; ai.upload = null; ai.subject = null; ai.staged = null; ai.stageErr = null;
@@ -67613,10 +67661,11 @@ function aiDrawPanel(){
         </div>
       </div>
       <div class="ria-mode-switch" role="tablist" aria-label="RIYA Workspace Mode">
-        <button type="button" role="tab" aria-selected="${ai.workspaceMode!=='task'}" class="ria-mode-tab${ai.workspaceMode!=='task'?' active':''}" onclick="aiSwitchMode('chat')">💬 Chat Mode</button>
+        <button type="button" role="tab" aria-selected="${ai.workspaceMode!=='task' && ai.workspaceMode!=='voice'}" class="ria-mode-tab${ai.workspaceMode!=='task' && ai.workspaceMode!=='voice'?' active':''}" onclick="aiSwitchMode('chat')">💬 Chat Mode</button>
         <button type="button" role="tab" aria-selected="${ai.workspaceMode==='task'}" class="ria-mode-tab${ai.workspaceMode==='task'?' active':''}" onclick="aiSwitchMode('task')">⚡ Task Mode</button>
+        <button type="button" role="tab" aria-selected="${ai.workspaceMode==='voice'}" class="ria-mode-tab${ai.workspaceMode==='voice'?' active':''}" onclick="aiSwitchMode('voice')">🎙️ Voice Mode</button>
       </div>
-      <div class="ria-mode-note">${!(ai.riyaStatus && ai.riyaStatus.ok) ? (ai.workspaceMode==='task' ? 'Short, clickable &amp; guided workflow.' : 'RIYA is not connected on this server, so RIA AI answers here.') : ai.workspaceMode==='task' ? 'Same full RIYA — short, clickable &amp; guided workflow.' : 'Full RIYA Chat — reasoning, research, agents, MCPs &amp; memory.'}</div>
+      <div class="ria-mode-note">${!(ai.riyaStatus && ai.riyaStatus.ok) ? (ai.workspaceMode==='task' ? 'Short, clickable &amp; guided workflow.' : ai.workspaceMode==='voice' ? 'RIYA is not connected on this server, so Voice Mode cannot answer yet.' : 'RIYA is not connected on this server, so RIA AI answers here.') : ai.workspaceMode==='task' ? 'Same full RIYA — short, clickable &amp; guided workflow.' : (ai.workspaceMode==='voice' ? 'Live Voice RIYA — Hinglish speech, background mode &amp; BOSS CRM synced.' : 'Full RIYA Chat — reasoning, research, agents, MCPs &amp; memory.')}</div>
       <div class="ai-where">
         ${conn
           ? `<span class="badge ${conn.reach==='private'?'ok':'warn'}">${conn.id==='riya-option-c-plus'
@@ -67627,8 +67676,10 @@ function aiDrawPanel(){
           : `<span class="badge danger">Not available</span>`}
       </div>
       ${blocked? `<div class="ai-blocked">${esc(aiBlockedReason())} <button type="button" class="btn sm ghost" style="margin-left:8px" onclick="aiRefreshStatus(true).then(()=>aiDrawPanel())">Retry</button></div>` : ''}
-      <div class="ai-turns" id="aiTurns">
-        ${ai.turns.length? ai.turns.map(t=>aiTurnHtml(t)).join('')
+      <div class="ai-turns${ai.workspaceMode==='voice'?' rvh-mode-active':''}" id="aiTurns">
+        ${ai.workspaceMode==='voice'
+          ? `<div id="riyaVoiceHudSlot"></div>`
+          : (ai.turns.length? ai.turns.map(t=>aiTurnHtml(t)).join('')
           : (ai.workspaceMode==='task'
               ? `<div class="ai-hint">${riaMenuHtml(ai.homeCat || null, -1)}
                   <p class="small-note" style="margin:10px 0 0">Click any option above, or type below for a short &amp; clickable RIYA answer. Need deep analysis? Switch to <b>Chat Mode</b> anytime.</p>
@@ -67639,9 +67690,9 @@ function aiDrawPanel(){
                     <button type="button" class="ria-handoff-btn" onclick="aiSwitchMode('task')">⚡ Open Task Mode (Clickable Options)</button>
                   </div>
                   <p class="small-note" style="margin:10px 0 0">It can see exactly what you can see, and nothing else.${ai.riyaStatus && ai.riyaStatus.ok ? ' Full RIYA Agents, Skills, MCPs &amp; Memory are active.' : ' RIYA is not connected on this server, so RIA AI answers.'}</p>
-                </div>`)}
-        ${ai.busy && !ai.turns.some(t=>t.live)? `<div class="ai-turn ai-bot"><div class="ai-bubble ai-thinking"><span class="ai-dots" aria-hidden="true"><i></i><i></i><i></i></span>${esc(ai.phase || 'RIA AI is thinking')}</div></div>`:''}
-        ${ai.error? `<div class="ai-turn ai-bot"><div class="ai-bubble ai-err">${esc(ai.error)}</div></div>`:''}
+                </div>`))}
+        ${ai.workspaceMode!=='voice' && ai.busy && !ai.turns.some(t=>t.live)? `<div class="ai-turn ai-bot"><div class="ai-bubble ai-thinking"><span class="ai-dots" aria-hidden="true"><i></i><i></i><i></i></span>${esc(ai.phase || 'RIA AI is thinking')}</div></div>`:''}
+        ${ai.workspaceMode!=='voice' && ai.error? `<div class="ai-turn ai-bot"><div class="ai-bubble ai-err">${esc(ai.error)}</div></div>`:''}
       </div>
       ${sel? `<div class="ai-sel">
           <div class="ai-sel-head"><b>Selected text</b>
@@ -67653,7 +67704,7 @@ function aiDrawPanel(){
               .map(q=>`<button class="quick-chip" onclick="aiReframe(${JSON.stringify(q).replace(/"/g,'&quot;')})">${esc(q)}</button>`).join('')}
           </div>
         </div>`:''}
-      <div class="ai-compose ria-composer${ai.staged || ai.stageErr ? ' has-attach' : ''}">
+      <div class="ai-compose ria-composer${ai.staged || ai.stageErr ? ' has-attach' : ''}"${ai.workspaceMode==='voice'?' style="display:none"':''}>
         ${ai.staged || ai.stageErr ? `<div class="ria-attach-bar">${ai.staged ? `<div class="ria-attach" id="riaAttach" title="${esc(ai.staged.name)}">
           <span class="ria-attach-ico">${riaUpIcon(ai.staged.kind)}</span><span class="ria-attach-name">${esc(ai.staged.name)}</span>
           <span class="ria-attach-type ria-ft-${esc(String(ai.staged.kind || '').toLowerCase())}">${esc(String(ai.staged.kind || '').toUpperCase())}</span><span class="ria-attach-meta">${esc(riaUpSize(ai.staged.size))}</span>
@@ -67674,6 +67725,7 @@ function aiDrawPanel(){
     </aside>`;
   aiScrollTurns(keepTop);
   if(typeof riaSopMount === 'function') riaSopMount();
+  if(ai.workspaceMode === 'voice' && window.riyaVoiceHud && typeof window.riyaVoiceHud.mount === 'function') window.riyaVoiceHud.mount();
 }
 /* A new answer opens at its start: the question just above it at the top
    of the panel, the answer reading down from there, charts and all —
@@ -67767,25 +67819,49 @@ function aiNormalizeInternalUrl(url){
   return u;
 }
 function aiIsSafeSopPdfLink(url){
-  return /^\/api\/sops\/pdf(?:-generated)?\/[A-Za-z0-9%._()&+\- ]{1,240}\.pdf$/i.test(String(url || '')) && String(url || '').indexOf('..') < 0;
+  return /^\/api\/sops\/pdf(?:-generated)?\/[A-Za-z0-9%._()&+\- ]{1,240}\.pdf(?:\?download=1)?$/i.test(String(url || '')) && String(url || '').indexOf('..') < 0;
+}
+async function riaFetchSopPdf(url, downloadMode, fallbackName){
+  const r = await fetch(url, {headers: (typeof apiHeaders === 'function' ? apiHeaders() : {}), credentials: 'same-origin', cache: 'no-store'});
+  if(!r.ok){
+    if(typeof riaShowCardToast === 'function') riaShowCardToast('SOP PDF Error', 'Could not load SOP PDF (HTTP ' + r.status + ')');
+    else if(typeof toast === 'function') toast('Could not load SOP PDF (HTTP ' + r.status + ')');
+    return;
+  }
+  const blob = await r.blob();
+  const objUrl = URL.createObjectURL(blob);
+  if(downloadMode){
+    const cd = r.headers.get('content-disposition') || '';
+    const m = cd.match(/filename="?([^";]+)"?/i);
+    const fname = (m && m[1]) || fallbackName || 'sop-guide.pdf';
+    const dl = document.createElement('a');
+    dl.href = objUrl;
+    dl.download = fname;
+    document.body.appendChild(dl);
+    dl.click();
+    dl.remove();
+    setTimeout(()=>URL.revokeObjectURL(objUrl), 10000);
+    if(typeof riaShowCardToast === 'function') riaShowCardToast('SOP Downloaded', fname);
+    return;
+  }
+  window.open(objUrl, '_blank', 'noopener,noreferrer');
+  setTimeout(()=>URL.revokeObjectURL(objUrl), 60000);
 }
 if(!window._riaAppLinkHandlerBound){
   window._riaAppLinkHandlerBound = true;
   document.addEventListener('click', async function(ev){
-    const sopA = ev.target && ev.target.closest ? ev.target.closest('a.ria-sop-link') : null;
+    const sopA = ev.target && ev.target.closest ? ev.target.closest('a.ria-sop-link, a.ria-sop-dl') : null;
     if(sopA && !ev.metaKey && !ev.ctrlKey && !ev.shiftKey && !ev.altKey && ev.button === 0){
       ev.preventDefault();
       const rawHref = sopA.getAttribute('href') || '';
       const rawFile = sopA.getAttribute('data-sop-pdf') || '';
+      const wantDl = sopA.classList.contains('ria-sop-dl') || /[?&]download=1\b/i.test(rawHref);
       if(!rawFile && !rawHref) return;
       try {
-        if(/^\/api\/sops\/pdf-generated\//i.test(rawHref)){
-          const r = await fetch(rawHref, {headers: (typeof apiHeaders === 'function' ? apiHeaders() : {}), credentials: 'same-origin', cache: 'no-store'});
-          if(!r.ok){ if(typeof riaShowCardToast === 'function') riaShowCardToast('SOP PDF Error', 'Could not generate SOP PDF (HTTP ' + r.status + ')'); return; }
-          const blob = await r.blob();
-          const objUrl = URL.createObjectURL(blob);
-          window.open(objUrl, '_blank', 'noopener,noreferrer');
-          setTimeout(()=>URL.revokeObjectURL(objUrl), 60000);
+        if(wantDl || /^\/api\/sops\/pdf-generated\//i.test(rawHref)){
+          const cleanName = (rawFile || rawHref.split('?')[0].split('/').pop() || 'sop-guide.pdf').replace(/[^A-Za-z0-9._-]+/g, '_');
+          const fetchUrl = wantDl && !/[?&]download=1\b/i.test(rawHref) ? (rawHref + (rawHref.indexOf('?') >= 0 ? '&' : '?') + 'download=1') : rawHref;
+          await riaFetchSopPdf(fetchUrl, wantDl, cleanName);
           return;
         }
         if(typeof riaSopLoad === 'function') await riaSopLoad(false);
@@ -67798,14 +67874,8 @@ if(!window._riaAppLinkHandlerBound){
         }
         if(hit && hit.id && typeof riaSopView === 'function'){
           riaSopView(hit.id);
-    } else {
-          // Authenticated fallback blob open if registry entry lookup fails
-          const r = await fetch('/api/sops/pdf/' + encodeURIComponent(rawFile), {headers: (typeof apiHeaders === 'function' ? apiHeaders() : {}), credentials: 'same-origin', cache: 'no-store'});
-          if(!r.ok){ if(typeof toast === 'function') toast('Could not open SOP guide (HTTP ' + r.status + ')'); return; }
-          const blob = await r.blob();
-          const objUrl = URL.createObjectURL(blob);
-          window.open(objUrl, '_blank', 'noopener,noreferrer');
-          setTimeout(()=>URL.revokeObjectURL(objUrl), 60000);
+        } else {
+          await riaFetchSopPdf('/api/sops/pdf/' + encodeURIComponent(rawFile), false, rawFile);
         }
       } catch(e){ if(typeof toast === 'function') toast('Could not open SOP guide: ' + (e.message || e)); }
       return;
@@ -67835,6 +67905,8 @@ if(!window._riaAppLinkHandlerBound){
         if(view === 'cms' && recId && (drill === 'aum' || drill === 'sip') && typeof mdClientBook === 'function'){
           setTimeout(()=>{ try { mdClientBook(recId, drill); } catch(e){} }, 100);
         } else if(view === 'cms' && recId && drill === 'review' && typeof ReviewReport !== 'undefined'){
+          // Close the assistant drawer so it never overlaps the Family/Individual picker modal at 1280px
+          try { if(typeof aiCloseP === 'function' && typeof ai !== 'undefined' && ai.open) aiCloseP(); } catch(e){}
           setTimeout(()=>{
             try {
               if(reportId && typeof ReviewReport.download === 'function') ReviewReport.download(reportId);
@@ -67854,12 +67926,20 @@ function aiFormat(text){
     let s = String(t || '').replace(/\[([^\]]{1,120})\]\(([^)\s]+)\)/g, (m, label, rawUrl) => {
       const url = aiNormalizeInternalUrl(rawUrl);
       if(aiIsSafeSopPdfLink(url)){
-        const isGen = /^\/api\/sops\/pdf-generated\//i.test(url);
-        const encoded = url.replace(/^\/api\/sops\/pdf(?:-generated)?\//i, '');
+        const isDl = /[?&]download=1\b/i.test(url);
+        const basePath = url.split('?')[0];
+        const isGen = /^\/api\/sops\/pdf-generated\//i.test(basePath);
+        const encoded = basePath.replace(/^\/api\/sops\/pdf(?:-generated)?\//i, '');
         let decoded = encoded;
         try { decoded = decodeURIComponent(encoded); } catch(e) {}
         const idx = links.length;
-        links.push('<a href="' + esc(url) + '" class="ria-md-link ria-sop-link" data-sop-pdf="' + esc(isGen ? '' : decoded) + '" title="' + esc(isGen ? 'Open branded SOP PDF generated verbatim from registry' : 'Open read-only SOP PDF viewer') + '">' + esc(label) + '</a>');
+        if(isDl){
+          links.push('<a href="' + esc(url) + '" class="ria-md-link ria-sop-dl" data-sop-pdf="' + esc(isGen ? '' : decoded) + '" title="Download SOP PDF">⬇ ' + esc(label) + '</a>');
+        } else {
+          const dlUrl = basePath + '?download=1';
+          links.push('<a href="' + esc(url) + '" class="ria-md-link ria-sop-link" data-sop-pdf="' + esc(isGen ? '' : decoded) + '" title="' + esc(isGen ? 'Open branded SOP PDF generated verbatim from registry' : 'Open read-only SOP PDF viewer') + '">' + esc(label) + '</a>'
+            + ' <a href="' + esc(dlUrl) + '" class="ria-md-link ria-sop-dl" style="font-size:11px;padding:1px 7px;border:1px solid var(--line,#cbd5e1);border-radius:999px;text-decoration:none;white-space:nowrap" data-sop-pdf="' + esc(isGen ? '' : decoded) + '" title="Download SOP PDF">⬇ Download</a>');
+        }
         return '\x00LINK' + idx + '\x00';
       }
       if(/^https?:\/\//i.test(url)){
@@ -79025,7 +79105,7 @@ async function guideTestConnector(id){
     if(r.connection) connState.byId[id] = r.connection;
     const out = connectorOutcome(!!r.ok, r.message);
     connState.guideResult = {kind:out.kind, label:out.label, message:r.message||''};
-    connState.note[id] = {ok:!!r.ok, text:(r.ok?'Connected. ':out.label+'. ')+(r.message||'')};
+    connState.note[id] = {ok:!!r.ok, text:(r.ok ? (/^Connected\b/i.test(String(r.message||'')) ? '' : 'Connected. ') : out.label+'. ')+(r.message||'')};
     await logAudit('Settings', id, 'Connection Test — '+out.label, [{field:'from', oldValue:'', newValue:'the setup guide'},
       {field:'result', oldValue:'', newValue:(r.message||'').slice(0,180)}]);
   }catch(e){
@@ -79209,7 +79289,7 @@ async function testConnector(id){
     const res = await fetch('/api/connections/'+encodeURIComponent(id)+'/test', {method:'POST', headers: apiHeaders()});
     const r = await res.json();
     if(r.connection) connState.byId[id] = r.connection;
-    connState.note[id] = {ok:!!r.ok, text:(r.ok?'Connected. ':'Test failed. ')+(r.message||'')};
+    connState.note[id] = {ok:!!r.ok, text:(r.ok ? (/^Connected\b/i.test(String(r.message||'')) ? '' : 'Connected. ') : 'Test failed. ')+(r.message||'')};
     if(!r.ok){
       DB.errorLog.push({id:uid('ERR'), at:new Date().toISOString(), source:'Integration', module:'Integrations', recordId:id, error:connectorDef(id).name+': '+(r.message||'test failed'), retried:false, resolved:false});
       await save('errorLog');

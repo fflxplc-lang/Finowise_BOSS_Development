@@ -1,0 +1,10 @@
+# Example Caddy configuration for automatic HTTPS reverse proxy.
+# Replace <YOUR_DOMAIN> with your real domain pointed at this server.
+
+<YOUR_DOMAIN> {
+    encode gzip zstd
+    reverse_proxy 127.0.0.1:8000 {
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Forwarded-For {remote_host}
+    }
+}

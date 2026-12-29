@@ -395,6 +395,90 @@ def boss_update_family_mapping(parameters: Dict[str, Any] | None = None, **_kw) 
     return _structured("boss_update_family_mapping", "clients", "COMPLETED", data=data, source="BOSS clients (approved family mapping write)")
 
 
+def boss_attendance_status(parameters: Dict[str, Any] | None = None, **_kw) -> str:
+    """Read-only check of the signed-in user's real HR attendance status for today in BOSS."""
+    ok, code, data, err = _boss_request("GET", "/api/internal/ria/attendance/status")
+    if not ok:
+        return _structured("boss_attendance_status", "hrAttendance", "ERROR" if code != 403 else "FORBIDDEN", error=err)
+    return _structured(
+        "boss_attendance_status", "hrAttendance", "OK", data=data,
+        source="BOSS hrAttendance (read-only live status)",
+    )
+
+
+def boss_attendance_punch(parameters: Dict[str, Any] | None = None, **_kw) -> str:
+    """Approval-gated HR Attendance Punch In / Punch Out (enforces BOSS attendanceGuard + clock hours + leave checks)."""
+    p = parameters or {}
+    if not bool(p.get("_approved", False)):
+        return _structured(
+            "boss_attendance_punch", "hrAttendance", "APPROVAL_REQUIRED",
+            error="Explicit user approval is required before recording an attendance punch in BOSS HR.",
+        )
+    action = str(p.get("action") or "").strip().lower()
+    if action in ("in", "punch-in", "punch in", "checkin", "check_in", "clock_in"):
+        action = "punch_in"
+    elif action in ("out", "punch-out", "punch out", "checkout", "check_out", "clock_out"):
+        action = "punch_out"
+    if action not in ("punch_in", "punch_out"):
+        return _structured(
+            "boss_attendance_punch", "hrAttendance", "INVALID_REQUEST",
+            error="Specify action='punch_in' or action='punch_out'.",
+        )
+    approval_id = str(p.get("_approval_id") or p.get("approval_id") or "approved")
+    ok, code, data, err = _boss_request(
+        "POST",
+        "/api/internal/ria/actions/attendance-punch",
+        body={"action": action, "approval_id": approval_id},
+        extra_headers={"X-RIYA-Approval-Id": approval_id},
+    )
+    if not ok:
+        return _structured("boss_attendance_punch", "hrAttendance", "ERROR" if code != 403 else "FORBIDDEN", error=err)
+    return _structured(
+        "boss_attendance_punch", "hrAttendance", "COMPLETED", data=data,
+        source="BOSS hrAttendance (approval-gated, validated by attendanceGuard + attendanceRulesGuard; browser GPS not captured)",
+    )
+
+
+def boss_meeting_prep(parameters: Dict[str, Any] | None = None, **_kw) -> str:
+    """One-call read-only Client Meeting Prep Briefing Card (AUM, SIP, holdings, family, tasks, KYC/mandate gaps)."""
+    p = parameters or {}
+    cid = str(p.get("client_id") or "").strip()
+    q = str(p.get("query") or p.get("name") or "").strip()
+    if not cid and not q:
+        return _structured("boss_meeting_prep", "clients", "INVALID_REQUEST",
+                           error="Provide client_id or client name (query) for the meeting briefing.")
+    qs = f"client_id={urllib.parse.quote_plus(cid)}" if cid else f"q={urllib.parse.quote_plus(q)}"
+    ok, code, data, err = _boss_request("GET", f"/api/internal/ria/client-briefing?{qs}")
+    if not ok:
+        return _structured("boss_meeting_prep", "clients", "ERROR" if code != 403 else "FORBIDDEN", error=err)
+    return _structured(
+        "boss_meeting_prep", "clients", "OK", data=data,
+        source="BOSS CRM live records (read-only meeting prep briefing)",
+    )
+
+
+def boss_morning_digest(parameters: Dict[str, Any] | None = None, **_kw) -> str:
+    """Read-only Daily Morning RM Digest (meetings, overdue/today tasks, mandate & KYC watchlists, attendance)."""
+    ok, code, data, err = _boss_request("GET", "/api/internal/ria/morning-digest")
+    if not ok:
+        return _structured("boss_morning_digest", "clients", "ERROR" if code != 403 else "FORBIDDEN", error=err)
+    return _structured(
+        "boss_morning_digest", "clients", "OK", data=data,
+        source="BOSS CRM live records (read-only morning RM digest)",
+    )
+
+
+def boss_book_summary(parameters: Dict[str, Any] | None = None, **_kw) -> str:
+    """Read-only BOSS Dashboard LIVE AUM & LIVE SIP book totals with Product/Asset/Platform/Branch/RM/Source breakdowns."""
+    ok, code, data, err = _boss_request("GET", "/api/internal/ria/book-summary")
+    if not ok:
+        return _structured("boss_book_summary", "clients", "ERROR" if code != 403 else "FORBIDDEN", error=err)
+    return _structured(
+        "boss_book_summary", "clients", "OK", data=data,
+        source="BOSS Dashboard Live AUM & Live SIP (exact book-aum.js parity, role-scoped)",
+    )
+
+
 def register_boss_portfolio_provider() -> None:
     """Register BOSS CRM as an authorized personal portfolio provider in portfolio_intelligence."""
     try:
@@ -612,5 +696,67 @@ EXTRA_TOOLS = [
             },
         },
         "handler": boss_update_family_mapping,
+    },
+    {
+        "name": "boss_attendance_status",
+        "description": "Check the signed-in employee's real HR attendance status for today in BOSS (punched in/out times, session count, HR link).",
+        "parameters": {"type": "OBJECT", "properties": {}},
+        "handler": boss_attendance_status,
+    },
+    {
+        "name": "boss_attendance_punch",
+        "description": (
+            "Record a real HR Attendance Punch In or Punch Out in BOSS for the signed-in employee. "
+            "Strictly requires explicit user approval via the Permission Gate and enforces ALL BOSS server rules "
+            "(firm clock hours, approved leave check, write-once integrity). Browser GPS is not captured via chat. "
+            "NEVER schedule unattended silent auto-punch-in/out — offer a daily 9:00 AM / 6:00 PM reminder instead."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action": {
+                    "type": "STRING",
+                    "description": "punch_in | punch_out",
+                },
+            },
+            "required": ["action"],
+        },
+        "handler": boss_attendance_punch,
+    },
+    {
+        "name": "boss_meeting_prep",
+        "description": (
+            "Generate a complete 1-call Client Meeting Prep Briefing Card from live BOSS CRM data: "
+            "profile, stage, KYC, mandate, live AUM, SIP, top holdings, family members & combined AUM, "
+            "pending tasks, open compliance gaps, and verified deep links. Read-only."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "client_id": {"type": "STRING", "description": "BOSS Client ID (e.g. CMS-...)."},
+                "query": {"type": "STRING", "description": "Client name if ID is unknown."},
+            },
+        },
+        "handler": boss_meeting_prep,
+    },
+    {
+        "name": "boss_morning_digest",
+        "description": (
+            "Daily Morning RM Digest from live BOSS CRM data: today's meetings, overdue & due-today follow-ups, "
+            "mandate & KYC watchlists, and today's attendance status. Read-only."
+        ),
+        "parameters": {"type": "OBJECT", "properties": {}},
+        "handler": boss_morning_digest,
+    },
+    {
+        "name": "boss_book_summary",
+        "description": (
+            "BOSS Dashboard LIVE AUM and LIVE SIP book totals (EXACT parity with Dashboard Live AUM / Live SIP cards!), "
+            "plus breakdowns by Product (Mutual Fund, PMS, Stocks, Bonds, AIF), Asset class, Platform (NJ, Finowise, Anand Rathi, etc.), "
+            "Branch, RM, and Source. Call this FIRST whenever Boss asks 'Live SIP kitna hai?', 'amara/hamara live SIP', "
+            "'total AUM kitna hai?', 'book SIP/AUM', or platform/product Dashboard breakdowns. Read-only & role-scoped."
+        ),
+        "parameters": {"type": "OBJECT", "properties": {}},
+        "handler": boss_book_summary,
     },
 ]

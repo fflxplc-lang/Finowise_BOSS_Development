@@ -1455,7 +1455,9 @@ app.get('/api/sops/pdf/:file', checkApiKey, (req, res) => {
   if (!SOP_FILE_RE.test(file) || !sopRegistered(file)) return res.status(404).json({ error: 'not a registered SOP guide' });
   const p = sopPdfPath(file);
   if (!p) return res.status(404).json({ error: 'this SOP guide has no PDF yet' });
-  res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': 'inline; filename="sop-guide.pdf"', 'X-Content-Type-Options': 'nosniff',
+  const asDl = req.query.download === '1' || req.query.download === 'true';
+  const dlName = file.replace(/[^A-Za-z0-9._-]+/g, '_');
+  res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `${asDl ? 'attachment' : 'inline'}; filename="${dlName}"`, 'X-Content-Type-Options': 'nosniff',
     'Cache-Control': 'no-store, private, max-age=0', 'Pragma': 'no-cache', 'X-Frame-Options': 'SAMEORIGIN', 'Content-Security-Policy': "default-src 'none'; sandbox" });
   fs.createReadStream(p).on('error', () => { if (!res.headersSent) res.status(500).end(); else res.destroy(); }).pipe(res);
 });
@@ -1467,9 +1469,10 @@ app.get('/api/sops/pdf-generated/:id.pdf', checkApiKey, (req, res) => {
   const sop = sopRegistry().sops.find(s => s && String(s.id) === id);
   if (!sop) return res.status(404).json({ error: 'SOP not found in registry' });
   // Prefer the official uploaded PDF if it exists on disk
+  const asDl = req.query.download === '1' || req.query.download === 'true';
   const officialPath = sop.pdfFile ? sopPdfPath(sop.pdfFile) : null;
   if (officialPath) {
-    res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': 'inline; filename="' + id + '.pdf"',
+    res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `${asDl ? 'attachment' : 'inline'}; filename="${id}.pdf"`,
       'X-SOP-PDF-Source': 'official-uploaded', 'X-SOP-Approval-Status': 'official_pdf',
       'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store, private, max-age=0',
       'X-Frame-Options': 'SAMEORIGIN', 'Content-Security-Policy': "default-src 'none'; sandbox" });
@@ -1481,7 +1484,7 @@ app.get('/api/sops/pdf-generated/:id.pdf', checkApiKey, (req, res) => {
     const safeName = String(sop.docNo || sop.id || 'sop').replace(/[^A-Za-z0-9._-]+/g, '_') + '.pdf';
     res.set({
       'Content-Type': 'application/pdf',
-      'Content-Disposition': `inline; filename="${safeName}"`,
+      'Content-Disposition': `${asDl ? 'attachment' : 'inline'}; filename="${safeName}"`,
       'Content-Length': String(buffer.length),
       'X-SOP-PDF-Source': 'generated-from-registry',
       'X-SOP-Approval-Status': approval.status,
@@ -2267,7 +2270,7 @@ function compOffGuard(before, after) {
 const BUILD_ID = (() => {
   const h = crypto.createHash('sha1');
   ['server.js', 'public/index.html', 'public/client-import.js', 'public/multi-asset.js', 'public/client-merge.js', 'public/import-compare.js', 'public/book-aum.js', 'public/import-templates.js', 'public/import-management.js', 'public/marketing-creatives.js', 'public/systematic-plans.js', 'public/rta-import.js', 'public/insurance-flow.js', 'public/pagination.js', 'public/record-notes.js', 'public/skill-center.js', 'public/skill-center.css', 'public/sdc-video-library.js', 'skill-center-server.js', 'lms-videos.js', 'public/review/review-report.js',
-    /* this copy's own page scripts */ 'public/boss-calls.js', 'public/boss-riya-chat.js', 'boss-riya-bridge.js', 'endpoint-guard.js', 'sop-pdf-generator.js', 'public/ria-quartiles.js', 'public/appraisal-engine.js', 'access.js', 'chat.js', 'calls.js']
+    /* this copy's own page scripts */ 'public/boss-calls.js', 'public/boss-riya-chat.js', 'public/riya-voice-hud.js', 'boss-riya-bridge.js', 'endpoint-guard.js', 'sop-pdf-generator.js', 'public/ria-quartiles.js', 'public/appraisal-engine.js', 'access.js', 'chat.js', 'calls.js']
     .forEach((f) => { try { h.update(fs.readFileSync(path.join(__dirname, f))); } catch (e) { /* a file that is not there is not part of the build */ } });
   return h.digest('hex').slice(0, 12);
 })();
@@ -8136,6 +8139,7 @@ bossRiyaBridgeMod.mount(app, {
   readStoreArr: storeList,
   writeStoreArr: putList,
   bookAum: require('./public/book-aum'),
+  attendanceGuard, attendanceRulesGuard, bizNow, hrConfigNow,
   getServerPort: () => PORT,
 });
 app.use((req, res, next) => {

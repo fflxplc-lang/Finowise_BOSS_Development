@@ -1,0 +1,28 @@
+# /etc/systemd/system/riya-boss-api.service — Option C+ RIYA backend for staging (test.freedomlifex.in)
+# Bound strictly to 127.0.0.1:8000; accessed only by finowise-test (BOSS Express) over loopback HMAC.
+[Unit]
+Description=RIYA Option C+ FastAPI Gateway (Staging)
+After=network.target finowise-test.service
+Wants=finowise-test.service
+
+[Service]
+Type=simple
+User=riya
+Group=riya
+WorkingDirectory=/opt/riya
+EnvironmentFile=/etc/riya/riya.env
+Environment=HOME=/opt/riya/memory
+Environment=XDG_CACHE_HOME=/opt/riya/memory/.cache
+ExecStart=/opt/riya/.venv/bin/python -m dashboard.server --host 127.0.0.1 --port 8000
+Restart=always
+RestartSec=3
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/riya/memory /opt/riya/logs /opt/riya/config
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

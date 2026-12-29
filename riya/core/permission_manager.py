@@ -79,6 +79,10 @@ _READ_ONLY = frozenset({
     "boss_crm_search", "boss_portfolio", "boss_followups",
     "boss_financial_plan", "boss_sop_search", "boss_reports", "boss_sdc_lookup",
     "boss_preview_family_mapping",
+    "boss_attendance_status",
+    "boss_meeting_prep",
+    "boss_morning_digest",
+    "boss_book_summary",
 })
 
 _LOW = frozenset({
@@ -99,6 +103,7 @@ _HIGH = frozenset({
     "send_message",    # WhatsApp / Telegram / external messaging
     "boss_create_task",  # Consequential CRM task creation (requires explicit user approval)
     "boss_update_family_mapping",  # Consequential CRM client family mapping write (requires explicit user approval)
+    "boss_attendance_punch",  # Consequential HR attendance punch write (requires explicit user approval)
     "desktop_control", # LLM-generated Python OS control
     "open_app",        # Local OS app launch
 })

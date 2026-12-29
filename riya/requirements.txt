@@ -91,3 +91,6 @@ pynvml                       # system_monitor + the HUD's GPU meter (NVIDIA)
 # macOS / Linux OS actions (volume, brightness, reminders) shell out to native
 # tools (pactl / brightnessctl / osascript / systemd), so no extra Python
 # packages are needed there — nothing Windows-specific is ever pulled in.
+
+# ── Server-side Neural TTS for browser Voice Mode HUD (zero client installs) ─
+edge-tts>=7.4.3

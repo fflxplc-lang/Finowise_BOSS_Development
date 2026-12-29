@@ -22,6 +22,7 @@ import hmac
 import json
 import os
 import secrets
+import sqlite3
 import threading
 import time
 import urllib.parse
@@ -147,16 +148,27 @@ def ensure_boss_riya_user(claims: Dict[str, Any]) -> Dict[str, Any]:
 
         # Non-login random password hash — bridge users authenticate exclusively via signed BOSS assertion.
         p_hash, salt = hash_password(secrets.token_urlsafe(32))
-        cur = conn.execute(
-            """
-            INSERT INTO admin_users
-                (username, password_hash, salt, role, totp_secret, totp_enabled, backup_codes_json, created_at, updated_at)
-            VALUES (?, ?, ?, ?, '', 0, '[]', ?, ?)
-            """,
-            (username, p_hash, salt, target_role, now, now),
-        )
-        conn.commit()
-        return {"user_id": int(cur.lastrowid), "username": username, "role": target_role}
+        try:
+            cur = conn.execute(
+                """
+                INSERT INTO admin_users
+                    (username, password_hash, salt, role, totp_secret, totp_enabled, backup_codes_json, created_at, updated_at)
+                VALUES (?, ?, ?, ?, '', 0, '[]', ?, ?)
+                """,
+                (username, p_hash, salt, target_role, now, now),
+            )
+            conn.commit()
+            return {"user_id": int(cur.lastrowid), "username": username, "role": target_role}
+        except sqlite3.IntegrityError:
+            # Two first requests for the same person at once: the other one created the row. Use it.
+            conn.rollback()
+            row = conn.execute(
+                "SELECT id, username FROM admin_users WHERE LOWER(username) = LOWER(?)",
+                (username,),
+            ).fetchone()
+            if not row:
+                raise
+            return {"user_id": int(row["id"]), "username": row["username"], "role": target_role}
 
 
 def build_bridge_session(claims: Dict[str, Any]) -> Dict[str, Any]:

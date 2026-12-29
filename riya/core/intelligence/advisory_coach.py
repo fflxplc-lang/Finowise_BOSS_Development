@@ -448,15 +448,39 @@ def check_compliance_guardrails(text: str) -> Dict[str, Any]:
 
 
 _DEAD_OR_UNSAFE_MD_LINK_RE = re.compile(
-    r"\[([^\]]{1,160})\]\(\s*(?:#[^\s)]*|(?:javascript|data|vbscript):[^\s)]*|about:blank)?\s*\)",
+    r"\[([^\]]{1,160})\]\(\s*(?:#[^\s)]*|(?:javascript|data|vbscript|mailto|tel):[^\s)]*|about:blank)?\s*\)",
     re.IGNORECASE,
 )
 
 
 _FAKE_INTERNAL_ORIGIN_RE = re.compile(
-    r"https?://(?:api\.riya\.local|riya\.local|127\.0\.0\.1(?::\d+)?|localhost(?::\d+)?)(/(?:api/sops/pdf/|\?view=)[^\s)]*)",
+    r"https?://(?:api\.riya\.local|riya\.local|127\.0\.0\.1(?::\d+)?|localhost(?::\d+)?|[a-z0-9-]+\.trycloudflare\.com)(/(?:api/sops/pdf(?:-generated)?/|\?view=)[^\s)]*)",
     re.IGNORECASE,
 )
+
+_SOP_MD_LINK_RE = re.compile(
+    r"\[([^\]]{1,160})\]\(\s*(/api/sops/pdf(?:-generated)?/[^\s)]+)\s*\)",
+    re.IGNORECASE,
+)
+
+
+def strip_unverified_sop_links(text: str, verified_urls: set[str] | None = None) -> Tuple[str, int]:
+    """Strip any /api/sops/pdf(-generated)/ link that was NOT actually returned by boss_sop_search in this turn."""
+    if not text:
+        return "", 0
+    allowed_bases = {str(u).split("?")[0].strip().lower() for u in (verified_urls or set()) if u}
+    removed = 0
+
+    def _repl(match: re.Match) -> str:
+        nonlocal removed
+        label, url = match.group(1), match.group(2)
+        base = url.split("?")[0].strip().lower()
+        if base in allowed_bases:
+            return match.group(0)
+        removed += 1
+        return label
+
+    return _SOP_MD_LINK_RE.sub(_repl, text), removed
 
 
 def strip_dead_links(text: str) -> Tuple[str, int]:

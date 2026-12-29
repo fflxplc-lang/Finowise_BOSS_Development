@@ -224,6 +224,29 @@ const userId = (srv, email) => JSON.parse(execFileSync(process.execPath, ['-e',
       if (p.status !== 200 || p.json.accessible_clients !== 0) throw new Error('unlinked ' + p.status + ' ' + JSON.stringify(p.json).slice(0, 200));
       return 'admin: 0 with, 2 without; unlinked account: 0 clients';
     });
+    await step('attendance: status is read-only; a punch needs an approval id and a sign-in linked to a team member', async () => {
+      const st = await internal(srv.base, '/api/internal/ria/attendance/status', { 'X-RIYA-Boss-Assertion': sign(adminId) });
+      if (st.status !== 200 || !st.json.attendance || st.json.attendance.punched_in !== false) throw new Error('status ' + st.status + ' ' + JSON.stringify(st.json).slice(0, 200));
+      const noAppr = await internalPost(srv.base, '/api/internal/ria/actions/attendance-punch', { 'X-RIYA-Boss-Assertion': sign(adminId) }, { action: 'punch_in' });
+      if (noAppr.status !== 403) throw new Error('punch without approval ' + noAppr.status);
+      const unlinked = await internalPost(srv.base, '/api/internal/ria/actions/attendance-punch', { 'X-RIYA-Boss-Assertion': sign(plainId), 'X-RIYA-Approval-Id': 'APR-ZZ2' }, { action: 'punch_in' });
+      if (unlinked.status !== 403) throw new Error('punch by an unlinked sign-in ' + unlinked.status + ' ' + JSON.stringify(unlinked.json));
+      const data = JSON.parse(fs.readFileSync(path.join(srv.dir, 'data.json'), 'utf8'));
+      if (data.hrAttendance && JSON.parse(data.hrAttendance).length) throw new Error('a refused punch wrote attendance');
+      return 'status: not punched in; no approval 403; unlinked sign-in 403; nothing written';
+    });
+    await step('meeting briefing, morning digest and AUM/SIP summary: scoped, read-only', async () => {
+      const b = await internal(srv.base, '/api/internal/ria/client-briefing?client_id=CMS-ZZ1', { 'X-RIYA-Boss-Assertion': sign(adminId) });
+      if (b.status !== 200 || b.json.briefing.name !== 'ZZ Riya One' || /ABCDE1234F|9876543210/.test(JSON.stringify(b.json))) throw new Error('briefing ' + b.status + ' ' + JSON.stringify(b.json).slice(0, 200));
+      const bp = await internal(srv.base, '/api/internal/ria/client-briefing?client_id=CMS-ZZ1', { 'X-RIYA-Boss-Assertion': sign(plainId) });
+      if (bp.status !== 404) throw new Error('unlinked briefing ' + bp.status);
+      const d = await internal(srv.base, '/api/internal/ria/morning-digest', { 'X-RIYA-Boss-Assertion': sign(adminId) });
+      if (d.status !== 200 || d.json.digest.accessible_clients !== 2) throw new Error('digest ' + d.status + ' ' + JSON.stringify(d.json).slice(0, 200));
+      const k = await internal(srv.base, '/api/internal/ria/book-summary', { 'X-RIYA-Boss-Assertion': sign(adminId) });
+      const kp = await internal(srv.base, '/api/internal/ria/book-summary', { 'X-RIYA-Boss-Assertion': sign(plainId) });
+      if (k.status !== 200 || k.json.clients_in_scope !== 2 || kp.status !== 200 || kp.json.clients_in_scope !== 0) throw new Error('book ' + k.status + '/' + kp.status + ' ' + JSON.stringify(k.json).slice(0, 200));
+      return 'briefing: ZZ Riya One (no raw PAN/mobile), unlinked 404; digest: 2 clients; book: admin 2 clients, unlinked 0';
+    });
     await step('SOP PDF: a registry SOP with no uploaded PDF is generated as a PDF; a bad id is refused', async () => {
       const reg = JSON.parse(fs.readFileSync(path.join(ROOT, 'sop-registry.json'), 'utf8'));
       const sop = (reg.sops || reg).find((x) => x && x.id && !x.pdfFile && /^[A-Za-z0-9._-]+$/.test(x.id)) || (reg.sops || reg).find((x) => x && x.id && /^[A-Za-z0-9._-]+$/.test(x.id));
