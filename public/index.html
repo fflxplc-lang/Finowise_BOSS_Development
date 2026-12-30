@@ -67687,11 +67687,7 @@ function aiDrawPanel(){
                   <p class="small-note" style="margin:10px 0 0">Click any option above, or type below for a short &amp; clickable RIYA answer. Need deep analysis? Switch to <b>Chat Mode</b> anytime.</p>
                 </div>`
               : `<div class="ai-hint">
-                  <p style="margin:4px 0 8px"><b>${esc(riaGreeting())}</b> Ask anything directly — markets, stocks, mutual funds, client records, SOPs, research, or coding.</p>
-                  <div class="ria-handoff-row">
-                    <button type="button" class="ria-handoff-btn" onclick="aiSwitchMode('task')">⚡ Open Task Mode (Clickable Options)</button>
-                  </div>
-                  <p class="small-note" style="margin:10px 0 0">It can see exactly what you can see, and nothing else.${ai.riyaStatus && ai.riyaStatus.ok ? ' Full RIYA Agents, Skills, MCPs &amp; Memory are active.' : ' RIYA is not connected on this server, so RIA AI answers.'}</p>
+                  <p style="margin:4px 0 8px"><b>${esc(riaGreeting())}</b></p>
                 </div>`))}
         ${ai.workspaceMode!=='voice' && ai.busy && !ai.turns.some(t=>t.live)? `<div class="ai-turn ai-bot"><div class="ai-bubble ai-thinking"><span class="ai-dots" aria-hidden="true"><i></i><i></i><i></i></span>${esc(ai.phase || 'RIA AI is thinking')}</div></div>`:''}
         ${ai.workspaceMode!=='voice' && ai.error? `<div class="ai-turn ai-bot"><div class="ai-bubble ai-err">${esc(ai.error)}</div></div>`:''}
