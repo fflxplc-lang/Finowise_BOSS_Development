@@ -66650,10 +66650,14 @@ function toggleConnector(id){
    ===================================================================== */
 const AI_PANEL_KEY = '_aiPanel';
 const AI_CONNECTOR_IDS = ['bossai','claude','gemini'];
-const ai = {open:false, busy:false, turns:[], chatTurns:[], taskTurns:[], workspaceMode:(function(){ /* the person's own choice; with none, the classic desk until RIYA answers (aiRefreshStatus) */ try { const m = localStorage.getItem('boss_riya_workspace_mode'); return m==='chat'?'chat':(m==='voice'?'voice':'task'); } catch(e){ return 'task'; } })(), chatFlow:null, taskFlow:null, context:null, draft:'', selection:null, activeClient:null, upload:null, subject:null,
+/* Voice Mode is locked by the owner for now: the tab shows, greyed, and does nothing; a saved
+   "voice" choice opens Chat Mode; the server refuses RIYA's voice route too. Set false to reopen. */
+const RIA_VOICE_LOCKED = true;
+const ai = {open:false, busy:false, turns:[], chatTurns:[], taskTurns:[], workspaceMode:(function(){ /* the person's own choice; with none, the classic desk until RIYA answers (aiRefreshStatus) */ try { const m = localStorage.getItem('boss_riya_workspace_mode'); return m==='chat'?'chat':(m==='voice'&&RIA_VOICE_LOCKED?'chat':m==='voice'?'voice':'task'); } catch(e){ return 'task'; } })(), chatFlow:null, taskFlow:null, context:null, draft:'', selection:null, activeClient:null, upload:null, subject:null,
             status:null, statusAt:0, report:null, error:null};
 function aiSwitchMode(next){
   const target = next === 'task' ? 'task' : (next === 'voice' ? 'voice' : 'chat');
+  if(target === 'voice' && RIA_VOICE_LOCKED) return;
   if(ai.busy) return;
   if(ai.workspaceMode === 'task'){ ai.taskTurns = ai.turns; ai.taskFlow = ai.flow || null; }
   else if(ai.workspaceMode === 'voice'){ ai.voiceTurns = ai.turns; ai.voiceFlow = ai.flow || null; }
@@ -67665,7 +67669,9 @@ function aiDrawPanel(){
       <div class="ria-mode-switch" role="tablist" aria-label="RIYA Workspace Mode">
         <button type="button" role="tab" aria-selected="${ai.workspaceMode!=='task' && ai.workspaceMode!=='voice'}" class="ria-mode-tab${ai.workspaceMode!=='task' && ai.workspaceMode!=='voice'?' active':''}" onclick="aiSwitchMode('chat')">💬 Chat Mode</button>
         <button type="button" role="tab" aria-selected="${ai.workspaceMode==='task'}" class="ria-mode-tab${ai.workspaceMode==='task'?' active':''}" onclick="aiSwitchMode('task')">⚡ Task Mode</button>
-        <button type="button" role="tab" aria-selected="${ai.workspaceMode==='voice'}" class="ria-mode-tab${ai.workspaceMode==='voice'?' active':''}" onclick="aiSwitchMode('voice')">🎙️ Voice Mode</button>
+        ${RIA_VOICE_LOCKED
+          ? `<button type="button" role="tab" aria-selected="false" aria-disabled="true" disabled class="ria-mode-tab" style="opacity:.5;cursor:not-allowed" title="Voice Mode is locked for now">🔒 Voice Mode</button>`
+          : `<button type="button" role="tab" aria-selected="${ai.workspaceMode==='voice'}" class="ria-mode-tab${ai.workspaceMode==='voice'?' active':''}" onclick="aiSwitchMode('voice')">🎙️ Voice Mode</button>`}
       </div>
       <div class="ria-mode-note">${!(ai.riyaStatus && ai.riyaStatus.ok) ? (ai.workspaceMode==='task' ? 'Short, clickable &amp; guided workflow.' : ai.workspaceMode==='voice' ? 'RIYA is not connected on this server, so Voice Mode cannot answer yet.' : 'RIYA is not connected on this server, so RIA AI answers here.') : ai.workspaceMode==='task' ? 'Same full RIYA — short, clickable &amp; guided workflow.' : (ai.workspaceMode==='voice' ? 'Live Voice RIYA — Hinglish speech, background mode &amp; BOSS CRM synced.' : 'Full RIYA Chat — reasoning, research, agents, MCPs &amp; memory.')}</div>
       <div class="ai-where">

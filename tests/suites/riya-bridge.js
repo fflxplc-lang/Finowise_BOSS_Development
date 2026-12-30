@@ -220,6 +220,13 @@ const userId = (srv, email) => JSON.parse(execFileSync(process.execPath, ['-e',
       if (ad.status !== 200) throw new Error('admin tools: ' + ad.status);
       return 'blanked: "' + t.slice(0, 70) + '"; tools/agents/plugins 403 to a non-admin';
     });
+    await step('Voice Mode is locked: its route is refused to everyone, admin included, and never reaches RIYA', async () => {
+      riyaSeen.length = 0;
+      const a = await admin.post('/api/ria/v1/voice/tts', { text: 'zz' }), b = await plain.post('/api/ria/v1/voice/tts', { text: 'zz' });
+      if (a.status !== 403 || b.status !== 403) throw new Error('voice/tts: admin ' + a.status + ', member ' + b.status);
+      if (riyaSeen.some((x) => /voice/.test(x.url))) throw new Error('reached RIYA');
+      return 'admin 403, member 403';
+    });
     await step('proxy: RIYA down — the chat still answers, from BOSS\'s built-in RIA', async () => {
       riyaUp = false;
       try {

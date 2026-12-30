@@ -1538,6 +1538,8 @@ function mount(app, deps) {
   app.use('/api/ria/v1', checkApiKey, async (req, res) => {
     const user = signedInUser(req);
     if (!user) return res.status(401).json({ error: 'not signed in' });
+    /* Voice Mode is locked by the owner for now (the page's tab is greyed): its route answers no one. */
+    if (/^\/voice(\/|$)/.test(req.path)) return res.status(403).json({ error: 'Voice Mode is locked for now.' });
     if ((ADMIN_ONLY_RIYA.test(req.path) || !MEMBER_RIYA.test(req.path)) && user.role !== 'admin') {
       return res.status(403).json({ error: 'Only a BOSS admin can use this part of RIYA.' });
     }
