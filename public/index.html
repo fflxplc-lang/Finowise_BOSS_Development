@@ -67238,19 +67238,19 @@ function riaDeskNotify(title, body, opts){
 async function riaToggleVoiceNotify(){
   const next = !riaVoiceEnabled();
   try { localStorage.setItem('boss_riya_voice_notify', next ? '1' : '0'); } catch(e){}
-  if(!next && typeof window.speechSynthesis !== 'undefined') try { window.speechSynthesis.cancel(); } catch(e){}
+  if(!next && !RIA_VOICE_LOCKED && typeof window.speechSynthesis !== 'undefined') try { window.speechSynthesis.cancel(); } catch(e){}
   if(next){
     if(typeof Notification !== 'undefined' && Notification.permission === 'default'){
       try { await Notification.requestPermission(); } catch(e){}
     }
     riaDeskNotify(
-      '🔔 Desk & Voice Alerts ON',
-      'Boss, ab follow-up, mandate, review meeting, naya task aur message alerts Hinglish mein milenge.',
+      RIA_VOICE_LOCKED ? '🔔 Desk Alerts ON' : '🔔 Desk & Voice Alerts ON',
+      RIA_VOICE_LOCKED ? 'Boss, ab follow-up, mandate, review meeting, naya task aur message alerts screen par dikhenge.' : 'Boss, ab follow-up, mandate, review meeting, naya task aur message alerts Hinglish mein milenge.',
       { tag: 'riya-voice-on', spoken: 'Boss, desk aur voice notifications chalu ho gaye hain.' }
     );
     setTimeout(()=>{ try { riaDeskPendingSweep({ force: true }); } catch(e){} }, 1200);
   } else {
-    riaShowCardToast('🔕 Desk & Voice Alerts OFF', 'Spoken notifications mute kar diye gaye hain.');
+    riaShowCardToast(RIA_VOICE_LOCKED ? '🔕 Desk Alerts OFF' : '🔕 Desk & Voice Alerts OFF', RIA_VOICE_LOCKED ? 'RIYA alerts band kar diye gaye hain.' : 'Spoken notifications mute kar diye gaye hain.');
   }
   aiDrawPanel();
 }
@@ -67494,6 +67494,8 @@ function riaPlainForSpeech(text){
     .slice(0, 220);
 }
 function riaSpeakText(text){
+  /* RIYA's alerts are shown only, never spoken, while the owner keeps voice locked */
+  if(RIA_VOICE_LOCKED) return false;
   if(!riaVoiceEnabled() || typeof window.speechSynthesis === 'undefined') return false;
   const clean = riaPlainForSpeech(text);
   if(!clean) return false;
@@ -67661,7 +67663,7 @@ function aiDrawPanel(){
           </div>
         </div>
         <div class="row" style="gap:6px">
-          <button type="button" class="ria-voice-btn${riaVoiceEnabled()?' on':''}" onclick="riaToggleVoiceNotify()" title="${riaVoiceEnabled()?'Voice Alerts ON (click to mute)':'Voice Alerts OFF (click to enable spoken chat notifications)'}" aria-label="Toggle voice chat notifications">${riaVoiceEnabled()?'🔔':'🔕'}</button>
+          <button type="button" class="ria-voice-btn${riaVoiceEnabled()?' on':''}" onclick="riaToggleVoiceNotify()" title="${RIA_VOICE_LOCKED ? (riaVoiceEnabled()?'Desk Alerts ON, shown only (click to turn off)':'Desk Alerts OFF (click to show RIYA alerts)') : (riaVoiceEnabled()?'Voice Alerts ON (click to mute)':'Voice Alerts OFF (click to enable spoken chat notifications)')}" aria-label="Toggle RIYA alerts">${riaVoiceEnabled()?'🔔':'🔕'}</button>
           <button class="btn sm ghost ria-clear" onclick="aiClearTurns()" title="Start a fresh conversation">Clear</button>
           <button class="btn sm ghost" onclick="aiCloseP()" aria-label="Close the assistant">✕</button>
         </div>
