@@ -1567,7 +1567,7 @@ function mount(app, deps) {
       method: req.method,
       headers: { [ASSERTION_HEADER]: assertion },
       body,
-      timeout: isChatPost ? 120000 : 20000,
+      timeout: isChatPost ? 120000 : (req.path === '/guardian/repair' ? 310000 : 20000), /* a Guardian repair installs a package */
     });
     // Graceful fallback to BOSS ria-builtin.js ONLY when RIYA gateway itself is unreachable
     if (isChatPost && (r.status === 503 || r.status === 504)) {

@@ -13,6 +13,35 @@ _DDG_ERROR_CACHE_TTL_S = 45.0    # short cooldown for rate_limited / blocked res
 _DDG_MAX_TRANSIENT_RETRIES = 1   # bounded retry for timeout / connection_error only
 _DDG_RETRY_BACKOFF_S = 0.35
 
+# ── Provider health (read by core/guardian.py) & the one message a user sees ──
+# Search runs a ladder: DuckDuckGo (ddgs) -> Google Search grounding. A provider
+# that is missing, rate-limited or failing is skipped and the next one answers.
+# Exceptions are logged here, never shown: only when EVERY provider fails does
+# the user get ALL_PROVIDERS_FAILED, a plain status in Hinglish.
+ALL_PROVIDERS_FAILED = (
+    "Abhi live web search se jawab nahi mil paya — search providers is waqt jawab nahi de rahe. "
+    "Thodi der baad dobara poochiye."
+)
+_provider_lock = threading.Lock()
+_provider_state: dict[str, dict] = {}
+
+
+def _mark_provider(name: str, ok: bool, reason: str = "") -> None:
+    with _provider_lock:
+        _provider_state[name] = {"ok": bool(ok), "reason": str(reason or "")[:300], "at": time.time()}
+
+
+def provider_health() -> dict:
+    """Last known state of each search provider: {name: {ok, reason, at}}."""
+    with _provider_lock:
+        return {k: dict(v) for k, v in _provider_state.items()}
+
+
+def _log_internal(context: str, exc: Exception | str) -> None:
+    """The exact error, for Guardian and the admin's server log. Never returned to a user."""
+    print(f"[WebSearch] {context}: {type(exc).__name__ + ': ' if isinstance(exc, Exception) else ''}{exc}")
+
+
 _ddg_cache_lock = threading.Lock()
 _ddg_neg_cache: dict[tuple[str, str], tuple[float, str]] = {}
 _ddg_meta_var: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
@@ -203,6 +232,7 @@ def _get_api_key() -> str:
 
 def _gemini_search(query: str) -> str:
     if not _gemini_available():
+        _mark_provider("google_search", False, "quota_cooldown")
         raise _QuotaCooldown("Gemini grounding is in quota cooldown")
 
     from core import gemini
@@ -219,6 +249,7 @@ def _gemini_search(query: str) -> str:
             raise RuntimeError("every Gemini model on the ladder failed")
     except Exception as e:
         _note_gemini_error(e)
+        _mark_provider("google_search", False, type(e).__name__)
         raise
 
     text = ""
@@ -229,6 +260,7 @@ def _gemini_search(query: str) -> str:
     text = text.strip()
     if not text:
         raise ValueError("Gemini returned an empty response.")
+    _mark_provider("google_search", True)
     return text
 
 
@@ -241,15 +273,25 @@ def _get_ddgs():
     """
     try:
         from ddgs import DDGS
+        _mark_provider("ddg", True)
         return DDGS
     except ImportError:
+        pass
+    try:
         from duckduckgo_search import DDGS
         print(
             "[WebSearch] ⚠️ Using the deprecated 'duckduckgo-search' package — "
             "DuckDuckGo blocks its endpoints, so every search will come back "
             "empty.  Fix with:  pip install -U ddgs"
         )
+        _mark_provider("ddg", True, "legacy duckduckgo-search package")
         return DDGS
+    except ImportError as e:
+        # Neither package is installed: DuckDuckGo is skipped, the next provider answers,
+        # and core/guardian.py raises an incident with the exact fix for an admin.
+        _log_internal("DuckDuckGo unavailable (no ddgs / duckduckgo-search)", e)
+        _mark_provider("ddg", False, "missing_dependency: ddgs")
+        return None
 
 
 def _clean_public_href(href: str) -> str:
@@ -272,6 +314,9 @@ def _ddg_search(query: str, max_results: int = 6) -> list[dict]:
         return []
 
     DDGS = _get_ddgs()
+    if DDGS is None:
+        _log_ddg_event("text", cleaned, "missing_dependency")
+        return []
     retries = 0
     while True:
         results = []
@@ -297,6 +342,9 @@ def _ddg_search(query: str, max_results: int = 6) -> list[dict]:
                 continue
             if category in ("no_results", "rate_limited", "blocked"):
                 _ddg_cache_put("text", cleaned, category)
+            if category != "no_results":
+                _mark_provider("ddg", False, category)
+                _log_internal("DuckDuckGo text search failed (" + category + ")", e)
             _log_ddg_event("text", cleaned, category, retries=retries)
             return []
 
@@ -315,6 +363,9 @@ def _ddg_news(query: str, max_results: int = 8, fallback_to_text: bool = True) -
         return []
 
     DDGS = _get_ddgs()
+    if DDGS is None:
+        _log_ddg_event("news", cleaned, "missing_dependency")
+        return []
     retries = 0
     news_status = "no_results"
     results = []
@@ -442,26 +493,40 @@ def _gemini_headlines(n: int = 5) -> tuple[list[str], str]:
 
 # ── Modes ──────────────────────────────────────────────────────────────────────
 
-def _format_fallback_with_auth(auth_error: str, query: str, results: list[dict], kind: str = "results") -> str:
-    """Surface Gemini authentication failure accurately alongside DDG fallback output."""
-    if not results:
-        return f"{auth_error}\nDuckDuckGo fallback also returned no {kind} for: {query}"
-    formatted = _format_news(query, results) if kind == "news" else _format_ddg(query, results)
-    return f"[Gemini Auth Notice] {auth_error}\n\n{formatted}"
+def _ddg_failed_since(t0: float) -> bool:
+    """DuckDuckGo itself failed (missing, rate-limited, blocked) during THIS search — not merely found nothing."""
+    d = provider_health().get("ddg") or {}
+    return d.get("ok") is False and float(d.get("at") or 0) >= t0
 
+
+def _empty_answer(query: str, kind: str = "results", t0: float = 0.0) -> str:
+    """Nothing came back. Honest about why: no matches, or no provider could answer."""
+    if _ddg_failed_since(t0 or (time.time() - 120)):
+        return ALL_PROVIDERS_FAILED
+    return f"No {kind} found for: {query}"
+
+
+def _format_fallback_with_auth(auth_error: str, query: str, results: list[dict], kind: str = "results") -> str:
+    """The grounded provider refused its credential: log that for the admin, answer from DuckDuckGo."""
+    _log_internal("Google Search grounding credential rejected", auth_error)
+    if not results:
+        return _empty_answer(query, kind)
+    return _format_ddg(query, results)
 
 def _search(query: str) -> str:
-    """Default search — Gemini grounded, DDG fallback."""
+    """Default search ladder: DuckDuckGo first, Google Search grounding when DDG is missing,
+    rate-limited, failing or empty. Exceptions are logged, never returned."""
+    t0 = time.time()
+    results = _run_bounded(lambda: _ddg_search(query), timeout=8.0, label="DDG search") or []
+    if results:
+        return _format_ddg(query, results)
     try:
         return _gemini_search(query)
     except _GeminiAuthError as auth_exc:
-        _log_gemini_failure("Gemini search", auth_exc)
-        results = _ddg_search(query)
-        return _format_fallback_with_auth(str(auth_exc), query, results)
+        _log_gemini_failure("Google Search grounding", auth_exc)
     except Exception as e:
-        _log_gemini_failure("Gemini search", e)
-        results = _ddg_search(query)
-        return _format_ddg(query, results)
+        _log_gemini_failure("Google Search grounding", e)
+    return _empty_answer(query, "results", t0)
 
 
 def _news(query: str) -> str:
@@ -481,6 +546,8 @@ def _news(query: str) -> str:
     """
     gemini_query = f"latest news today: {query}" if query else "top world news today"
     ddg_query    = query if query else "world news today"
+
+    t0 = time.time()
 
     def _ddg_attempt() -> str:
         return _format_news(ddg_query, _ddg_news(ddg_query, max_results=8))
@@ -502,9 +569,8 @@ def _news(query: str) -> str:
     if text and len(text) > 60:
         return text
     if auth_err_holder[0]:
-        return f"{auth_err_holder[0]}\nDuckDuckGo news fallback also returned no news for: {query}"
-
-    return f"No news found for: {query}"
+        _log_internal("Google Search grounding credential rejected (news)", auth_err_holder[0])
+    return _empty_answer(query, "news", t0)
 
 
 def _is_safe_public_url(url: str) -> tuple[bool, str]:
@@ -590,7 +656,8 @@ def _browse(url_or_query: str, summarize: bool = False) -> str:
 
     page = _fetch_and_extract_page(target, max_chars=6000)
     if page.get("error"):
-        return f"Browse failed for {target}: {page['error']}"
+        _log_internal("Browse failed for " + str(target), str(page.get("error")))
+        return f"Yeh page abhi khul nahi paya: {target}"
 
     header = f"📄 {page.get('title') or target}\nSource: {page['url']}"
     if summarize:
@@ -639,8 +706,8 @@ def _research(query: str) -> str:
     results = _ddg_search(query, max_results=6)
     if not results:
         if auth_error:
-            return f"{auth_error}\nDuckDuckGo fallback also returned no results for: {query}"
-        return f"No research results found for: {query}"
+            _log_internal("Google Search grounding credential rejected (research)", auth_error)
+        return _empty_answer(query, "research results")
 
     # Fetch top 3 pages in parallel-bounded fashion (max ~10s each) for real depth
     extracted: list[dict] = []
@@ -673,8 +740,6 @@ def _research(query: str) -> str:
             pass
 
     lines = []
-    if auth_error:
-        lines.append(f"[Gemini Auth Notice] {auth_error}\n")
     lines.append(f"DEEP RESEARCH SOURCES — {query}")
     lines.append("─" * 48)
     for i, r in enumerate(results[:5], 1):
@@ -728,12 +793,12 @@ def _compare(items: list[str], aspect: str) -> str:
             all_results[item] = []
 
     has_any = any(all_results.get(item) for item in items)
-    if auth_error and not has_any:
-        return f"{auth_error}\nDuckDuckGo fallback also returned no comparison results for: {', '.join(items)}"
+    if auth_error:
+        _log_internal("Google Search grounding credential rejected (compare)", auth_error)
+    if not has_any:
+        return _empty_answer(", ".join(items), "comparison results")
 
     lines = []
-    if auth_error:
-        lines.append(f"[Gemini Auth Notice] {auth_error}\n")
     lines.extend([f"Comparison — {aspect.upper()}", "─" * 40])
     for item in items:
         lines.append(f"\n▸ {item}")
@@ -786,8 +851,8 @@ def web_search(
         return _search(query)
 
     except Exception as e:
-        print(f"[WebSearch] ❌ All backends failed: {e}")
-        return f"Search failed: {e}"
+        _log_internal("All backends failed (mode=" + mode + ")", e)
+        return ALL_PROVIDERS_FAILED
 
 
 # ── Tool declaration (auto-discovered by core/action_loader.py) ──────────────

@@ -2019,6 +2019,36 @@ class IntegrationAdapter:
                 "engine_used": engine_used,
             }
 
+        # 0b-g. Guardian ("Gardian", "security agent", "auto bug fixer") is RIYA's own health monitor,
+        # never a CRM client: answer with its live status, at once, without a model or a client lookup.
+        try:
+            from core.guardian import is_guardian_query, status_reply
+            _is_guardian = is_guardian_query(message)
+        except Exception:
+            _is_guardian = False
+        if _is_guardian:
+            reply_text = status_reply(is_admin=is_admin)
+            reply_status = "LIVE"
+            engine_used = "guardian"
+            assistant_metadata = {"routed_locally": True, "guardian": True, "web_search_invoked": False, "gemini_invoked": False}
+            emit_progress(task_id=task_id, event_type="task_completed", description="Guardian status",
+                          step_num=1, total_steps=1, status="completed")
+            assistant_msg = self._append_chat_message(
+                session_id=sid, role="assistant", content=reply_text,
+                status=reply_status, engine=engine_used, task_id=task_id,
+                metadata=assistant_metadata,
+            )
+            detail = self.get_chat_session(sid, username, role)
+            return {
+                "status": reply_status,
+                "error": None,
+                "session": detail,
+                "user_message": user_msg,
+                "assistant_message": assistant_msg,
+                "task_id": task_id,
+                "engine_used": engine_used,
+            }
+
         # 0c. Deterministic Personal Portfolio routing — NEVER substitute public Nifty/Sensex/MF NAVs!
         is_portfolio_followup_all = False
         if parsed_pre.primary_domain != "personal_portfolio":
@@ -2332,7 +2362,9 @@ class IntegrationAdapter:
                             + _persona_line
                             + _time_line
                             + "Guidelines:\n"
-                            "- Always answer Boss directly and thoroughly with concrete, verified details.\n"
+                            "- RESULT FIRST: the first 1–2 lines are the answer, with concrete, verified details. Root cause, steps, checklists and long sections only when asked ('why', 'kaise', 'steps do', 'full report').\n"
+                            "- 'Guardian' (also 'Gardian', 'security agent', 'auto bug fixer') is YOU: your SecurityAgent + VerificationAgent + System Health Monitor. It is never a CRM client; never ask for a client name for it.\n"
+                            "- Outside names are kept exactly: 'Claude' / 'cloude' / 'claud' is Claude, the AI from Anthropic; ChatGPT is OpenAI's; Gemini is Google's. Never rename an outside product to RIYA; for news on it, search that exact topic.\n"
                             "- NEVER respond with counter-questions (such as 'Kya bataun?', 'Kis cheez ke bare mein?', or asking Boss to clarify) when Recent conversation history already shows the active topic or when you can give a complete, helpful answer directly. (EXCEPTION: When Boss asks for a specific client's action/report like 'muje review report dedo' WITHOUT naming any client, DO ask 'Kis client ka review report chahiye?' and list recently checked/accessible client names from `boss_reports` with their report counts/statuses so Boss can pick one.)\n"
                             "- For follow-ups like 'batao', 'details me batao', 'aur batao', or 'tell me more', immediately expand on the active topic from Recent conversation history with structured points.\n"
                             + ("- Spoken Voice Mode: NO emojis, NO filler, Hindi/Hinglish default, J.A.R.V.I.S. register, address strictly as Boss.\n"
@@ -2787,7 +2819,13 @@ class IntegrationAdapter:
 
                 if not reply_text:
                     if gemini_auth_error:
-                        reply_text = gemini_auth_error
+                        # The exact cause is for an admin (and the log); everyone else gets a plain status,
+                        # without the provider's name or the error text.
+                        reply_text = gemini_auth_error if is_admin else (
+                            "RIYA abhi jawab nahi de pa rahi — AI service ki setting mein dikkat hai. "
+                            "Admin ise theek kar sakte hain; thodi der baad dobara poochiye."
+                        )
+                        logger.warning(f"[IntegrationAdapter] AI credential rejected on {task_id}: {gemini_auth_error}")
                         reply_status = "ERROR"
                         engine_used = "core/gemini.py"
                         assistant_metadata = {

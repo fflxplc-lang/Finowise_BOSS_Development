@@ -942,6 +942,7 @@ class DashboardServer:
                     sys.modules["security"] = mod
                     spec.loader.exec_module(mod)
 
+            import os as _os_guard
             from security.notifications import get_notification_service
             from security.routes import router as security_router
             from dashboard.integration.api_router import router as v1_router
@@ -949,6 +950,13 @@ class DashboardServer:
 
             app.include_router(security_router)
             app.include_router(v1_router)
+            # Guardian: tool health check now and every RIYA_GUARDIAN_INTERVAL_S (never under pytest)
+            if not _os_guard.environ.get("PYTEST_CURRENT_TEST"):
+                try:
+                    from core.guardian import start as _guardian_start
+                    _guardian_start()
+                except Exception as _gexc:
+                    print(f"[Guardian] could not start: {_gexc}", flush=True)
 
             def _security_ws_broadcast(payload):
                 try:

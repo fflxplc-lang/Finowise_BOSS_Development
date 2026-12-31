@@ -134,8 +134,10 @@ class TestStep6ErrorPropagation(unittest.TestCase):
              patch.object(web_search, "_ddg_search", return_value=[]):
             res_empty = web_search.web_search({"query": "python 3.13", "mode": "search"})
 
-        self.assertIn("Gemini authentication failed", res_empty)
-        self.assertIn("DuckDuckGo fallback", res_empty)
+        # The auth failure goes to the log (Guardian / admin), never to the person; DuckDuckGo
+        # answered and found nothing, so that is what the person is told.
+        self.assertEqual(res_empty, "No results found for: python 3.13")
+        self.assertNotIn("authentication", res_empty)
         self.assertNotIn(secret, res_empty)
 
         # Case B: Gemini auth fails AND DDG returns results -> surfaces notice + results
@@ -145,8 +147,8 @@ class TestStep6ErrorPropagation(unittest.TestCase):
              patch.object(web_search, "_ddg_search", return_value=ddg_hits):
             res_hits = web_search.web_search({"query": "python 3.13", "mode": "search"})
 
-        self.assertIn("Gemini authentication failed", res_hits)
         self.assertIn("Python 3.13", res_hits)
+        self.assertNotIn("authentication failed", res_hits)
         self.assertNotIn(secret, res_hits)
 
         # Case C: Non-auth Gemini failure -> keeps existing DDG fallback output

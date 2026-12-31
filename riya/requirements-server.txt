@@ -13,3 +13,6 @@ psutil>=6.0.0
 mcp>=1.0.0
 # neural voice for Voice Mode (/api/v1/voice/tts); pure-Python, speaks through Microsoft Edge read-aloud
 edge-tts>=7.4.3
+# web_search: DuckDuckGo. ddgs is the maintained package; the old duckduckgo-search is still
+# read if it is all there is. Missing both, search falls back to Google Search grounding.
+ddgs>=9,<10

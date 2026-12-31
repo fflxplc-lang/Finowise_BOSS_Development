@@ -66724,7 +66724,39 @@ async function aiRefreshStatus(force){
     ai.workspaceMode = 'chat'; ai.turns = ai.chatTurns || []; ai.flow = ai.chatFlow || null;
   }
   ai.statusAt = Date.now();
+  /* Guardian (RIYA's own health monitor): an admin sees a degraded tool and can repair it */
+  if(ai.riyaStatus && ai.riyaStatus.ok && isAdmin()) aiGuardianRefresh();
   return ai.status;
+}
+async function aiGuardianRefresh(){
+  try {
+    const r = await fetch('/api/ria/v1/guardian/status', {headers: apiHeaders(), cache:'no-store'});
+    ai.guardian = r.ok ? await r.json() : null;
+  } catch(e){ ai.guardian = null; }
+  if(ai.open) aiDrawPanel();
+}
+function aiGuardianStripHtml(){
+  const g = ai.guardian;
+  if(!g || !isAdmin() || !(ai.riyaStatus && ai.riyaStatus.ok) || g.status === 'HEALTHY' || !Array.isArray(g.degraded) || !g.degraded.length) return '';
+  const inc = {}; (g.incidents || []).forEach(i => { inc[i.tool] = i; });
+  return `<div class="ria-guardian-strip" style="margin:6px 0 0;padding:6px 8px;border:1px solid #f59e0b;border-radius:8px;background:#fffbeb;font-size:12px">
+    <b>🛡️ Guardian</b> (admin only)
+    ${g.degraded.map(d => { const i = inc[d.tool] || {}; return `<div style="margin-top:4px">${esc(d.label)}: <b>${esc(d.status)}</b>${d.using ? ' — abhi ' + esc(d.using) + ' se chal raha hai' : ''}${i.repairable ? ` <button type="button" class="ria-handoff-btn" style="padding:2px 8px;font-size:12px" onclick="aiGuardianRepair('${esc(d.tool)}')" ${ai.guardianBusy ? 'disabled' : ''}>${ai.guardianBusy === d.tool ? 'Repairing…' : 'Repair'}</button>` : ''}${i.fix_command ? `<div class="small-note" style="margin-top:2px">Ya server par: <code>${esc(i.fix_command)}</code></div>` : ''}</div>`; }).join('')}
+  </div>`;
+}
+async function aiGuardianRepair(tool){
+  if(!isAdmin() || ai.guardianBusy) return;
+  if(!confirm('Guardian repair: RIYA ke venv mein "' + tool + '" ka package install hoga. Approve?')) return;
+  ai.guardianBusy = tool; aiDrawPanel();
+  let msg = '';
+  try {
+    const r = await fetch('/api/ria/v1/guardian/repair', {method:'POST', headers: Object.assign({'Content-Type':'application/json'}, apiHeaders()), body: JSON.stringify({tool})});
+    const d = await r.json().catch(() => ({}));
+    msg = r.ok && d.ok ? '🛡️ Guardian: ' + tool + ' theek ho gaya.' : '🛡️ Guardian repair nahi ho paya: ' + (d.detail || d.error || ('HTTP ' + r.status));
+  } catch(e){ msg = '🛡️ Guardian repair nahi ho paya.'; }
+  ai.guardianBusy = null;
+  if(typeof toast === 'function') toast(msg);
+  await aiGuardianRefresh();
 }
 
 /* ---- what BOSS is, in the assistant's own words ----
@@ -67675,6 +67707,7 @@ function aiDrawPanel(){
           ? `<button type="button" role="tab" aria-selected="false" aria-disabled="true" disabled class="ria-mode-tab" style="opacity:.5;cursor:not-allowed" title="Voice Mode is locked for now">🔒 Voice Mode</button>`
           : `<button type="button" role="tab" aria-selected="${ai.workspaceMode==='voice'}" class="ria-mode-tab${ai.workspaceMode==='voice'?' active':''}" onclick="aiSwitchMode('voice')">🎙️ Voice Mode</button>`}
       </div>
+      ${aiGuardianStripHtml()}
       <div class="ria-mode-note">${!(ai.riyaStatus && ai.riyaStatus.ok) ? (ai.workspaceMode==='task' ? 'Short, clickable &amp; guided workflow.' : ai.workspaceMode==='voice' ? 'RIYA is not connected on this server, so Voice Mode cannot answer yet.' : 'RIYA is not connected on this server, so RIA AI answers here.') : ai.workspaceMode==='task' ? 'Same full RIYA — short, clickable &amp; guided workflow.' : (ai.workspaceMode==='voice' ? 'Live Voice RIYA — Hinglish speech, background mode &amp; BOSS CRM synced.' : 'Full RIYA Chat — reasoning, research, agents, MCPs &amp; memory.')}</div>
       <div class="ai-where">
         ${conn

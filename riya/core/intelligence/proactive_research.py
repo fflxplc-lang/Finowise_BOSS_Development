@@ -9,7 +9,7 @@ while preserving:
 - Contextual follow-up entity resolution ("Aur kya?", "Kyu gira?", "Future kaisa hai?",
   "Advantages aur disadvantages", "Sab check karo").
 - Bounded, cached, honest auto-research using existing `web_search` and market tools.
-- Default comprehensive answer depth (explicitly respects "short answer" requests).
+- Result-first answer depth by default; full sections only when asked (why / kaise / steps / full report).
 - Response quality verification & opt-in per-user monitoring (never uncontrolled loops).
 """
 from __future__ import annotations
@@ -99,6 +99,41 @@ _SHORT_DEPTH_RE = re.compile(
     r"tl;?dr|one[- ]?liner|chota\s+answer|sankshep\s+m(?:e|ein)|short\s+m(?:e|ein)|concise\s+only)\b",
     re.IGNORECASE,
 )
+
+# Outside products, kept by their real name whatever the spelling. "cloude ka news" is news about
+# Claude (Anthropic) — never about RIYA. (display name, what to search for)
+_OUTSIDE_ENTITIES: List[tuple[re.Pattern[str], str, str]] = [
+    (re.compile(r"\b(?:claude|cloude|claud|clode|klaude|kloude|clawde|claudee)(?:\s*ai)?\b", re.I), "Claude (Anthropic AI)", "Claude Anthropic"),
+    (re.compile(r"\b(?:chat\s*gpt|chat\s*gtp|chatgtp|chat\s*jpt|open\s*ai)\b", re.I), "ChatGPT (OpenAI)", "ChatGPT OpenAI"),
+    (re.compile(r"\b(?:gemini|gemni|jemini|jeminai|gemeni)(?:\s*ai)?\b", re.I), "Gemini (Google AI)", "Google Gemini AI"),
+    (re.compile(r"\b(?:deep\s*seek|dipseek)\b", re.I), "DeepSeek (AI)", "DeepSeek AI"),
+]
+_NEWS_ASK_RE = re.compile(
+    r"\b(news|khabar|khabr|samachar|update|updates|latest|abhi\s*ka|abhika|abhi\s*ki|aaj\s*ka|aajka|today|recent|naya|nayi)\b", re.I)
+
+
+def detect_outside_entities(text: str) -> List[Dict[str, str]]:
+    """Outside AI products named in the text, typos included: [{display, search}]."""
+    out: List[Dict[str, str]] = []
+    for pat, display, search in _OUTSIDE_ENTITIES:
+        if pat.search(text or ""):
+            out.append({"display": display, "search": search})
+    return out
+
+
+# Result-first is the default. The full sectioned answer only when the person asks for it:
+# why / kaise / steps / details / full report / research / compare / "aur batao".
+_DETAIL_DEPTH_RE = re.compile(
+    r"\b(why|kyu|kyun|kyon|kyo|kaise|kese|kaisa\s+(?:kaam|work)|how\s+(?:does|do|to|is|are|can)|"
+    r"steps?(?:\s+do|\s+batao)?|step[\s-]+by[\s-]+step|process\s+batao|full\s+report|detailed|details?|"
+    r"in\s+detail|vistar|explain|explanation|samjhao|samjha\s+do|"
+    r"(?:pura|puri|poora|poori|full|complete)\s+(?:jankari|jaankari|details?|report|explanation|batao|analysis)|"
+    r"risks?|solve|troubleshoot|deep|research|analy[sz]e|analysis|compare|comparison|vs\.?|versus|"
+    r"pros?\s+(?:and|aur|&)\s+cons?|fayde|nuksan|advantages?|disadvantages?|"
+    r"tell\s+me\s+more|aur\s+batao|more\s+details?|root\s+cause|checklist|guide|tutorial)\b",
+    re.IGNORECASE,
+)
+_DETAIL_FOLLOWUPS = {"why_drop", "outlook", "pros_cons", "more_important", "latest_research"}
 
 _FOLLOWUP_PATTERNS: List[tuple[str, re.Pattern[str]]] = [
     ("why_drop", re.compile(r"\b(kyu\s+gira|kyun\s+gira|why\s+(?:did\s+it|is\s+it)\s+(?:fall|drop|down|crash)|gira\s+kyu)\b", re.IGNORECASE)),
@@ -207,6 +242,7 @@ class TurnAnalysis:
     needs_web_research: bool = False
     research_queries: List[str] = field(default_factory=list)
     structure: List[str] = field(default_factory=list)
+    outside_entities: List[str] = field(default_factory=list)
 
 
 def _detect_language(text: str) -> str:
@@ -302,7 +338,6 @@ def analyze_turn(message: str, prior_rows: Optional[List[Any]] = None) -> TurnAn
     """Analyze intent, requested depth, language, entity, follow-up context, and research plan."""
     msg = (message or "").strip()
     prior = prior_rows or []
-    depth = "short" if _SHORT_DEPTH_RE.search(msg) else "comprehensive"
     lang = _detect_language(msg)
 
     followup_kind = ""
@@ -310,6 +345,9 @@ def analyze_turn(message: str, prior_rows: Optional[List[Any]] = None) -> TurnAn
         if pat.search(msg):
             followup_kind = kind
             break
+    # Result-first unless the person asked for depth (and never when they asked for short).
+    wants_detail = bool(_DETAIL_DEPTH_RE.search(msg)) or followup_kind in _DETAIL_FOLLOWUPS
+    depth = "comprehensive" if wants_detail and not _SHORT_DEPTH_RE.search(msg) else "short"
 
     all_entities = _detect_entities(msg)
     ent, tick, is_bank = (
@@ -345,6 +383,10 @@ def analyze_turn(message: str, prior_rows: Optional[List[Any]] = None) -> TurnAn
 
     # Never attach a bank/company stock ticker (e.g. HDFCBANK.NS) to mutual fund queries
     # where the bank name appears only as the AMC/fund house (e.g. "HDFC Top 100 Direct Growth").
+    # Code is only useful whole: a coding request gets the full answer unless short was asked for.
+    if topic == "coding" and not _SHORT_DEPTH_RE.search(msg):
+        depth = "comprehensive"
+
     if topic == "mutual_fund":
         ent = ""
         tick = ""
@@ -405,6 +447,21 @@ def analyze_turn(message: str, prior_rows: Optional[List[Any]] = None) -> TurnAn
         elif topic == "comparison":
             queries = [f"{msg} comparison features pros cons"]
 
+    # An outside AI product asked about (typos included): keep its real name, and for news search
+    # that exact topic — "cloude ka abhika news kyahe" -> "Claude Anthropic latest news".
+    outside = detect_outside_entities(msg)
+    if outside and topic not in ("personal_portfolio", "coding", "banking_stock", "mutual_fund"):
+        if not ent:
+            ent = outside[0]["display"]
+        if _NEWS_ASK_RE.search(msg):
+            topic = "current_affairs"
+            needs_research = True
+            queries = [o["search"] + " latest news" for o in outside]
+        elif not queries:
+            needs_research = True
+            topic = "ai_tech"
+            queries = [o["search"] + " overview" for o in outside]
+
     # Bounded research budget: max 2 queries per turn
     queries = [q.strip()[:140] for q in queries if q.strip()][:2]
 
@@ -423,6 +480,7 @@ def analyze_turn(message: str, prior_rows: Optional[List[Any]] = None) -> TurnAn
         needs_web_research=bool(needs_research),
         research_queries=queries,
         structure=_TOPIC_STRUCTURES.get(topic, _TOPIC_STRUCTURES["general_knowledge"]),
+        outside_entities=[o["display"] for o in outside],
     )
 
 
@@ -672,11 +730,19 @@ def build_proactive_prompt_block(analysis: TurnAnalysis, task_mode: bool = False
             )
         return "\n".join(lines)
 
-    if analysis.depth == "short":
+    if analysis.depth == "short" and _SHORT_DEPTH_RE.search(analysis.raw_message or ""):
         depth_line = "Requested Depth: SHORT — Boss explicitly asked for a brief/short answer. Respect brevity while staying accurate."
+    elif analysis.depth == "short":
+        depth_line = (
+            "Requested Depth: RESULT-FIRST (default) — The first 1–2 lines ARE the answer (the figure, the fact, "
+            "the name, yes/no). Add at most 3 short bullet points only if they truly matter. NO section headings, "
+            "NO background/history, NO pros-cons, NO risks list, NO 'next steps' unless asked. For an error or a "
+            "problem: say what is wrong and what to do in 1–2 lines; give root cause / steps / checklist only when "
+            "asked ('why', 'kaise', 'steps do', 'full report')."
+        )
     else:
         depth_line = (
-            "Requested Depth: COMPREHENSIVE (default) — Give a thorough, well-structured, easy-to-understand explanation "
+            "Requested Depth: COMPREHENSIVE (asked for) — Still open with the direct answer in 1–2 lines, then a thorough, well-structured, easy-to-understand explanation "
             "covering background, how & why it works, important facts, examples, pros/cons, risks/limitations, "
             "related overlooked facts, and practical next steps. Do NOT truncate to 2–3 sentences."
         )
@@ -694,6 +760,11 @@ def build_proactive_prompt_block(analysis: TurnAnalysis, task_mode: bool = False
             f"Continue seamlessly on '{subject_label}' using Recent conversation history. "
             "Do NOT ask Boss to repeat the topic or restart the explanation; focus on NEW insights/evidence not already covered."
         )
+    if analysis.outside_entities:
+        lines.append(
+            "Outside product named: " + ", ".join(analysis.outside_entities) + ". The person means exactly this "
+            "(spelling corrected). Keep its real name; never call it RIYA or treat it as yourself."
+        )
     if analysis.topic == "banking_stock" and analysis.entity:
         lines.append(
             f"Entity Focus: '{analysis.entity}' ({analysis.ticker or 'ticker unverified'}). "
@@ -703,6 +774,9 @@ def build_proactive_prompt_block(analysis: TurnAnalysis, task_mode: bool = False
         lines.append("Recommended Sections (adapt naturally, avoid filler/repetition):")
         for idx, sec in enumerate(analysis.structure, 1):
             lines.append(f"  {idx}. {sec}")
+    if analysis.depth == "short":
+        lines.append("Quality Self-Check Before Replying: the first line answers the question; nothing that was not asked; data marked unverified when it is.")
+        return "\n".join(lines)
     lines.append(
         "Quality Self-Check Before Replying: (a) answered actual question + why/how, "
         "(b) included proactive related risks/facts/next steps, (c) separated verified facts from assumptions, "

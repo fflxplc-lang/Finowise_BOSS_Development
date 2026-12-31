@@ -114,7 +114,13 @@ class ActionRegistry:
         except Exception as e:
             self._logger(f"Action '{name}' crashed during run(): {e}")
             traceback.print_exc()
-            return f"Tool '{name}' failed: {e}"
+            # A policy or permission refusal is the answer itself ("requires an approved Plan ID"): pass it on.
+            if type(e).__name__ in ("PolicyViolationError", "PermissionError", "PermissionDenied"):
+                return f"Tool '{name}' failed: {e}"
+            # Anything else (a missing module, a crash): the exact error stays in the log for Guardian and
+            # the admin; the model and the person get a plain status.
+            print(f"[Guardian] tool '{name}' raised {type(e).__name__}: {e}", flush=True)
+            return f"Tool '{name}' is temporarily unavailable; answer without it or say it could not be checked right now."
 
 
 def _call_handler(fn: Callable, parameters: dict, ctx: dict) -> str:

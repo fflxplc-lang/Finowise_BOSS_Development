@@ -46,6 +46,8 @@ const riya = http.createServer((req, res) => {
       engine_used: 'gemini-zz', tool_trace: [{ tool: 'boss_crm_search' }], assistant_message: { content: 'x', metadata: { active_agents: ['ZzAgent'] } } }));
     if (req.url === '/api/v1/chat/messages' && /zz quote/.test(body)) return res.end(JSON.stringify({ session_id: 'S1',
       reply: 'Here: function signAssertion(claims) { ... } and from security.boss_bridge import verify' }));
+    if (req.url === '/api/v1/chat/messages' && /zz claude news/.test(body)) return res.end(JSON.stringify({ session_id: 'S1',
+      reply: 'Claude (Anthropic) ne aaj Claude 5 launch kiya; ChatGPT aur Gemini se compare ho raha hai. Main Gemini 2.5 Flash pe chalti hoon.' }));
     if (req.url === '/api/v1/chat/messages') return res.end(JSON.stringify({ session_id: 'S1', reply: 'RIYA STAND-IN ANSWER' }));
     res.end(JSON.stringify({ ok: true, path: req.url }));
   });
@@ -226,6 +228,25 @@ const userId = (srv, email) => JSON.parse(execFileSync(process.execPath, ['-e',
       if (a.status !== 403 || b.status !== 403) throw new Error('voice/tts: admin ' + a.status + ', member ' + b.status);
       if (riyaSeen.some((x) => /voice/.test(x.url))) throw new Error('reached RIYA');
       return 'admin 403, member 403';
+    });
+    await step('outside names: news about Claude keeps "Claude"; only the assistant\'s own model is blanked; "cloude ka news" is not refused', async () => {
+      const r = await plain.post('/api/ria/v1/chat/messages', { message: 'zz claude news' });
+      const t = String(r.json && r.json.reply || '');
+      if (!/Claude \(Anthropic\) ne aaj Claude 5/.test(t) || !/ChatGPT aur Gemini/.test(t)) throw new Error('outside names changed: ' + t);
+      if (/Gemini 2\.5/.test(t)) throw new Error('own model not blanked: ' + t);
+      riyaSeen.length = 0;
+      const c = await plain.post('/api/ria/v1/chat/messages', { message: 'cloude ka abhika news kyahe' });
+      if (c.json.guarded || !riyaSeen.some((x) => x.url === '/api/v1/chat/messages')) throw new Error('Claude news question was refused');
+      return '"' + t.slice(0, 60) + '…"';
+    });
+    await step('Guardian: its status and repair routes are an admin\'s; a member never reaches them', async () => {
+      riyaSeen.length = 0;
+      const a = await plain.get('/api/ria/v1/guardian/status'), b = await plain.post('/api/ria/v1/guardian/repair', { tool: 'web_search' });
+      if (a.status !== 403 || b.status !== 403) throw new Error('member: ' + a.status + '/' + b.status);
+      if (riyaSeen.some((x) => /guardian/.test(x.url))) throw new Error('member request reached RIYA');
+      const c = await admin.get('/api/ria/v1/guardian/status');
+      if (c.status !== 200 || !riyaSeen.some((x) => x.url === '/api/v1/guardian/status')) throw new Error('admin: ' + c.status);
+      return 'member 403/403 (never forwarded); admin forwarded';
     });
     await step('proxy: RIYA down — the chat still answers, from BOSS\'s built-in RIA', async () => {
       riyaUp = false;

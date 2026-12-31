@@ -43,14 +43,36 @@ RIYA    ──► BOSS /api/internal/ria/*  (loopback only, signed assertion, ac
 
 ## Also in the page
 
-- **🎤 Voice input** in the assistant (Chrome / Edge), and **🔔 Desk & Voice Alerts**: off until the
+- **🎤 Voice input** in the assistant (Chrome / Edge), and **🔔 Desk Alerts**: off until the
   person turns them on; then pending follow-ups, mandates and review meetings, new tasks and new
-  messages show as a card and are read aloud.
+  messages show as a card. While Voice Mode is locked (`RIA_VOICE_LOCKED` in index.html) they are
+  shown only, never read aloud.
 - RIYA's links to a client's review report open it (`&drill=review`, `report_id=`).
 - **SOP PDFs**: an SOP with no uploaded PDF opens as a PDF generated from its registry steps
   (`/api/sops/pdf-generated/<id>.pdf`), marked as generated; an uploaded PDF always wins.
 
 Tested by `tests/suites/riya-bridge.js`.
+
+## Guardian (RIYA's own health monitor)
+
+"Guardian" (also "Gardian", "security agent", "auto bug fixer") is RIYA watching itself
+(`riya/core/guardian.py`), never a CRM client.
+
+- At start and every `RIYA_GUARDIAN_INTERVAL_S` seconds (default 600) it checks every tool and
+  the packages each needs. A tool with a missing package is marked DEGRADED and runs on its
+  fallback: web search goes DuckDuckGo (`ddgs`) → Google Search grounding.
+- Each problem is logged as `[Guardian] INCIDENT …` with the cause and the exact fix in RIYA's
+  venv, e.g. `~/riya-venv/bin/pip install 'ddgs>=9,<10'`.
+- Asked in chat ("Gardian kya kar raha hai"), RIYA answers from the live check. Everyone sees the
+  status; only an admin sees causes and fix commands.
+- A BOSS admin sees a 🛡️ Guardian strip in the assistant panel with a **Repair** button. Repair
+  installs only the fixed package listed for that tool (no shell, nothing typed by a person), after
+  a confirmation. Nothing said in chat ever runs pip. Set `RIYA_GUARDIAN_ALLOW_REPAIR=false` in
+  `riya.env` to switch the button off; the fix command is still shown.
+- Web search never shows a raw error. When every provider fails, the person sees one plain line
+  and the exact causes stay in RIYA's log.
+
+Tested by `riya/tests/test_guardian_and_search_fixes.py` and `tests/suites/riya-bridge.js`.
 
 ## Turning it on (on the VPS, once)
 

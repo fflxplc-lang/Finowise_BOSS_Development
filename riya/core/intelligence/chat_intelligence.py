@@ -174,7 +174,7 @@ def route_intent(
 
     domain = getattr(parsed_intent, "primary_domain", "system")
     topic = getattr(proactive_analysis, "topic", domain) if proactive_analysis else domain
-    depth = getattr(proactive_analysis, "depth", "comprehensive") if proactive_analysis else "comprehensive"
+    depth = getattr(proactive_analysis, "depth", "short") if proactive_analysis else "short"
     lang = getattr(proactive_analysis, "language_hint", "english") if proactive_analysis else "english"
     is_followup = bool(getattr(proactive_analysis, "is_followup", False)) if proactive_analysis else False
     followup_kind = str(getattr(proactive_analysis, "followup_kind", "") or "") if proactive_analysis else ""

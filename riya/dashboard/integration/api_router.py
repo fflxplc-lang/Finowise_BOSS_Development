@@ -594,6 +594,40 @@ async def get_runtime_dependencies(_session: Dict[str, Any] = Depends(require_v1
     return check_runtime_dependencies()
 
 
+# ── Guardian: RIYA's own health monitor ──────────────────────────────────────
+
+class GuardianRepairRequest(BaseModel):
+    tool: str
+
+
+@router.get("/guardian/status")
+async def get_guardian_status(session: Dict[str, Any] = Depends(require_v1_permission("read"))):
+    from core.guardian import status
+    return status(is_admin=_is_admin(session))
+
+
+@router.post("/guardian/check")
+async def run_guardian_check(session: Dict[str, Any] = Depends(require_v1_permission("read", check_csrf=True))):
+    from core.guardian import check_tools, status
+    await asyncio.to_thread(check_tools)
+    return status(is_admin=_is_admin(session))
+
+
+@router.post("/guardian/repair")
+async def run_guardian_repair(
+    body: GuardianRepairRequest,
+    session: Dict[str, Any] = Depends(require_v1_permission("approve", check_csrf=True)),
+):
+    """One-click repair for a BOSS admin: installs the fixed package for one known tool."""
+    from core.guardian import repair
+    if not _is_admin(session):
+        raise HTTPException(status_code=403, detail="Only a BOSS admin can run a Guardian repair.")
+    res = await asyncio.to_thread(repair, body.tool, True)
+    if res.get("status", 200) != 200:
+        raise HTTPException(status_code=int(res["status"]), detail=res.get("error") or "repair failed")
+    return res
+
+
 @router.get("/media/status")
 async def get_media_status(session: Dict[str, Any] = Depends(require_v1_permission("read"))):
     from actions.background_music import list_music_sessions
