@@ -149,10 +149,11 @@ suite(async t => {
         const tb = document.querySelector('.topbar'), head = tb.style.display === 'none' ? document.querySelector('#content > .mod-head') : tb;
         const top = Math.round(head.getBoundingClientRect().top), y = Math.round(scrollY);
         document.getElementById('zzTall').remove(); window.scrollTo(0, 0); return {top, y}; };
-      return {dash: await at('dashboard'), dst: await at('dst'), sideways: document.documentElement.scrollWidth > window.innerWidth};
+      const bar = Math.round(document.querySelector('.topnav').getBoundingClientRect().height);
+      return {bar, dash: await at('dashboard'), dst: await at('dst'), sideways: document.documentElement.scrollWidth > window.innerWidth};
     });
-    if(r.dash.y < 1000 || r.dash.top !== 46 || r.dst.top !== 46 || r.sideways) throw new Error(JSON.stringify(r));
-    return 'after scrolling 1200px the Dashboard title bar and the DST header sit right under the top bar (46px); the page still does not scroll sideways';
+    if(r.dash.y < 1000 || !r.bar || r.dash.top !== r.bar || r.dst.top !== r.bar || r.sideways) throw new Error(JSON.stringify(r));
+    return 'after scrolling 1200px the Dashboard title bar and the DST header sit right under the top bar (' + r.bar + 'px); the page still does not scroll sideways';
   });
 
   await t.step('nothing went wrong on the page', async () => {

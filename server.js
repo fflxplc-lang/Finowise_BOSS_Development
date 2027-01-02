@@ -868,109 +868,285 @@ function branding() {
 const esc = (v) => String(v).replace(/[&<>"']/g, (c) => (
   { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-function loginPage({ error = null, next = '/', email = '' } = {}) {
-  const b = branding();
-  const mark = b.logo
-    ? `<img class="logo-img" src="${esc(b.logo)}" alt="${esc(b.name)}">`
-    : `<svg class="logo-svg" viewBox="0 0 64 64" role="img" aria-label="${esc(b.name)}">
-         <rect x="1" y="1" width="62" height="62" rx="16" fill="#0F1B2D" stroke="#B9863E" stroke-width="1.5"/>
-         <path d="M16 15 H32 V21 H23 V28 H31 V34 H23 V49 H16 Z" fill="#E8D3AE"/>
-         <rect x="37" y="33" width="5" height="16" rx="2" fill="#B9863E" opacity=".55"/>
-         <rect x="45" y="24" width="5" height="25" rx="2" fill="#B9863E" opacity=".85"/>
-       </svg>`;
+/* THE SIGN-IN PAGES (redesign 30-12-2026)
 
+   Sign in, choose a password, reset it, and the emailed code are one page
+   with a different form in it: authShell draws the page, and each of them
+   hands it a form. The brand panel stands beside the form on a wide screen
+   and gives way to a small masthead on a phone.
+
+   Nothing here may claim what the server does not do. The connection line is
+   shown only when the page really came over HTTPS (the page checks for
+   itself), and the footer links appear only when somebody has set them:
+     CRM_SUPPORT_URL, CRM_PRIVACY_URL, CRM_TERMS_URL   (https:// or mailto:)  */
+const BRAND_SVG = (() => {
+  try { return fs.readFileSync(path.join(__dirname, 'public', 'brand', 'logo.svg'), 'utf8'); } catch (e) { return ''; }
+})();
+function brandMark(b, cls) {
+  // The firm's own mark is drawn as a vector; a logo uploaded in Setup is shown as it is.
+  if (BRAND_SVG && b.logo === DEFAULT_LOGO) return BRAND_SVG.replace('<svg ', `<svg class="${cls}" role="img" aria-label="${esc(b.name)}" `);
+  return `<img class="${cls}" src="${esc(b.logo || DEFAULT_LOGO)}" alt="${esc(b.name)}">`;
+}
+function authLink(v) { return /^(https:\/\/|mailto:)/i.test(String(v || '')) ? String(v) : ''; }
+const AUTH_ICONS = {
+  live: '<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>',
+  record: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/><path d="m9 16 2 2 4-4"/>',
+  shield: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
+  lock: '<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  eye: '<path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/><circle cx="12" cy="12" r="3"/>',
+  alert: '<circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/>',
+  ok: '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+};
+function authIcon(name, size = 20) {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${AUTH_ICONS[name]}</svg>`;
+}
+function authNote(kind, text) {
+  if (!text) return '';
+  return `<p class="note ${kind === 'ok' ? 'ok' : 'error'}" role="${kind === 'ok' ? 'status' : 'alert'}">${authIcon(kind === 'ok' ? 'ok' : 'alert', 18)}<span>${esc(text)}</span></p>`;
+}
+/* A password box with its own Show / Hide button. The button is type=button:
+   it must never be the one that Enter presses. */
+function passwordField({ id, label, autocomplete, placeholder = '', aside = '', extra = '', hint = '' }) {
+  return `<div class="field">
+        <div class="field-top"><label for="${id}">${label}</label>${aside}</div>
+        <div class="pw-wrap">
+          <input id="${id}" name="${id}" type="password" autocomplete="${autocomplete}" required ${extra}
+                 placeholder="${esc(placeholder)}" aria-describedby="${id}-msg${hint ? ' ' + id + '-hint' : ''}">
+          <button type="button" class="pw-eye" data-for="${id}" aria-label="Show password" aria-pressed="false">${authIcon('eye')}</button>
+        </div>
+        ${hint ? `<p class="hint" id="${id}-hint">${hint}</p>` : ''}
+        <p class="field-msg" id="${id}-msg" role="alert" hidden></p>
+      </div>`;
+}
+function authShell({ title, form }) {
+  const b = branding();
+  const year = new Date().getFullYear();
+  const links = [['Help &amp; Support', authLink(process.env.CRM_SUPPORT_URL)], ['Privacy Policy', authLink(process.env.CRM_PRIVACY_URL)],
+    ['Terms of Service', authLink(process.env.CRM_TERMS_URL)]].filter((x) => x[1]);
+  const point = (icon, head, text) => `<li><span class="pt-ic">${authIcon(icon)}</span><span><b>${head}</b>${text}</span></li>`;
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex">
-<title>Sign in — ${esc(b.name)}</title>
-<link rel="icon" href="${esc(b.logo || DEFAULT_LOGO)}">
+<meta name="theme-color" content="#0F1B2D">
+<title>${esc(title)} — ${esc(b.name)}</title>
+<link rel="icon" href="${b.logo === DEFAULT_LOGO ? '/brand/logo.svg' : esc(b.logo || DEFAULT_LOGO)}">
+<link rel="preload" href="/fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <style>
+  @font-face{font-family:"Plus Jakarta Sans";font-style:normal;font-weight:200 800;font-display:swap;
+    src:url(/fonts/plus-jakarta-sans-latin-wght-normal.woff2) format("woff2")}
   :root{
-    --navy:#0F1B2D; --navy-2:#152541; --gold:#B9863E; --gold-light:#E8D3AE;
-    --card:#FFFFFF; --line:#E4E7EC; --text:#1B2233; --muted:#6B7280; --danger:#B3432B;
-    --font:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Arial,sans-serif;
+    --navy:#0F1B2D; --navy-2:#152541; --gold:#B9863E; --gold-tint:#FBF5EB; --gold-light:#E8D3AE;
+    --bg:#F6F8FB; --card:#FFFFFF; --line:#E6EAF0; --control:#8592A6; --text:#101828; --muted:#475467;
+    --danger:#B42318; --danger-bg:#FEF3F2; --danger-line:#FECDCA; --ok:#067647; --ok-bg:#ECFDF3; --ok-line:#ABEFC6;
+    --font:"Plus Jakarta Sans",Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;
   }
   *{box-sizing:border-box}
-  body{
-    margin:0; min-height:100vh; font-family:var(--font); color:var(--text);
-    background:
-      radial-gradient(900px 480px at 50% -10%, rgba(185,134,62,.22), transparent 70%),
-      linear-gradient(165deg, var(--navy) 0%, var(--navy-2) 55%, #0B1524 100%);
-    display:flex; align-items:center; justify-content:center;
-    padding:32px 16px;
+  body{margin:0; min-height:100vh; font-family:var(--font); font-size:14px; line-height:1.5; color:var(--text); background:var(--bg);
+    font-variant-numeric:tabular-nums lining-nums; -webkit-font-smoothing:antialiased}
+  .auth{display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.1fr); min-height:100vh}
+  .side{position:relative; overflow:hidden; color:#fff; padding:48px 56px; display:flex; flex-direction:column; justify-content:space-between; gap:40px;
+    background:radial-gradient(720px 420px at 0% 0%, rgba(185,134,62,.20), transparent 70%), linear-gradient(165deg,var(--navy) 0%,var(--navy-2) 60%,#0B1524 100%)}
+  .side::after{content:''; position:absolute; right:-120px; bottom:-120px; width:380px; height:380px; border-radius:50%;
+    border:1px solid rgba(232,211,174,.16); box-shadow:0 0 0 64px rgba(232,211,174,.03), 0 0 0 128px rgba(232,211,174,.02)}
+  .lockup{display:flex; align-items:center; gap:16px}
+  .tile{display:inline-flex; align-items:center; justify-content:center; background:#fff; border-radius:14px; width:56px; height:56px; padding:8px; flex:none}
+  .mark{display:block; max-width:100%; max-height:100%; height:100%; width:auto; object-fit:contain}
+  .word{font-size:20px; font-weight:700; letter-spacing:-.01em; line-height:1.25}
+  .product{font-size:13px; line-height:1.4}
+  .side .product{color:var(--gold-light)}
+  .pitch{max-width:440px; position:relative; z-index:1}
+  .pitch p.lead{margin:0 0 32px; font-size:28px; line-height:1.3; font-weight:600; letter-spacing:-.02em; text-wrap:balance}
+  .pitch ul{list-style:none; margin:0; padding:0; display:grid; gap:20px}
+  .pitch li{display:flex; gap:16px; align-items:flex-start; color:#C6D0DF}
+  .pitch li b{display:block; color:#fff; font-weight:600}
+  .pt-ic{flex:none; width:40px; height:40px; border-radius:10px; display:inline-flex; align-items:center; justify-content:center;
+    color:var(--gold-light); background:rgba(232,211,174,.10); border:1px solid rgba(232,211,174,.20)}
+  .side small{font-size:12px; color:#A9B6C9; position:relative; z-index:1}
+  .main{display:flex; flex-direction:column; align-items:center; justify-content:center; padding:40px 24px 24px; gap:24px}
+  .wrap{width:100%; max-width:440px}
+  .main .lockup{display:none; margin-bottom:24px}
+  .main .product{color:var(--muted)}
+  .main .tile{border:1px solid var(--line)}
+  .card{background:var(--card); border:1px solid var(--line); border-radius:16px; padding:32px; box-shadow:0 1px 3px rgba(15,27,45,.04), 0 16px 40px rgba(15,27,45,.06)}
+  h1{margin:0; font-size:26px; line-height:1.25; font-weight:600; letter-spacing:-.02em}
+  .intro{margin:8px 0 24px; color:var(--muted)}
+  .field{margin-bottom:20px}
+  .field-top{display:flex; justify-content:space-between; align-items:baseline; gap:12px; margin-bottom:8px}
+  label{font-size:13px; font-weight:600}
+  input[type=password],input[type=email],input[type=text]{width:100%; height:48px; padding:0 14px; font-size:16px; font-family:inherit; color:var(--text);
+    border:1px solid var(--control); border-radius:10px; background:#fff; transition:border-color .15s, box-shadow .15s}
+  input::placeholder{color:#667085; opacity:1}
+  input:focus{outline:none; border-color:var(--gold); box-shadow:0 0 0 3px rgba(185,134,62,.28)}
+  input[aria-invalid=true]{border-color:var(--danger)}
+  input[aria-invalid=true]:focus{box-shadow:0 0 0 3px rgba(180,35,24,.18)}
+  .pw-wrap{position:relative}
+  .pw-wrap input{padding-right:52px}
+  .pw-wrap input::-ms-reveal{display:none}
+  .pw-eye{position:absolute; right:2px; top:2px; width:44px; height:44px; display:inline-flex; align-items:center; justify-content:center;
+    border:0; background:none; color:var(--muted); border-radius:9px; cursor:pointer}
+  .pw-eye:hover{color:var(--navy)}
+  .pw-eye[aria-pressed=true]{color:#8A6216}
+  .code{letter-spacing:.4em; font-size:20px!important; font-weight:600}
+  .hint{margin:8px 0 0; font-size:12px; color:var(--muted)}
+  .field-msg{margin:6px 0 0; font-size:13px; color:var(--danger)}
+  .check{display:flex; align-items:center; gap:10px; min-height:44px; margin:-8px 0 8px; font-weight:500; font-size:14px; cursor:pointer}
+  .check input{width:18px; height:18px; margin:0; accent-color:var(--navy)}
+  .link{font:inherit; font-size:13px; font-weight:600; color:var(--navy); background:none; border:0; padding:0; cursor:pointer; text-decoration:underline;
+    text-decoration-color:var(--gold); text-underline-offset:3px; position:relative}
+  .link::after{content:''; position:absolute; inset:-13px -6px}
+  .submit,.second{display:flex; align-items:center; justify-content:center; gap:10px; width:100%; min-height:48px; padding:0 16px; font-family:inherit; font-size:15px; font-weight:600;
+    border-radius:10px; cursor:pointer; transition:background .15s}
+  .submit{color:#fff; background:var(--navy); border:1px solid var(--navy)}
+  .submit:hover{background:var(--navy-2)}
+  .submit[aria-busy=true]{cursor:progress; background:var(--navy-2)}
+  .second{margin-top:12px; color:var(--navy); background:#fff; border:1px solid var(--control)}
+  .second:hover{background:var(--bg)}
+  .submit:focus-visible,.second:focus-visible,.link:focus-visible,.pw-eye:focus-visible,.check input:focus-visible,a:focus-visible{outline:2px solid var(--gold); outline-offset:2px}
+  .spin{display:none; width:18px; height:18px; border-radius:50%; border:2px solid rgba(255,255,255,.35); border-top-color:#fff; animation:spin .7s linear infinite}
+  [aria-busy=true] .spin{display:block}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .note{display:flex; gap:10px; align-items:flex-start; margin:0 0 20px; padding:12px 14px; border-radius:10px; font-size:14px; border:1px solid}
+  .note svg{flex:none; margin-top:2px}
+  .note.error{color:var(--danger); background:var(--danger-bg); border-color:var(--danger-line)}
+  .note.ok{color:var(--ok); background:var(--ok-bg); border-color:var(--ok-line)}
+  .help{margin:0 0 20px; padding:14px 16px; border-radius:10px; background:var(--gold-tint); border:1px solid var(--gold-light); font-size:13px}
+  .help b{display:block; margin-bottom:2px}
+  .under{margin:16px 0 0; text-align:center; font-size:13px}
+  .foot{width:100%; max-width:440px; font-size:12px; color:var(--muted); display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:4px 20px; text-align:center}
+  .foot a{color:var(--muted); display:inline-flex; align-items:center; min-height:44px; text-underline-offset:3px}
+  .foot a:hover{color:var(--navy)}
+  .secure{display:inline-flex; align-items:center; gap:6px; color:var(--ok); font-weight:600}
+  .foot .copy{flex-basis:100%}
+  [hidden]{display:none!important}
+  @media (max-width:900px){
+    .auth{grid-template-columns:minmax(0,1fr)}
+    .side{display:none}
+    .main{justify-content:flex-start; padding:40px 24px 24px}
+    .main .lockup{display:flex}
   }
-  .wrap{width:100%; max-width:400px}
-  .card{
-    background:var(--card); border-radius:14px; padding:36px 30px 28px;
-    box-shadow:0 24px 60px rgba(0,0,0,.38), 0 2px 6px rgba(0,0,0,.2);
-  }
-  /* The mark is the whole of the masthead now — no wordmark under it, no
-     tagline — so it carries the card on its own and is sized to. */
-  .mark{display:flex; justify-content:center; margin-bottom:4px}
-  .logo-svg{width:128px; height:128px; display:block}
-  .logo-img{max-height:128px; max-width:300px; width:auto; display:block}
-  .rule{height:1px; background:var(--line); margin:24px 0 22px}
-  label{display:block; font-size:12.5px; font-weight:600; margin-bottom:7px; letter-spacing:.2px}
-  input[type=password], input[type=email]{
-    width:100%; padding:12px 13px; font-size:15px; font-family:inherit; color:var(--text);
-    border:1px solid var(--line); border-radius:9px; background:#fff; transition:border-color .15s, box-shadow .15s;
-  }
-  input[type=password]:focus, input[type=email]:focus{
-    outline:none; border-color:var(--gold); box-shadow:0 0 0 3px rgba(185,134,62,.16);
-  }
-  button{
-    width:100%; margin-top:18px; padding:12px 16px; font-family:inherit;
-    font-size:14.5px; font-weight:600; letter-spacing:.3px; color:#fff; cursor:pointer;
-    background:var(--navy); border:1px solid var(--navy); border-radius:9px;
-    transition:background .15s, transform .05s;
-  }
-  button:hover{background:var(--navy-2)}
-  button:active{transform:translateY(1px)}
-  .error{
-    margin:0 0 18px; padding:11px 13px; border-radius:9px; font-size:13px;
-    color:var(--danger); background:rgba(179,67,43,.08); border:1px solid rgba(179,67,43,.25);
-  }
-  .foot{
-    text-align:center; margin-top:22px; font-size:11.5px; color:rgba(255,255,255,.45);
-    letter-spacing:.2px;
-  }
-  @media (max-width:420px){ .card{padding:30px 22px 24px}
-    .logo-svg{width:96px; height:96px} .logo-img{max-height:96px; max-width:220px} }
+  @media (max-width:480px){ .main{padding:24px 16px} .card{padding:24px 20px} h1{font-size:24px} }
+  @media (prefers-reduced-motion:reduce){ .spin{animation-duration:2s} *{transition:none!important} }
 </style>
 </head>
 <body>
-  <div class="wrap">
-    <form class="card" method="POST" action="/login">
-      <input type="hidden" name="next" value="${esc(next)}">
-      <div class="mark">${mark}</div>
-      <div class="rule"></div>
-      ${error ? `<p class="error">${esc(error)}</p>` : ''}
-      <label for="email">Email</label>
-      <input id="email" name="email" type="email" autocomplete="username"
-             autofocus required value="${esc(email)}" placeholder="you@company.com">
-      <label for="password">Password</label>
-      <input id="password" name="password" type="password" autocomplete="current-password"
-             required placeholder="Enter password">
-      <button type="submit">Sign in</button>
-    </form>
-    <div class="foot">Authorised access only</div>
+  <div class="auth">
+    <aside class="side" aria-label="About ${esc(b.name)}">
+      <div class="lockup"><span class="tile">${brandMark(b, 'mark')}</span>
+        <div><div class="word">${esc(b.name)}</div><div class="product">BOSS – DST · Daily Service Tracker</div></div></div>
+      <div class="pitch">
+        <p class="lead">Every client request, tracked from the first call to done.</p>
+        <ul>
+          ${point('live', 'Live for the whole team', 'Work logged by a colleague shows up without a reload.')}
+          ${point('record', 'Nothing goes missing', 'Each service has an owner, a due date and a history of every change.')}
+          ${point('shield', 'Two-step sign-in', 'Turn it on from your profile to confirm each sign-in by email.')}
+        </ul>
+      </div>
+      <small>For authorised ${esc(b.name)} team members.</small>
+    </aside>
+    <main class="main">
+      <div class="wrap">
+        <div class="lockup"><span class="tile">${brandMark(b, 'mark')}</span>
+          <div><div class="word">${esc(b.name)}</div><div class="product">BOSS – DST · Daily Service Tracker</div></div></div>
+        ${form}
+      </div>
+      <footer class="foot">
+        <span class="secure" id="secure" hidden>${authIcon('lock', 14)}Encrypted connection</span>
+        ${links.map(([l, u]) => `<a href="${esc(u)}">${l}</a>`).join('')}
+        <span class="copy">© ${year} ${esc(b.name)}. Authorised access only.</span>
+      </footer>
+    </main>
   </div>
-  <script>/* Signed out: the data BOSS kept in this browser to open quickly goes too. */
-    try { indexedDB.deleteDatabase('boss-cache'); localStorage.removeItem('boss-cache-who'); } catch (e) {}</script>
+  <script>
+    /* Signed out: the data BOSS kept in this browser to open quickly goes too. */
+    try { indexedDB.deleteDatabase('boss-cache'); localStorage.removeItem('boss-cache-who'); } catch (e) {}
+    (function () {
+      if (location.protocol === 'https:') document.getElementById('secure').hidden = false;
+      document.querySelectorAll('.pw-eye').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var i = document.getElementById(b.dataset.for), show = i.type === 'password';
+          i.type = show ? 'text' : 'password';
+          b.setAttribute('aria-pressed', String(show));
+          b.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+        });
+      });
+      var fp = document.getElementById('forgot'), help = document.getElementById('forgot-help');
+      if (fp) fp.addEventListener('click', function () {
+        help.hidden = !help.hidden; fp.setAttribute('aria-expanded', String(!help.hidden));
+      });
+      var form = document.querySelector('form.card');
+      function say(i, msg) {
+        var m = document.getElementById(i.id + '-msg');
+        if (!m) return;
+        m.textContent = msg; m.hidden = !msg;
+        if (msg) i.setAttribute('aria-invalid', 'true'); else i.removeAttribute('aria-invalid');
+      }
+      function wrong(i) {
+        if (i.validity.valueMissing) return i.dataset.need || 'This is needed.';
+        if (i.validity.typeMismatch) return 'That does not look like an email address. Check it and try again.';
+        if (i.validity.tooShort) return 'Use at least ' + i.minLength + ' characters.';
+        if (i.validity.patternMismatch) return 'The code is 6 digits.';
+        if (i.id === 'confirm' && i.value !== document.getElementById('password').value) return 'The two passwords do not match.';
+        return '';
+      }
+      form.noValidate = true;
+      var fields = [].slice.call(form.querySelectorAll('input[required]'));
+      fields.forEach(function (i) { i.addEventListener('input', function () { if (i.getAttribute('aria-invalid')) say(i, wrong(i)); }); });
+      form.addEventListener('submit', function (e) {
+        var b = e.submitter || form.querySelector('.submit');
+        if (!b.formNoValidate) {
+          var first = null;
+          fields.forEach(function (i) { var w = wrong(i); say(i, w); if (w && !first) first = i; });
+          if (first) { e.preventDefault(); first.focus(); return; }
+        }
+        if (b.getAttribute('aria-busy') === 'true') { e.preventDefault(); return; }
+        b.setAttribute('aria-busy', 'true');
+        var l = b.querySelector('.lbl'); if (l && b.dataset.busy) { l.dataset.was = l.textContent; l.textContent = b.dataset.busy; }
+      });
+      window.addEventListener('pageshow', function () {
+        document.querySelectorAll('[aria-busy=true]').forEach(function (b) {
+          b.removeAttribute('aria-busy'); var l = b.querySelector('.lbl'); if (l && l.dataset.was) l.textContent = l.dataset.was;
+        });
+      });
+    })();
+  </script>
 </body>
 </html>`;
+}
+function submitButton(label, busy) {
+  return `<button type="submit" class="submit" data-busy="${esc(busy)}"><span class="spin" aria-hidden="true"></span><span class="lbl">${esc(label)}</span></button>`;
+}
+
+function loginPage({ error = null, info = null, next = '/', email = '' } = {}) {
+  return authShell({ title: 'Sign in', form: `<form class="card" method="POST" action="/login">
+      <input type="hidden" name="next" value="${esc(next)}">
+      <h1>Welcome back</h1>
+      <p class="intro">Sign in to your account.</p>
+      ${authNote('error', error)}${authNote('ok', info)}
+      <div class="field">
+        <div class="field-top"><label for="email">Email</label></div>
+        <input id="email" name="email" type="email" autocomplete="username" inputmode="email" autofocus required
+               value="${esc(email)}" placeholder="name@example.com" aria-describedby="email-msg" data-need="Enter the email you sign in with.">
+        <p class="field-msg" id="email-msg" role="alert" hidden></p>
+      </div>
+      ${passwordField({ id: 'password', label: 'Password', autocomplete: 'current-password', placeholder: 'Enter your password',
+        extra: 'data-need="Enter your password."',
+        aside: '<button type="button" class="link" id="forgot" aria-expanded="false" aria-controls="forgot-help">Forgot password?</button>' })}
+      <div class="help" id="forgot-help" hidden><b>Ask your administrator for a reset link</b>
+        They can send it from your Team Member profile in BOSS. It comes to your registered email, works once, and lasts 24 hours.</div>
+      <label class="check"><input type="checkbox" name="remember" value="1" checked> Remember this device for 7 days</label>
+      <input type="hidden" name="remember_asked" value="1">
+      ${submitButton('Sign in', 'Signing in…')}
+    </form>` });
 }
 
 app.get('/login', (req, res) => {
   if (isSignedIn(req)) return res.redirect(safeNext(req.query.next));
-  const page = loginPage({ next: safeNext(req.query.next) });
-  const done = req.query.done === 'reset'
-    ? page.replace('<div class="rule"></div>', '<div class="rule"></div><p class="error" style="color:var(--ok,#047857);background:rgba(4,120,87,.08);border-color:rgba(4,120,87,.25)">Your password is set. Sign in with it.</p>')
-    : page;
-  res.type('html').set('Cache-Control', 'no-store').send(done);
+  const page = loginPage({ next: safeNext(req.query.next),
+    info: req.query.done === 'reset' ? 'Your password is set. Sign in with it.' : null });
+  res.type('html').set('Cache-Control', 'no-store').send(page);
 });
 
 /* ---------------------------------------------------------------------
@@ -982,24 +1158,18 @@ app.get('/login', (req, res) => {
    the next sign-in; an admin who needs somebody back in sends a reset link.
    --------------------------------------------------------------------- */
 function passwordFormPage({ title, intro, action, hidden = {}, error = null, withCurrent = false }) {
-  const page = loginPage({});
   const hiddenHtml = Object.entries(hidden).map(([k, v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`).join('');
-  const form = `<form class="card" method="POST" action="${esc(action)}" autocomplete="off">
+  return authShell({ title, form: `<form class="card" method="POST" action="${esc(action)}" autocomplete="off">
       ${hiddenHtml}
-      <div class="rule"></div>
-      <h2 style="margin:0 0 6px;font-size:18px">${esc(title)}</h2>
-      <p style="margin:0 0 14px;font-size:13px;opacity:.85">${esc(intro)}</p>
-      ${error ? `<p class="error">${esc(error)}</p>` : ''}
-      ${withCurrent ? `<label for="current">Current password</label>
-      <input id="current" name="current" type="password" autocomplete="current-password" required>` : ''}
-      <label for="password">New password</label>
-      <input id="password" name="password" type="password" autocomplete="new-password" required minlength="8">
-      <label for="confirm">Confirm new password</label>
-      <input id="confirm" name="confirm" type="password" autocomplete="new-password" required minlength="8">
-      <p style="margin:8px 0 0;font-size:12px;opacity:.75">At least 8 characters, with capital and small letters, a number and a symbol.</p>
-      <button type="submit">Set password</button>
-    </form>`;
-  return page.replace(/<form class="card"[\s\S]*?<\/form>/, form);
+      <h1>${esc(title)}</h1>
+      <p class="intro">${esc(intro)}</p>
+      ${authNote('error', error)}
+      ${withCurrent ? passwordField({ id: 'current', label: 'Current password', autocomplete: 'current-password' }) : ''}
+      ${passwordField({ id: 'password', label: 'New password', autocomplete: 'new-password', extra: 'minlength="8" data-need="Choose a password."',
+        hint: 'At least 8 characters, with capital and small letters, a number and a symbol.' })}
+      ${passwordField({ id: 'confirm', label: 'Confirm new password', autocomplete: 'new-password', extra: 'minlength="8" data-need="Type the new password again."' })}
+      ${submitButton('Set password', 'Saving…')}
+    </form>` });
 }
 function checkNewPassword(body) {
   const p = String((body || {}).password || ''), c = String((body || {}).confirm || '');
@@ -1111,6 +1281,8 @@ app.post('/login', (req, res) => {
   }
   const email = String((req.body || {}).email || '').trim();
   const password = String((req.body || {}).password || '');
+  // Only the page that offers the choice can turn it down; any other caller gets the session it always got.
+  const remember = !(req.body || {}).remember_asked || !!(req.body || {}).remember;
   const user = findUserByEmail.get(email);
   // A member who has been deactivated in the CRM cannot sign in. Same message
   // as a wrong password, so the page still says nothing about who exists.
@@ -1129,6 +1301,7 @@ app.post('/login', (req, res) => {
   if (user.two_factor) {
     // The password was right; the session waits for the emailed code.
     const ch = newOtpChallenge(user, 'login', next);
+    ch.remember = remember;
     return sendOtp(ch, (err) => {
       if (err) {
         otpChallenges.delete(ch.id);
@@ -1141,10 +1314,12 @@ app.post('/login', (req, res) => {
       res.redirect('/login/otp');
     });
   }
-  completeSignIn(req, res, user, next);
+  completeSignIn(req, res, user, next, remember);
 });
 
-function completeSignIn(req, res, user, next) {
+/* `remember` false: the cookie has no lifetime of its own, so the browser
+   drops it when it closes. Otherwise the session is kept for the usual 7 days. */
+function completeSignIn(req, res, user, next, remember = true) {
   // They have used the password they were sent, so the copy an admin could
   // read is deleted. Anyone who needs to give them one again issues a new one.
   noteUserLogin.run(user.id);
@@ -1153,7 +1328,7 @@ function completeSignIn(req, res, user, next) {
     httpOnly: true,
     sameSite: 'lax',
     secure: req.secure || req.get('x-forwarded-proto') === 'https',
-    maxAge: SESSION_MAX_AGE_MS,
+    ...(remember ? { maxAge: SESSION_MAX_AGE_MS } : {}),
     path: '/',
   });
   // A password somebody else issued is replaced before anything else.
@@ -1262,24 +1437,20 @@ function noteLoginAlert(req, user) {
 }
 
 function otpPage({ ch, error = null, info = null }) {
-  const page = loginPage({ next: ch.next });
-  const form = `<form class="card" method="POST" action="/login/otp">
-      <div class="rule" style="margin-top:0"></div>
-      <h2 style="margin:0 0 6px;font-size:18px">Enter your sign-in code</h2>
-      <p style="margin:0 0 18px;font-size:13px;color:var(--muted)">We emailed a 6-digit code to
-        <b>${esc(maskEmail(ch.email))}</b>. It expires in 5 minutes.</p>
-      ${error ? `<p class="error">${esc(error)}</p>` : ''}
-      ${info ? `<p class="error" style="color:#166534;background:rgba(22,101,52,.08);border-color:rgba(22,101,52,.25)">${esc(info)}</p>` : ''}
-      <label for="code">Code</label>
-      <input id="code" name="code" type="password" inputmode="numeric" autocomplete="one-time-code"
-             maxlength="6" pattern="[0-9]{6}" autofocus required placeholder="123456"
-             style="width:100%;padding:12px 13px;font-size:18px;letter-spacing:6px;border:1px solid var(--line);border-radius:9px">
-      <button type="submit">Verify and sign in</button>
-      <button type="submit" formaction="/login/otp/resend" formnovalidate
-        style="background:#fff;color:var(--navy);margin-top:10px">Send a new code</button>
-      <p style="margin:16px 0 0;font-size:12.5px;text-align:center"><a href="/login">Use a different account</a></p>
-    </form>`;
-  return page.replace(/<form class="card"[\s\S]*?<\/form>/, () => form);
+  return authShell({ title: 'Enter your code', form: `<form class="card" method="POST" action="/login/otp">
+      <h1>Enter your sign-in code</h1>
+      <p class="intro">We emailed a 6-digit code to <b>${esc(maskEmail(ch.email))}</b>. It expires in 5 minutes.</p>
+      ${authNote('error', error)}${authNote('ok', info)}
+      <div class="field">
+        <div class="field-top"><label for="code">Code</label></div>
+        <input id="code" class="code" name="code" type="password" inputmode="numeric" autocomplete="one-time-code"
+               maxlength="6" pattern="[0-9]{6}" autofocus required placeholder="123456" aria-describedby="code-msg" data-need="Enter the 6-digit code.">
+        <p class="field-msg" id="code-msg" role="alert" hidden></p>
+      </div>
+      ${submitButton('Verify and sign in', 'Checking…')}
+      <button type="submit" class="second" formaction="/login/otp/resend" formnovalidate>Send a new code</button>
+      <p class="under"><a class="link" href="/login">Use a different account</a></p>
+    </form>` });
 }
 function otpChallengeOf(req) {
   const ch = otpChallenges.get(readCookie(req, OTP_COOKIE) || '');
@@ -1312,7 +1483,7 @@ app.post('/login/otp', (req, res) => {
   const user = findUserById.get(ch.userId);
   if (!user || user.active === 0) return otpRestart(res, 'That email and password do not match.');
   res.clearCookie(OTP_COOKIE, { path: '/login' });
-  completeSignIn(req, res, user, ch.next);
+  completeSignIn(req, res, user, ch.next, ch.remember !== false);
 });
 app.post('/login/otp/resend', (req, res) => {
   res.set('Cache-Control', 'no-store');
@@ -1342,7 +1513,8 @@ app.get('/logout',  (req, res) => { res.clearCookie(COOKIE, { path: '/' }); res.
 const PUBLIC_DIR = path.join(__dirname, 'public');
 function isPublicCodeFile(req) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return false;
-  if (!/\.(js|css)$/.test(req.path) || req.path.startsWith('/api/')) return false;
+  // …and the typeface and the firm's mark, which the sign-in page itself is drawn with.
+  if (!(/\.(js|css)$/.test(req.path) || /^\/(fonts\/[\w-]+\.woff2|brand\/[\w-]+\.svg)$/.test(req.path)) || req.path.startsWith('/api/')) return false;
   const file = path.resolve(PUBLIC_DIR, '.' + decodeURIComponent(req.path));
   if (!file.startsWith(PUBLIC_DIR + path.sep)) return false;
   try { return fs.statSync(file).isFile(); } catch (e) { return false; }
@@ -2269,7 +2441,7 @@ function compOffGuard(before, after) {
    its work, says so, and asks to be reloaded. */
 const BUILD_ID = (() => {
   const h = crypto.createHash('sha1');
-  ['server.js', 'public/index.html', 'public/client-import.js', 'public/multi-asset.js', 'public/client-merge.js', 'public/import-compare.js', 'public/book-aum.js', 'public/import-templates.js', 'public/import-management.js', 'public/marketing-creatives.js', 'public/systematic-plans.js', 'public/rta-import.js', 'public/insurance-flow.js', 'public/pagination.js', 'public/record-notes.js', 'public/skill-center.js', 'public/skill-center.css', 'public/sdc-video-library.js', 'skill-center-server.js', 'lms-videos.js', 'public/review/review-report.js',
+  ['server.js', 'public/index.html', 'public/boss-ui.js', 'public/boss-ui.css', 'public/client-import.js', 'public/multi-asset.js', 'public/client-merge.js', 'public/import-compare.js', 'public/book-aum.js', 'public/import-templates.js', 'public/import-management.js', 'public/marketing-creatives.js', 'public/systematic-plans.js', 'public/rta-import.js', 'public/insurance-flow.js', 'public/pagination.js', 'public/record-notes.js', 'public/skill-center.js', 'public/skill-center.css', 'public/sdc-video-library.js', 'skill-center-server.js', 'lms-videos.js', 'public/review/review-report.js',
     /* this copy's own page scripts */ 'public/boss-calls.js', 'public/boss-riya-chat.js', 'public/riya-voice-hud.js', 'public/riya-guard.js', 'boss-riya-bridge.js', 'endpoint-guard.js', 'sop-pdf-generator.js', 'public/ria-quartiles.js', 'public/appraisal-engine.js', 'access.js', 'chat.js', 'calls.js']
     .forEach((f) => { try { h.update(fs.readFileSync(path.join(__dirname, f))); } catch (e) { /* a file that is not there is not part of the build */ } });
   return h.digest('hex').slice(0, 12);
