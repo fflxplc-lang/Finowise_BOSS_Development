@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="freedom-lifex">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -75,9 +75,9 @@
      reading a figure, so it is not used as decoration. --gold is the accent for
      marks and edges; --gold-deep is the same gold taken down far enough to carry
      white text or to be read as text itself. The status set is in boss-ui.css. */
-  --navy:#0F1B2D; --navy-ink:#0F1B2D; --navy-2:#152541; --gold:#B9863E; --gold-deep:#8A6216; --gold-light:#FBF5EB;
-  --bg:#F6F8FB; --card:#FFFFFF; --line:#E6EAF0; --text:#101828; --muted:#475467;
-  --ok:#067647; --warn:#B54708; --danger:#B42318; --info:#175CD3;
+  --navy:#062F35; --navy-ink:#062F35; --navy-2:#0B464E; --gold:#D9481E; --gold-deep:#B93510; --gold-light:#FFF1EB;
+  --bg:#F4F7F8; --card:#FFFFFF; --line:#DCE5E7; --text:#0D2327; --muted:#4A6064;
+  --ok:#067647; --warn:#B54708; --danger:#B42318; --info:#0B5C6B;
   --purple:#6D28D9; --teal:#0E7490; --pink:#BE185D; --amber:#B45309;
   --cw-accent:#B9863E;
   /* ---- the shape of things ----
@@ -93,15 +93,15 @@
   --shadow-soft:0 10px 40px rgba(15,27,45,.08), 0 2px 8px rgba(0,0,0,.04);
   --shadow-lift:0 18px 44px rgba(15,27,45,.14), 0 4px 12px rgba(0,0,0,.06);
   --edge:rgba(0,0,0,.05);          /* the hairline the assessment draws cards with */
-  --ring:0 0 0 3px rgba(15,27,45,.22);   /* one focus ring, everywhere */
-  --ring-gold:0 0 0 3px rgba(185,134,62,.26);
+  --ring:0 0 0 3px color-mix(in srgb,var(--navy) 22%,transparent);   /* one focus ring, everywhere */
+  --ring-gold:0 0 0 3px color-mix(in srgb,var(--gold) 26%,transparent);
   --ease:cubic-bezier(.4,0,.2,1);
   /* How long an interaction takes to land. Everything in the left rail reads
      from this one number, so the whole navigation moves at one speed. */
   --nav-t:180ms;
   /* ---- spacing, so padding is chosen rather than typed ---- */
   --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:22px; --sp-6:32px;
-  --grad:linear-gradient(135deg,#0F1B2D 0%,#152541 60%,#B9863E 100%);
+  --grad:linear-gradient(135deg,#062F35 0%,#0B464E 60%,#D9481E 100%);
   --top-h:64px;         /* the top bar, and where everything sticky starts */
   /* Plus Jakarta Sans is served from this site (public/fonts), so it draws the same on every
      network. Its figures are tabular, which is what lines a column of money up. */
@@ -210,12 +210,12 @@ html.dark.light-sidebar .nav-item{color:var(--text)}
 /* Hover and the active state shared one rule here, so passing the pointer
    over the module you were already in told you nothing. They are separate
    now, and hover on the active one lifts it rather than levelling it. */
-html.dark.light-sidebar .nav-item.active{background:rgba(185,134,62,.20);
+html.dark.light-sidebar .nav-item.active{background:color-mix(in srgb,var(--gold) 20%,transparent);
   background:color-mix(in srgb,var(--gold) 20%,transparent);color:var(--navy-ink)}
 @media (hover:hover){
   html.dark.light-sidebar .nav-item:hover{background:rgba(255,255,255,.06);color:var(--navy-ink);
     box-shadow:inset 0 0 0 1px var(--edge)}
-  html.dark.light-sidebar .nav-item.active:hover{background:rgba(185,134,62,.28);
+  html.dark.light-sidebar .nav-item.active:hover{background:color-mix(in srgb,var(--gold) 28%,transparent);
     background:color-mix(in srgb,var(--gold) 28%,transparent);
     box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--gold) 46%,transparent)}
 }
@@ -235,10 +235,10 @@ html.light-sidebar .brand-mark b{color:var(--gold)}
 html.light-sidebar .brand-sub{color:var(--muted)}
 html.light-sidebar .nav-group-label{color:#5F6B7A}
 html.light-sidebar .nav-item{color:var(--text);opacity:.82}
-html.light-sidebar .nav-item.active{background:rgba(185,134,62,.13);
+html.light-sidebar .nav-item.active{background:color-mix(in srgb,var(--gold) 13%,transparent);
   background:color-mix(in srgb,var(--gold) 13%,transparent);
   color:var(--navy-ink);opacity:1;
-  box-shadow:inset 0 0 0 1px rgba(185,134,62,.3);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--gold) 30%,transparent);
   box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--gold) 30%,transparent)}
 html.light-sidebar .nav-item.active .nav-icon{filter:saturate(1.3)}
 html.light-sidebar .nav-item:active{background:rgba(15,27,45,.10)}
@@ -246,9 +246,9 @@ html.light-sidebar .nav-item:active{background:rgba(15,27,45,.10)}
   html.light-sidebar .nav-item:hover{background:rgba(15,27,45,.065);color:var(--navy-ink);opacity:1;
     box-shadow:inset 0 0 0 1px var(--line)}
   html.light-sidebar .nav-item:hover .nav-icon{filter:saturate(1.35) brightness(1.02)}
-  html.light-sidebar .nav-item.active:hover{background:rgba(185,134,62,.2);
+  html.light-sidebar .nav-item.active:hover{background:color-mix(in srgb,var(--gold) 20%,transparent);
     background:color-mix(in srgb,var(--gold) 20%,transparent);
-    box-shadow:inset 0 0 0 1px rgba(185,134,62,.44);
+    box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--gold) 44%,transparent);
     box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--gold) 44%,transparent)}
 }
 html.light-sidebar .nav-item:focus-visible{box-shadow:var(--ring)}
@@ -280,7 +280,7 @@ a{color:inherit}
 .topnav-right{display:flex;align-items:center;gap:6px;position:relative}
 .notif-badge{position:relative}
 .pw-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;
-  background:rgba(185,134,62,.12);border:1px solid rgba(185,134,62,.3);border-radius:6px;padding:1px 6px}
+  background:color-mix(in srgb,var(--gold) 12%,transparent);border:1px solid color-mix(in srgb,var(--gold) 30%,transparent);border-radius:6px;padding:1px 6px}
 .notif-panel{position:absolute;right:0;top:38px;width:340px;max-width:92vw;background:var(--card);
   border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 34px rgba(16,24,40,.18);z-index:60;overflow:hidden}
 .notif-head{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;
@@ -541,19 +541,19 @@ html.light-sidebar .nav-group-header:active{background:rgba(15,27,45,.10)}
    Appearance screen writes, so a practice on teal gets a teal rail rather
    than the brand orange; the literal above it is what an engine without
    colour-mixing falls back to. */
-.nav-item.active{background:rgba(185,134,62,.18);
+.nav-item.active{background:color-mix(in srgb,var(--gold) 18%,transparent);
   background:color-mix(in srgb,var(--gold) 20%,transparent);
   color:#fff;font-weight:600;
-  box-shadow:inset 0 0 0 1px rgba(185,134,62,.34);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--gold) 34%,transparent);
   box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--gold) 34%,transparent)}
 .nav-item.active::before{background:var(--gold);opacity:1;transform:translateY(-50%) scaleY(1)}
 .nav-item.active .nav-icon{filter:saturate(1.5) brightness(1.12)}
 /* Hover lifts the module you are in. It never flattens it back to a plain
    one, which is what a shared :hover rule would do. */
 @media (hover:hover){
-  .nav-item.active:hover{background:rgba(185,134,62,.26);
+  .nav-item.active:hover{background:color-mix(in srgb,var(--gold) 26%,transparent);
     background:color-mix(in srgb,var(--gold) 28%,transparent);
-    box-shadow:inset 0 0 0 1px rgba(185,134,62,.48);
+    box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--gold) 48%,transparent);
     box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--gold) 48%,transparent)}
   .nav-item.active:hover::before{opacity:1;transform:translateY(-50%) scaleY(1)}
   .nav-item.active:hover .nav-icon{transform:scale(1.1)}
@@ -659,13 +659,13 @@ html.light-sidebar .nav-group-inner::before{background:var(--line)}
 .btn{border:1px solid var(--line);background:var(--card);padding:8px 15px;border-radius:var(--pill);font-size:13px;
   cursor:pointer;font-weight:600;color:var(--text);font-family:inherit;line-height:1.35;
   transition:background .18s var(--ease),border-color .18s var(--ease),box-shadow .18s var(--ease),transform .12s var(--ease)}
-.btn:hover{background:var(--gold-light);border-color:rgba(185,134,62,.35)}
+.btn:hover{background:var(--gold-light);border-color:color-mix(in srgb,var(--gold) 35%,transparent)}
 .btn:active{transform:translateY(1px)}
 .btn:focus-visible{outline:none;box-shadow:var(--ring)}
 .btn.primary{background:var(--navy);color:#fff;border-color:var(--navy-ink)}
 .btn.primary:hover{background:var(--navy-2);border-color:var(--navy-2);box-shadow:0 6px 18px rgba(15,27,45,.25)}
 .btn.gold{background:var(--gold-deep);border-color:var(--gold-deep);color:#fff}
-.btn.gold:hover{background:var(--gold);border-color:var(--gold);box-shadow:0 6px 18px rgba(185,134,62,.3)}
+.btn.gold:hover{background:var(--gold);border-color:var(--gold);box-shadow:0 6px 18px color-mix(in srgb,var(--gold) 30%,transparent)}
 .btn.gold:focus-visible{box-shadow:var(--ring-gold)}
 .btn.ghost{border:none;background:transparent;color:var(--info);padding:6px 6px;border-radius:var(--radius-xs)}
 .btn.ghost:hover{background:var(--gold-light);color:var(--gold-deep)}
@@ -1247,8 +1247,8 @@ html.dark .inc-result-band{color:#2a1f00}
 .ria-dash-tab.on{background:var(--text);color:var(--card);border-color:var(--text)}
 .ria-chart{padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--card);box-shadow:0 1px 2px rgba(10,25,49,.04)}
 .ria-chart-h{display:flex;justify-content:space-between;gap:8px;align-items:center;font-weight:600;font-size:13px}
-.ria-tag{font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;background:rgba(185,134,62,.12);color:#C2410C;white-space:nowrap}
-.ria-suggest{border-color:rgba(185,134,62,.35)}
+.ria-tag{font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;background:color-mix(in srgb,var(--gold) 12%,transparent);color:#C2410C;white-space:nowrap}
+.ria-suggest{border-color:color-mix(in srgb,var(--gold) 35%,transparent)}
 .ria-kpi-card{padding:8px}
 .ria-subs,.ria-list{display:flex;flex-direction:column;gap:4px;margin:8px 0 2px}
 .ria-sub{all:unset;cursor:pointer;padding:7px 12px;border:1px solid var(--line);border-radius:var(--radius-xs);background:var(--card);font-size:12.5px;color:var(--navy)}
@@ -1449,7 +1449,7 @@ html.dark tr.imp-bad td{background:rgba(248,113,113,.08)}
 .dwtg tr.dwtg-hour td{border-top:1px solid var(--line)}
 .dwtg tr.dwtg-outer td.dwtg-cell{background:rgba(0,0,0,.018)}
 .dwtg td.dwtg-offcell{background:repeating-linear-gradient(45deg,transparent,transparent 7px,rgba(0,0,0,.025) 7px,rgba(0,0,0,.025) 14px)}
-.dwtg td.dwtg-todaycol{box-shadow:inset 2px 0 0 rgba(185,134,62,.35)}
+.dwtg td.dwtg-todaycol{box-shadow:inset 2px 0 0 color-mix(in srgb,var(--gold) 35%,transparent)}
 .dwtg .dwtg-chip{position:absolute;display:block;box-sizing:border-box;border-radius:5px;padding:3px 6px;margin:1px 0;border-left:3px solid var(--info);cursor:pointer;color:var(--navy-ink);line-height:1.25;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .dwtg .dwtg-chip .dwt-block-title{font-weight:700;text-transform:none}
 .dwtg .dwtg-chip.dwtg-cont{opacity:.72}
@@ -1470,10 +1470,10 @@ html.dark tr.imp-bad td{background:rgba(248,113,113,.08)}
 .dwtg-untimed-days{flex-basis:100%;display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;max-height:260px;overflow:auto;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
 .dwtg-untimed-day b{display:block;font-size:11.5px;margin-bottom:4px;color:var(--navy-ink)}
 .dwtg .dwtg-copies{font-size:9.5px;font-weight:700;background:rgba(0,0,0,.1);border-radius:4px;padding:0 4px;margin-left:3px}
-.dwtg td.dwtg-many{background:rgba(185,134,62,.05)}
+.dwtg td.dwtg-many{background:color-mix(in srgb,var(--gold) 5%,transparent)}
 .dwtg .dwt-slot{position:static;height:100%;min-height:32px;border:none;display:flex;align-items:center;justify-content:center;border-radius:5px;font-size:10px}
 .dwtg .dwtg-avail{background:color-mix(in srgb, var(--av) 55%, transparent);color:var(--muted);letter-spacing:.3px;min-height:32px;display:flex;align-items:center;justify-content:center;border-radius:5px;font-size:10px}
-.dwtg .dwt-slot:hover{background:rgba(185,134,62,.12);color:var(--navy-ink)}
+.dwtg .dwt-slot:hover{background:color-mix(in srgb,var(--gold) 12%,transparent);color:var(--navy-ink)}
 .dwtg .dwtg-empty:hover::after{content:'+';font-size:13px;color:var(--danger)}
 .dwtg thead tr.dwtg-flexrow th{top:auto;position:static;background:var(--bg);border-bottom:2px solid var(--line);padding:3px;text-align:left;font-weight:400;vertical-align:top}
 .dwtg thead{position:sticky;top:0;z-index:4}
@@ -1485,13 +1485,13 @@ html.dark tr.imp-bad td{background:rgba(248,113,113,.08)}
 .dwt-col{flex:1 1 0;min-width:124px;border-right:1px solid var(--line)}
 .dwt-col:last-child{border-right:none}
 .dwt-nonworking{background:repeating-linear-gradient(45deg,transparent,transparent 7px,rgba(0,0,0,.025) 7px,rgba(0,0,0,.025) 14px)}
-.dwt-today .dwt-colhead{background:rgba(185,134,62,.12)}
+.dwt-today .dwt-colhead{background:color-mix(in srgb,var(--gold) 12%,transparent)}
 .dwt-colhead{padding:7px 8px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:1px;position:sticky;top:0;background:var(--card);z-index:2}
 .dwt-colhead b{font-size:11px;letter-spacing:.4px;color:var(--navy-ink)}
 .dwt-colhead span{font-size:10.5px;color:var(--muted)}
 .dwt-colbody{position:relative}
 .dwt-slot{position:absolute;left:0;right:0;height:26px;border-bottom:1px dotted var(--line);cursor:pointer}
-.dwt-slot:hover{background:rgba(185,134,62,.09)}
+.dwt-slot:hover{background:color-mix(in srgb,var(--gold) 9%,transparent)}
 .dwt-block{position:absolute;left:3px;right:3px;border-radius:6px;padding:3px 6px;overflow:hidden;cursor:pointer;font-size:11px;line-height:1.25;border-left:3px solid var(--info);background:#dbe8ed;color:var(--navy-ink);z-index:1}
 .dwt-block:hover{filter:brightness(.97);z-index:2}
 .dwt-block-title{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -1542,7 +1542,7 @@ html.dark tr.imp-bad td{background:rgba(248,113,113,.08)}
 .arc-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:6px}
 .arc-cell{min-height:88px;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:5px}
 .arc-cell-empty{background:transparent;border:none}
-.arc-today{border-color:var(--gold);box-shadow:0 0 0 2px rgba(185,134,62,.18)}
+.arc-today{border-color:var(--gold);box-shadow:0 0 0 2px color-mix(in srgb,var(--gold) 18%,transparent)}
 .arc-daynum{font-size:12px;color:var(--muted);margin-bottom:3px}
 .arc-chip{font-size:12px;background:#dbe8ed;color:var(--navy-ink);border-radius:4px;padding:2px 5px;margin-bottom:2px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .arc-chip:hover{filter:brightness(.96)}
@@ -2221,7 +2221,7 @@ html.dark .cp-count{background:rgba(180,83,9,.2)}
 .dur-col-h{font-size:12px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted);text-align:center;padding-bottom:4px}
 .dur-col-list{height:148px;overflow-y:auto;border:1px solid var(--line);border-radius:7px}
 .dur-opt{padding:4px 0;text-align:center;font-size:12.5px;cursor:pointer}
-.dur-opt:hover{background:rgba(185,134,62,.12)}
+.dur-opt:hover{background:color-mix(in srgb,var(--gold) 12%,transparent)}
 .dur-opt.on{background:var(--navy);color:#fff;font-weight:700}
 .dur-pop-foot{display:flex;flex-direction:column;justify-content:flex-end;gap:6px;padding-left:2px}
 .alloc-sugg{position:relative}
@@ -3263,7 +3263,7 @@ html.dark .dwt-quickdone{background:#0F172A}
   .chat-bubble{max-width:85%}
 }
 html.dark .chat-msg.mine .chat-bubble{background:rgba(52,211,153,.16);border-color:rgba(52,211,153,.28)}
-html.dark .chat-item.on{background:rgba(185,134,62,.14)}
+html.dark .chat-item.on{background:color-mix(in srgb,var(--gold) 14%,transparent)}
 /* ---- the RIA AI Assistant ----
    A panel beside the page rather than a page of its own, so opening it
    never costs the work in progress behind it. */
@@ -3386,7 +3386,7 @@ html.dark .chat-item.on{background:rgba(185,134,62,.14)}
 .ai-open-btn.ai-fab span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .ai-open-btn.ai-fab svg{width:27px;height:27px;animation:aiSpin 7s linear infinite;transform-origin:50% 50%}
 .ai-open-btn.ai-fab:hover{transform:scale(1.06);box-shadow:0 14px 30px rgba(194,65,12,.42)}
-.ai-open-btn.ai-fab.on{box-shadow:0 0 0 4px rgba(185,134,62,.25),0 10px 26px rgba(194,65,12,.35)}
+.ai-open-btn.ai-fab.on{box-shadow:0 0 0 4px color-mix(in srgb,var(--gold) 25%,transparent),0 10px 26px rgba(194,65,12,.35)}
 @keyframes aiSpin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.ai-open-btn.ai-fab svg{animation:none}}
 @media (max-width:600px){.ai-open-btn.ai-fab{right:14px;bottom:14px;width:50px;height:50px}}
@@ -3553,8 +3553,8 @@ html,body{overflow-x:hidden;max-width:100%}
 .ria-dash-tab.on{background:var(--text);color:var(--card);border-color:var(--text)}
 .ria-chart{padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--card);box-shadow:0 1px 2px rgba(10,25,49,.04)}
 .ria-chart-h{display:flex;justify-content:space-between;gap:8px;align-items:center;font-weight:600;font-size:13px}
-.ria-tag{font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;background:rgba(185,134,62,.12);color:#C2410C;white-space:nowrap}
-.ria-suggest{border-color:rgba(185,134,62,.35)}
+.ria-tag{font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;background:color-mix(in srgb,var(--gold) 12%,transparent);color:#C2410C;white-space:nowrap}
+.ria-suggest{border-color:color-mix(in srgb,var(--gold) 35%,transparent)}
 .ria-kpi-card{padding:8px}
 .ria-desk{margin:2px 0 4px}
 .ria-greet{font-size:16px;font-weight:700;color:var(--navy);margin:0 0 2px}
@@ -3793,7 +3793,7 @@ html.dark #aiTurns .ria-tile:hover{border-color:var(--teal,#5EC2DE)!important;bo
 .ria-live-badge.off .ria-live-dot{animation:none}
 @keyframes riaPulse{0%{transform:scale(.9);opacity:.7}50%{transform:scale(1.3);opacity:1}100%{transform:scale(.9);opacity:.7}}
 #aiTurns .ria-welcome-sub{font-size:12.5px;color:var(--muted,#5F6B7A);margin:4px 0 12px;line-height:1.45}
-.ria-ctx-pill{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;background:linear-gradient(135deg,rgba(15,27,45,.06),rgba(185,134,62,.06));
+.ria-ctx-pill{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;background:linear-gradient(135deg,rgba(15,27,45,.06),color-mix(in srgb,var(--gold) 6%,transparent));
   border:1px solid rgba(15,27,45,.15);border-radius:10px;padding:7px 11px;margin:0 0 12px;font-size:12px;color:var(--text)}
 .ria-ctx-btns{display:flex;gap:4px;flex-wrap:wrap}
 .ria-ctx-btn{background:var(--card,#fff);border:1px solid var(--line,#e2e8f0);border-radius:6px;padding:2px 7px;font-size:12px;font-weight:600;color:var(--navy,#164B5E);cursor:pointer;transition:all .15s ease}
@@ -39580,7 +39580,11 @@ const PREVIOUS_SHIPPED_LOGO_SIG = 'iVBORw0KGgoAAAANSUhEUgAAAlgAAAH7CAYAAAAQBuEBA
    better than 5:1 — the accent itself is for marks and edges, not for
    lettering. The other presets are kept for anyone who had chosen one. */
 const THEME_PRESETS = {
-  'freedom-lifex': {label:'Freedom LifeX (Navy & Gold)', navy:'#0F1B2D', navy2:'#152541', gold:'#B9863E', goldDeep:'#8A6216', goldLight:'#FBF5EB', goldLift:'#E3BE85', navyLift:'#B7CBEA'},
+  /* Dark teal rail, white canvas, a coral accent (02-01-2027). goldDeep is the coral taken
+     down far enough to carry white text at AA (5.9:1) and to be read as text itself. */
+  'freedom-lifex': {label:'Freedom LifeX (Teal & Coral)', navy:'#062F35', navy2:'#0B464E', gold:'#D9481E', goldDeep:'#B93510', goldLight:'#FFF1EB', goldLift:'#F4A27F', navyLift:'#8FCEE0'},
+  // What 'freedom-lifex' was from 30-12-2026 to 02-01-2027, for a firm that would rather keep it.
+  'navy-gold-2026': {label:'Navy & Gold (30 Dec look)', navy:'#0F1B2D', navy2:'#152541', gold:'#B9863E', goldDeep:'#8A6216', goldLight:'#FBF5EB', goldLift:'#E3BE85', navyLift:'#B7CBEA'},
   // What 'freedom-lifex' was until 30-12-2026, for a firm that would rather keep it.
   'lifex-teal': {label:'Teal & Orange (earlier look)', navy:'#164B5E', navy2:'#1E6B85', gold:'#F25C2A', goldDeep:'#C2410C', goldLight:'#FFF1E8', goldLift:'#FB923C', navyLift:'#8FCEE0'},
   'navy-gold': {label:'Navy & Gold', navy:'#0F1B2D', navy2:'#152541', gold:'#B9863E', goldDeep:'#8A6216', goldLight:'#E8D3AE'},
@@ -39590,6 +39594,8 @@ const THEME_PRESETS = {
 };
 function applyTheme(themeId){
   const t = THEME_PRESETS[themeId] || THEME_PRESETS['freedom-lifex'];
+  // boss-ui.css draws the teal rail and the white top bar for the house theme only.
+  document.documentElement.dataset.theme = THEME_PRESETS[themeId] ? themeId : 'freedom-lifex';
   const root = document.documentElement.style;
   const dark = document.documentElement.classList.contains('dark');
   root.setProperty('--navy', t.navy);
