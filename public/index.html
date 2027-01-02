@@ -33458,10 +33458,31 @@ function viewInsModule(view){
     closed: p=>p.status==='Closed',
   };
   rows = applyCardFilter(mod, rows, tests);
-  rows = rows.slice().sort((a, b)=>String(a.insNextDueDate || '9999').localeCompare(String(b.insNextDueDate || '9999')));
+  /* The toolbar: RM and sort are this page's own; Status is the same filter as the cards above. */
+  const rmKey = '_insRm_' + view, sortKey = '_insSort_' + view;
+  const rmOf = p => teamName((insPolicyClient(p) || {}).rmName) || '';
+  const rms = Array.from(new Set(all.map(rmOf).filter(Boolean))).sort();
+  if(window[rmKey] && rms.indexOf(window[rmKey]) < 0) window[rmKey] = '';
+  if(window[rmKey]) rows = rows.filter(p=>rmOf(p) === window[rmKey]);
+  const sort = window[sortKey] || 'due';
+  const clientOf = p => String((insPolicyClient(p) || {}).cmsName || '');
+  rows = rows.slice().sort(sort === 'premium' ? (a, b)=>(Number(b.insPremium) || 0) - (Number(a.insPremium) || 0)
+    : sort === 'client' ? (a, b)=>clientOf(a).localeCompare(clientOf(b))
+    : (a, b)=>String(a.insNextDueDate || '9999').localeCompare(String(b.insNextDueDate || '9999')));
+  window._insShown = window._insShown || {}; window._insShown[view] = rows.map(p=>p.id);
+  const statusOpts = [['', 'All statuses'], ['active', 'In Force'], ['due', 'Due in 30 Days'], ['overdue', 'Overdue'], ['ppt', INS_PPT_STATUS], ['closed', 'Closed']];
+  const on = cardFilterOn(mod);
+  const narrowed = !!(on || window[rmKey] || String(window[searchKey] || '').trim());
+  const sub = {inslife:'Renewals, premiums & paying terms', inshealth:'Renewals & their history', insgeneral:'Motor, home & other policies · renewals'}[view] || '';
+  const mayExport = can(mod, 'export') || isAdmin();
+  const emptyRow = all.length && narrowed
+    ? `<tr><td colspan="7" class="empty"><div class="ui-empty">${uiIcon('search', 24)}<b>No policies match</b><p>Try another search or status.</p>
+        <button type="button" class="btn sm" onclick="window['${searchKey}']=''; window['${rmKey}']=''; window['${cardFilterKey(mod)}']=''; render()">Clear filters</button></div></td></tr>`
+    : `<tr><td colspan="7" class="empty"><div class="ui-empty"><span class="ui-empty-i">${uiIcon('shield-check', 26)}</span>
+        <b>No delivered ${esc(m.short.toLowerCase())} policies yet</b><p>Policies appear here automatically once completed in the CMS Insurance journey.</p>
+        ${can('CMS', 'view') && viewIsLive('cms') ? `<button type="button" class="btn primary" onclick="navigate('cms')">Go to CMS Insurance →</button>` : ''}</div></td></tr>`;
   return `
-    ${moduleHeader({title:m.label, subtitle: all.length + ' ' + (all.length===1 ? 'policy' : 'policies')
-      + ' · premiums, renewals and the end of the paying term, after the CMS journey has delivered the policy'})}
+    ${moduleHeader({title:m.label, subtitle: all.length + ' ' + (all.length===1 ? 'policy' : 'policies') + (sub ? ' · ' + sub : '')})}
     <div id="insKpis">${kpiCards([
       filterCard(mod, '', 'Total Policies', all.length),
       filterCard(mod, 'active', 'In Force', n(tests.active), 'ok'),
@@ -33471,10 +33492,21 @@ function viewInsModule(view){
       filterCard(mod, 'closed', 'Closed', n(tests.closed)),
     ])}</div>
     ${cardFilterNote(mod, {active:'In Force', due:'Due in 30 Days', overdue:'Overdue', ppt:INS_PPT_STATUS, closed:'Closed'})}
-    ${listSearchRow({stateKey:searchKey, live:true})}
+    <div class="ins-tools">
+      ${listSearchRow({stateKey:searchKey, live:true})}
+      <div class="ins-tools-r">
+        <select class="list-sort" aria-label="Status" onchange="window['${cardFilterKey(mod)}']=this.value; window[stageFilterKey('${mod}')]=null; render()">
+          ${statusOpts.map(([v, l])=>`<option value="${v}" ${on===v?'selected':''}>${esc(l)}</option>`).join('')}</select>
+        ${rms.length ? `<select class="list-sort" aria-label="RM" onchange="window['${rmKey}']=this.value; render()">
+          <option value="">All RMs</option>${rms.map(r=>`<option value="${esc(r)}" ${window[rmKey]===r?'selected':''}>${esc(r)}</option>`).join('')}</select>` : ''}
+        <select class="list-sort" aria-label="Sort" onchange="window['${sortKey}']=this.value; render()">
+          ${[['due', 'Next premium (soonest)'], ['premium', 'Premium (highest)'], ['client', 'Client (A–Z)']].map(([v, l])=>`<option value="${v}" ${sort===v?'selected':''}>${esc(l)}</option>`).join('')}</select>
+        ${mayExport ? `<button type="button" class="btn sm" onclick="insExportCsv('${view}')" ${rows.length ? '' : 'disabled title="Nothing to export"'}>${uiIcon('download', 16)}Export CSV</button>` : ''}
+      </div>
+    </div>
     <div class="table-wrap">
       <table id="insPolicyTable">
-        <thead><tr><th>Client</th><th>Policy No.</th><th>Company · Plan</th><th>Premium</th><th>Next Premium</th><th>Status</th><th>RM</th></tr></thead>
+        <thead><tr><th>Client</th><th>Policy No.</th><th>Company · Plan</th><th class="num">Premium</th><th class="num">Next Premium</th><th>Status</th><th>RM</th></tr></thead>
         <tbody>
           ${rows.map(p=>{
             const c = insPolicyClient(p) || {};
@@ -33482,14 +33514,26 @@ function viewInsModule(view){
               <td style="font-weight:700">${esc(c.cmsName || '—')}</td>
               <td><span class="badge muted">${esc(p.insPolicyNo || '—')}</span></td>
               <td>${esc([insCompanyName(p), p.insPlanName].filter(Boolean).join(' · ') || '—')}${insTypeOf(p) ? `<div class="small-note" style="margin:0">${esc(insTypeOf(p))}</div>` : ''}</td>
-              <td>${esc(insMoney(p.insPremium) || '—')}${p.insPremiumFrequency ? `<div class="small-note" style="margin:0">${esc(p.insPremiumFrequency)}</div>` : ''}</td>
-              <td>${insDueCell(p)}</td>
+              <td class="num">${esc(insMoney(p.insPremium) || '—')}${p.insPremiumFrequency ? `<div class="small-note" style="margin:0;font-weight:400">${esc(p.insPremiumFrequency)}</div>` : ''}</td>
+              <td class="num">${insDueCell(p)}</td>
               <td>${insStatusBadge(p)}</td>
               <td style="color:var(--info)">${esc(teamName(c.rmName) || '—')}</td>
-            </tr>`;}).join('') || `<tr><td colspan="7" class="empty">No ${esc(m.short.toLowerCase())} policies match. A policy is filed here when its CMS insurance journey is completed.</td></tr>`}
+            </tr>`;}).join('') || emptyRow}
         </tbody>
       </table>
     </div>`;
+}
+/* The rows the page is showing, as they are filtered and sorted, as a CSV: only what this person can see. */
+function insExportCsv(view){
+  const m = INS_MODULES[view]; if(!m || !(can(m.mod, 'export') || isAdmin())) return;
+  const ids = (window._insShown || {})[view] || [];
+  const byId = {}; insModuleRows(view).forEach(p=>{ byId[p.id] = p; });
+  const out = ids.map(id=>byId[id]).filter(Boolean).map(p=>{ const c = insPolicyClient(p) || {};
+    return {Client:c.cmsName || '', 'Policy No.':p.insPolicyNo || '', Company:insCompanyName(p) || '', Plan:p.insPlanName || '',
+      Premium:p.insPremium || '', Frequency:p.insPremiumFrequency || '', 'Next Premium':p.insNextDueDate || '', Status:p.status || '', RM:teamName(c.rmName) || ''}; });
+  if(!out.length) return;
+  exportDownload(m.label.replace(/\s+/g, '-') + '-' + exportStamp() + '.csv', exportCsvText(out, Object.keys(out[0])));
+  if(typeof toast === 'function') toast(out.length + (out.length === 1 ? ' policy' : ' policies') + ' exported', {tone:'ok'});
 }
 function insPolicyDetailHtml(p){
   const c = insPolicyClient(p) || {};
@@ -41287,7 +41331,7 @@ function chatBadge(){
 function chatTopButton(){
   if(!CHAT.available) return '';
   const n = chatUnreadTotal();
-  return `<button class="topnav-icon-btn notif-badge" id="chatTopBtn" title="Chat" onclick="navigate('chat')">💬<span class="count" id="chatTopBadge" style="${n ? '' : 'display:none'}">${n > 99 ? '99+' : n}</span></button>`;
+  return `<button class="topnav-icon-btn notif-badge" id="chatTopBtn" title="Chat" aria-label="Chat${n ? ', ' + n + ' unread' : ''}" onclick="navigate('chat')">${typeof uiIcon === 'function' ? uiIcon('messages-square', 20) : '💬'}<span class="count" id="chatTopBadge" style="${n ? '' : 'display:none'}">${n > 99 ? '99+' : n}</span></button>`;
 }
 
 /* ------------------------------------------------------ composing */
@@ -42125,6 +42169,9 @@ function liveBadge(){
   const el = document.getElementById('liveDot');
   if(!el) return;
   el.className = 'live-dot ' + (live.connected ? 'on' : 'off');
+  /* The dashboard's greeting says the same thing as the pill, whichever changed last. */
+  const conn = document.querySelector('.ui-hello .ui-conn');
+  if(conn && typeof uiConnText === 'function') conn.innerHTML = uiConnText();
   /* Enough on it to answer "is it actually keeping up?" without the
      developer tools — which is the question somebody asks right before
      they reload the page by hand. */
@@ -42311,10 +42358,10 @@ function render(){
       </div>
       <div class="topnav-spacer"></div>
       <div class="topnav-right">
-        ${can('DST','create') && viewIsLive('dst') ? `<button class="btn primary ui-new" onclick="openDSTDrawer()">${uiIcon('plus')} Log service</button>` : ''}
-        <span id="liveDot" class="live-dot ${live.connected?'on':'off'}" title="${live.connected
+        <span id="liveDot" class="live-dot ${live.connected?'on':'off'}" role="status" title="${live.connected
           ? 'Live — client submissions appear here without a reload.'
           : 'Not live at the moment. The page will catch up by itself when the connection comes back.'}"></span>
+        ${can('DST','create') && viewIsLive('dst') ? `<button class="btn primary ui-new" onclick="openDSTDrawer()">${uiIcon('plus')} Log service</button>` : ''}
         <!-- The assistant opens from here. It had a rail entry too, which the
              firm asked for and then asked to have back: the rail is for
              modules you navigate to, and the assistant is a panel that opens
@@ -42326,7 +42373,7 @@ function render(){
             title="Approvals — every request waiting on you" aria-label="Approvals${n ? ', ' + n + ' pending' : ''}"${currentView==='approvals'?' aria-current="page"':''}>
             <span class="ap-top-ic">${NAV_ICONS.approvals || '✓'}</span><span class="ap-top-l">Approvals</span>${n ? `<span class="ap-top-n">${n}</span>` : ''}</button>`; })()}
         ${aiAvailable()? `<button class="ai-open-btn ai-fab ${ai.open?'on':''}" title="RIA AI Assistant — ask, draft, reframe, report"
-          aria-label="Open the RIA AI Assistant" onclick="aiTogglePanel()">${iconSparkle()}<span>Ask AI</span></button>`:''}
+          aria-label="Open BOSS AI Assistant" onclick="aiTogglePanel()">${iconSparkle()}<span>Ask AI</span></button>`:''}
         ${chatTopButton()}
         <button class="topnav-icon-btn" title="Toggle dark mode" aria-label="${darkMode ? 'Use the light theme' : 'Use the dark theme'}" onclick="toggleDarkMode()">${uiIcon(darkMode ? 'sun' : 'moon', 20)}</button>
         <div style="position:relative">
@@ -42350,6 +42397,7 @@ function render(){
       <div class="sidebar ${sidebarCollapsed?'collapsed':''}">
         <div class="brand">${brandMarkHtml(true)}</div>
         <div class="nav">
+          <div class="nav-sec">Core</div>
           ${navItem('dashboard')}
           ${renderNavGroups()}
           ${isSettingsVisible() ? `<div class="nav-item ${currentView==='settings'?'active':''}" onclick="navigate('settings','')"><span class="nav-icon">${NAV_ICONS.settings}</span>${esc(NAV_LABELS.settings)}</div>` : ''}
@@ -42377,7 +42425,7 @@ function render(){
   // topbar one would just repeat it.
   const ownsHeader = (blueprintModuleFor(currentView) && window['_bpRec_'+blueprintModuleFor(currentView).type]
                       && planRecordOf(window['_bpRec_'+blueprintModuleFor(currentView).type]))
-    || ['lms','cms','rms','dst','queries','business','djt','campaigns','projects','calls','mis','analytics','skills','sdcanalytics'].includes(currentView)
+    || ['lms','cms','rms','dst','queries','business','djt','campaigns','projects','calls','mis','analytics','skills','sdcanalytics','inslife','inshealth','insgeneral'].includes(currentView)
     || (currentView==='settings' && !settingsTab)
     || (currentView==='lms' && leadDetailId) || (currentView==='cms' && clientDetailId)
     || (currentView==='rms' && reviewDetailId);
@@ -42395,6 +42443,7 @@ function render(){
   document.getElementById('pageSub').textContent = title[1];
   const tbr = document.getElementById('topbarRight');
   if(tbr) tbr.innerHTML = currentView === 'dashboard' ? hrPunchWidgetHtml() : '';
+  if(typeof hrNudgeMount === 'function') hrNudgeMount();
   setTabTitle(title[0]);
   setFavicon();
   const c = document.getElementById('content');
@@ -42951,8 +43000,18 @@ function paintNavGroups(){
    a group of modules, and it is a property of the group rather than a list
    of ids here — so a blueprint registered later is drawn as a sub-module
    with no edit to this function. */
+const NAV_SECTION_BEFORE = {advisory:'Operations', blueprint:'Operations', forms:'Operations', operations:'Operations', business:'Operations', learning:'Operations',
+  insights:'System', hr:'System'};
 function renderNavGroups(){
+  let said = {Core:true};
   return railNavGroups().map(g=>{
+    const sec = NAV_SECTION_BEFORE[g.id] || '';
+    const secHead = sec && !said[sec] ? (said[sec] = true, `<div class="nav-sec">${sec}</div>`) : '';
+    return secHead + navGroupHtml(g);
+  }).join('') + (said.System || !isSettingsVisible() ? '' : '<div class="nav-sec">System</div>');
+}
+function navGroupHtml(g){
+  return [g].map(g=>{
     const collapsed = isNavGroupCollapsed(g.id);
     const hasActive = g.items.includes(currentView);
     return `
@@ -42962,7 +43021,7 @@ function renderNavGroups(){
              title="${collapsed?'Show':'Hide'} ${esc(g.label)}">
           <span class="nav-icon">${uiGroupIcon(g)}</span>
           <span class="nav-group-name">${esc(g.label)}</span>
-          <span class="nav-group-chevron ${collapsed?'collapsed':''}">▾</span>
+          <span class="nav-group-chevron ${collapsed?'collapsed':''}" aria-hidden="true">${typeof uiIcon === 'function' ? uiIcon('chevron-right', 14) : '▾'}</span>
         </div>
         <div class="nav-group-items" aria-hidden="${collapsed?'true':'false'}">
           <div class="nav-group-inner ${g.nested?'nested':''}">
@@ -101375,24 +101434,37 @@ function hrNudgeDue(){
   const everIn = !!hrFirstIn(rec);
   const rules = hrPunchRules(rec);
   if(!everIn && rules.inOk && mins >= hrMinutesOfDay(cfg.inAfter))
-    return {key:'in', title:'You have not punched in',
-      body:'It is past ' + cfg.inAfter + ' and there is no punch in on your record for today.',
-      action:'hrPunchIn()', label:'⏺ Punch In'};
+    return {key:'in', title:'Attendance pending for today',
+      body:'You haven\u2019t punched in yet (shift started at ' + cfg.inAfter + ').',
+      action:'hrPunchIn()', label:'Punch In', icon:'log-in'};
   if(open && rules.outOk && mins >= hrMinutesOfDay(cfg.outAfter))
     return {key:'out', title:'You are still punched in',
-      body:'It is past ' + cfg.outAfter + ' and your session from ' + hrClock(open.in)
-        + ' is still open.',
-      action:'hrPunchOut()', label:'⏻ Punch Out'};
+      body:'Your session from ' + hrClock(open.in) + ' is still open (shift ended at ' + cfg.outAfter + ').',
+      action:'hrPunchOut()', label:'Punch Out', icon:'log-out'};
   return null;
 }
+/* The reminder is one slim banner at the top of the page, above the cards, so it never sits
+   over a table, a chart or a button. The element is kept between redraws: render() rebuilds the
+   page and hrNudgeMount() puts the same element, with what it was showing, back in its place. */
 function hrNudgeNode(){
-  if(hrNudgeState.node && document.body.contains(hrNudgeState.node)) return hrNudgeState.node;
-  const el = document.createElement('div');
-  el.id = 'hrNudge';
-  el.className = 'hr-nudge';
-  document.body.appendChild(el);
-  hrNudgeState.node = el;
+  let el = hrNudgeState.node;
+  if(!el){
+    el = document.createElement('div');
+    el.id = 'hrNudge';
+    el.className = 'hr-nudge';
+    el.setAttribute('role', 'status');
+    hrNudgeState.node = el;
+  }
+  hrNudgeMount();
   return el;
+}
+function hrNudgeMount(){
+  const el = hrNudgeState.node;
+  if(!el || typeof document === 'undefined') return;
+  const content = document.getElementById('content');
+  if(content && content.parentNode){
+    if(el.nextSibling !== content || el.parentNode !== content.parentNode) content.parentNode.insertBefore(el, content);
+  } else if(!document.body.contains(el) && document.body) document.body.appendChild(el);
 }
 /* Shown once, then again every repeat interval, and never twice over
    itself. Snoozing is the same interval, chosen rather than waited
@@ -101414,19 +101486,20 @@ function hrNudgeTick(){
   hrNudgeState.shownAt[due.key] = now;
   el.setAttribute('data-key', due.key);
   el.classList.add('on');
+  const snoozeMin = Math.round(cfg.repeatMs / 60000);
+  const ic = (n, sz) => typeof uiIcon === 'function' ? uiIcon(n, sz || 18) : '';
   el.innerHTML = `
-    <div class="hr-nudge-card">
-      <div class="hr-nudge-head">
+    <div class="hr-nudge-card ${due.key === 'err' ? 'err' : ''}">
+      <span class="hr-nudge-i" aria-hidden="true">${ic(due.key === 'err' ? 'triangle-alert' : 'clock', 20)}</span>
+      <div class="hr-nudge-t">
         <b>${esc(due.title)}</b>
-        <button class="hr-nudge-x" title="Remind me again later"
-          onclick="hrNudgeSnooze('${jsq(due.key)}')">&times;</button>
+        <span>${esc(due.body)}${due.key === 'err' ? '' : ` Reminder snoozes for ${snoozeMin} min if dismissed.`}</span>
       </div>
-      <div class="small-note" style="margin:4px 0 10px">${esc(due.body)}${due.key === 'err' ? '' : `
-        BOSS will ask again in ${Math.round(cfg.repeatMs / 60000)} minutes until it is done, and will never
-        do it for you.`}</div>
-      <div class="row" style="gap:8px">
-        <button class="btn sm primary" onclick="${due.action}">${due.label}</button>
-        <button class="btn sm ghost" onclick="hrNudgeSnooze('${jsq(due.key)}')">Not now</button>
+      <div class="hr-nudge-a">
+        <button class="btn sm primary" onclick="${due.action}">${due.icon ? ic(due.icon, 16) : ''}${esc(due.label)}</button>
+        ${due.key === 'err' ? '' : `<button class="ui-link hr-nudge-later" onclick="hrNudgeSnooze('${jsq(due.key)}')">Remind in ${snoozeMin}m</button>`}
+        <button class="hr-nudge-x" title="Dismiss — reminds you again in ${snoozeMin} min" aria-label="Dismiss the reminder"
+          onclick="hrNudgeSnooze('${jsq(due.key)}')">${ic('x', 18) || '&times;'}</button>
       </div>
     </div>`;
 }
@@ -101628,7 +101701,9 @@ function hrPunchWidgetHtml(){
   const open = hrOpenSession(rec);
   const st = hrDayStatus(u.id, today, rec);
   const worked = hrWorkedMinutes(rec);
-  return `<span class="badge ${st.tone}" title="Your attendance today">${esc(st.label)}</span>
+  const cfgIn = hrNudgeCfg().inAfter, nowD = new Date();
+  const late = !hrFirstIn(rec) && nowD.getHours() * 60 + nowD.getMinutes() >= hrMinutesOfDay(cfgIn);
+  return `<span class="badge ${st.tone} hr-att-pill" title="Your attendance today">${esc(st.label === 'Not punched in yet' && late ? 'Not punched in \u00b7 Past ' + cfgIn : st.label)}</span>
     ${open
       ? `<span class="small-note" style="margin:0" title="Punched in at ${hrClock(open.in)}"
           >since ${hrClock(open.in)}</span>`
@@ -101644,11 +101719,12 @@ function hrPunchWidgetHtml(){
 function hrPunchButtonsHtml(rec, size){
   const r = hrPunchRules(rec);
   const cls = 'btn ' + (size ? size + ' ' : '') + 'primary';
-  const btn = (fn, label, ok, why)=>`<button class="${cls}" onclick="${fn}()" ${ok ? '' : 'disabled'}
-    title="${esc(ok ? label : why)}">${label}</button>${ok ? '' : `<span class="small-note" style="margin:0">${esc(why)}</span>`}`;
+  const ic = n => typeof uiIcon === 'function' ? uiIcon(n, 16) : '';
+  const btn = (fn, label, icon, ok, why)=>`<button class="${cls}" onclick="${fn}()" ${ok ? '' : 'disabled'}
+    title="${esc(ok ? label : why)}">${ic(icon)}${label}</button>${ok ? '' : `<span class="small-note" style="margin:0">${esc(why)}</span>`}`;
   return hrFirstIn(rec)
-    ? btn('hrPunchOut', '⏻ Punch Out', r.outOk, r.outWhy)
-    : btn('hrPunchIn', '⏺ Punch In', r.inOk, r.inWhy);
+    ? btn('hrPunchOut', 'Punch Out', 'log-out', r.outOk, r.outWhy)
+    : btn('hrPunchIn', 'Punch In', 'log-in', r.inOk, r.inWhy);
 }
 function viewHrDashboard(){
   const u = me();

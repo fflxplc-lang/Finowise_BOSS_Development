@@ -119,7 +119,7 @@ suite(async t => {
       await t.eval(d=>{ if(darkMode !== d) toggleDarkMode(); }, dark);
       for(const width of [360, 375, 768, 1440, 1920]){
         await t.page.setViewportSize({width, height: 850});
-        for(const [v, a] of [['dashboard'], ['dst'], ['business'], ['dst', 'DST-UI1']]){
+        for(const [v, a] of [['dashboard'], ['dst'], ['business'], ['dst', 'DST-UI1'], ['inslife']]){
           await t.eval(([v, a])=>{ navigate(v, a); document.querySelectorAll('.hr-nudge').forEach(n=>n.remove()); }, [v, a]); await t.wait(260);
           const over = await t.eval(()=>document.documentElement.scrollWidth - innerWidth);
           if(over > 0) bad.push([width, v, 'over ' + over]);
@@ -141,5 +141,38 @@ suite(async t => {
       const last = document.querySelector('.ui-strip').getBoundingClientRect().bottom;
       return {n: bar.querySelectorAll('button').length, small, clear: last <= top + 1}; });
     if(r.n !== 5 || r.small || !r.clear) throw new Error(JSON.stringify(r));
+  });
+
+  t.section('Polish (02-01-2027)');
+  await t.step('top bar on one midline, no unlabelled dot; the rail in three sections; Life Insurance titled once', async () => {
+    await t.page.setViewportSize({width: 1440, height: 900});
+    const r = await t.eval(async ()=>{ navigate('dashboard'); await new Promise(r=>setTimeout(r, 200));
+      const mids = [...document.querySelectorAll('.topnav-right > *')].filter(e=>e.offsetWidth && !e.classList.contains('ai-fab'))
+        .map(e=>{ const b = e.getBoundingClientRect(); return Math.round(b.top + b.height / 2); });
+      const dot = document.getElementById('liveDot'), dotText = dot ? getComputedStyle(dot, '::after').content : '';
+      const secs = [...document.querySelectorAll('.sidebar .nav-sec')].map(e=>e.textContent.trim());
+      const fab = document.querySelector('.ai-open-btn.ai-fab');
+      navigate('inslife'); await new Promise(r=>setTimeout(r, 200));
+      const titles = [...document.querySelectorAll('h1,h2')].filter(e=>e.offsetParent && /^Life Insurance$/.test(e.textContent.trim())).length;
+      return {spread: Math.max(...mids) - Math.min(...mids), dotText, secs, fab: fab ? fab.getAttribute('aria-label') : '', titles,
+        numRight: [...document.querySelectorAll('#insPolicyTable thead th.num')].every(th=>getComputedStyle(th).textAlign === 'right')}; });
+    const bad = [];
+    if(r.spread > 1) bad.push('top bar off its midline by ' + r.spread + 'px');
+    if(!/Live|Offline/.test(r.dotText)) bad.push('the connection dot has no label');
+    if(r.secs.join() !== 'Core,Operations,System') bad.push('rail sections: ' + r.secs.join());
+    if(r.fab && r.fab !== 'Open BOSS AI Assistant') bad.push('AI button label: ' + r.fab);
+    if(r.titles !== 1) bad.push('"Life Insurance" shown ' + r.titles + ' times');
+    if(!r.numRight) bad.push('money columns not right-aligned');
+    if(bad.length) throw new Error(bad.join('; '));
+    return 'midline ±' + r.spread + 'px; ' + r.secs.join(' / ') + '; one title';
+  });
+  await t.step('the greeting: a firm\'s own account is welcomed by its name, a person by their first name', async () => {
+    const r = await t.eval(()=>{ const real = me; const out = {};
+      const firm = ((DB.config || {}).company || {}).name || 'Freedom LifeX';
+      window.me = () => Object.assign({}, real(), {name: firm}); out.firm = uiGreeting('Good morning');
+      window.me = () => Object.assign({}, real(), {name: 'Priya Sharma'}); out.person = uiGreeting('Good morning');
+      window.me = real; return out; });
+    if(!/^Welcome back, /.test(r.firm) || r.person !== 'Good morning, Priya') throw new Error(JSON.stringify(r));
+    return r.firm + ' · ' + r.person;
   });
 });

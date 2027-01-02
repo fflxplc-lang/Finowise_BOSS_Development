@@ -312,8 +312,8 @@ body.ui-print .ui-doc{border:0;border-radius:0}
   .ui-bottom button:focus-visible{outline:2px solid var(--focus);outline-offset:-4px;border-radius:12px}
   .sidebar{bottom:var(--bottom-h);height:auto!important}
   /* what floats keeps clear of the bar */
-  .ai-open-btn.ai-fab{bottom:calc(14px + var(--bottom-h))!important}
-  .hr-nudge{bottom:calc(76px + var(--bottom-h))!important}
+  .ai-open-btn.ai-fab{bottom:calc(16px + var(--bottom-h))!important}
+  .ai-open-btn.ai-fab{right:16px!important}
   .sync-status{bottom:calc(14px + var(--bottom-h))}.rem-stack,.chat-toasts{bottom:calc(18px + var(--bottom-h))}
   .sync-status[data-state=saved]{display:none}
   .topnav{padding:0 8px;gap:4px}.topnav-icon-btn{width:44px;height:44px}.topnav>.topnav-icon-btn:first-child{display:none}
@@ -361,3 +361,112 @@ body.ui-print .ui-doc{border:0;border-radius:0}
 .pick .branch-team{margin-left:0}
 /* A long questionnaire's progress dots give way before the count beside them is cut off. */
 .fx-dots{flex:0 1 auto;min-width:0}.fx-dots i{flex:0 1 auto;min-width:3px}.fx-qidx{flex:none}
+
+/* =====================================================================
+   POLISH (02-01-2027): the shell, the dashboard and the insurance pages
+   ===================================================================== */
+/* ---- the attendance reminder: a slim banner at the top of the page, never over it ---- */
+.hr-nudge{position:static!important;inset:auto!important;z-index:auto!important;max-width:none!important;display:none;padding:12px 24px 0}
+.hr-nudge.on{display:block}
+.hr-nudge-card{display:flex;align-items:center;gap:12px;padding:10px 12px 10px 14px;border:1px solid var(--warn-line);border-left:3px solid var(--gold);
+  border-radius:12px;background:var(--warn-bg);box-shadow:none;font-size:14px}
+.hr-nudge-card.err{border-color:var(--danger-line);border-left-color:var(--danger);background:var(--danger-bg)}
+.hr-nudge-i{flex:none;width:32px;height:32px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;background:var(--card);color:var(--gold-deep)}
+.hr-nudge-card.err .hr-nudge-i{color:var(--danger)}
+.hr-nudge-t{flex:1;min-width:0;display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline}
+.hr-nudge-t b{font-weight:600;color:var(--text)}.hr-nudge-t span{color:var(--neutral);font-size:13px}
+.hr-nudge-a{flex:none;display:flex;align-items:center;gap:12px}
+.hr-nudge-a .btn{min-height:36px}
+.hr-nudge-later{font-size:13px;text-decoration:none!important;color:var(--navy-ink)}.hr-nudge-later:hover{text-decoration:underline!important}
+.hr-nudge-x{all:unset;box-sizing:border-box;cursor:pointer;width:32px;height:32px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;color:var(--muted)}
+.hr-nudge-x:hover{background:var(--card);color:var(--text)}.hr-nudge-x:focus-visible{outline:2px solid var(--focus)}
+/* On the dashboard the header already has Punch In; the banner does not offer it a second time. */
+body:has(#topbarRight .btn.primary) .hr-nudge-a .btn.primary{display:none}
+/* ---- the AI button: clear of everything, a soft shadow, a small lift ---- */
+.ai-open-btn.ai-fab{right:24px;bottom:24px;box-shadow:0 8px 24px rgba(15,27,45,.16),0 2px 6px rgba(15,27,45,.10);transition:transform .18s var(--ease),box-shadow .18s var(--ease)}
+.ai-open-btn.ai-fab:hover{transform:translateY(-2px);box-shadow:0 14px 32px rgba(15,27,45,.20),0 3px 8px rgba(15,27,45,.12)}
+.ai-open-btn.ai-fab.on{box-shadow:0 0 0 4px rgba(185,134,62,.22),0 8px 24px rgba(15,27,45,.16)}
+@media (max-width:600px){.ai-open-btn.ai-fab{right:16px;bottom:16px}}
+
+/* ---- top bar: one midline, one gap, one icon colour ---- */
+.topnav-right{gap:12px;align-items:center}
+.topnav-right>*{flex:none}
+.topnav-icon-btn{color:var(--neutral);display:inline-flex;align-items:center;justify-content:center}
+.topnav-icon-btn:hover{color:var(--navy-ink);background:var(--muted-bg)}
+html:not(.dark) .topnav-icon-btn{color:#344054}html:not(.dark) .topnav-icon-btn:hover{color:#0F1B2D}
+.topnav-icon-btn .ui-i{width:20px;height:20px}
+.topnav-user-name{height:40px;min-height:40px;padding:0 4px 0 8px}
+.topnav-avatar{width:32px;height:32px}
+.ui-new,.ap-top-btn{height:40px;min-height:40px}
+.notif-badge .count{top:-4px;right:-4px;min-width:18px;height:18px;padding:0 5px;box-sizing:border-box;border:2px solid var(--card);border-radius:999px;
+  font-size:10px;font-weight:700;line-height:14px;display:inline-flex;align-items:center;justify-content:center}
+html:not(.dark) .notif-badge .count{border-color:#FFFFFF}
+/* connection status: a labelled pill, not a dot in the gap */
+.live-dot{width:auto;height:28px;padding:0 10px;margin:0;border-radius:999px;display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;
+  background:var(--muted-bg);color:var(--neutral);box-shadow:none!important;opacity:1!important}
+.live-dot::before{content:'';width:7px;height:7px;border-radius:50%;background:currentColor}
+.live-dot.on{background:var(--ok-bg);color:var(--ok)}.live-dot.on::after{content:'Live'}
+.live-dot.off{background:var(--muted-bg);color:var(--muted)}.live-dot.off::after{content:'Offline'}
+@media (max-width:900px){.live-dot{display:none}}
+
+/* ---- the rail: one active look, three sections ---- */
+.nav-sec{padding:14px 22px 6px;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#667085}
+.nav-sec:first-child{padding-top:6px}
+html:not(.light-sidebar) .nav-sec{color:rgba(255,255,255,.45)}
+.nav-group-chevron{display:inline-flex;font-size:14px;opacity:1;color:#667085;transform:rotate(90deg);transition:transform .2s var(--ease)}
+.nav-group-chevron.collapsed{transform:none}
+html:not(.light-sidebar) .nav-group-chevron{color:rgba(255,255,255,.6)}
+html.light-sidebar .nav-group.has-active .nav-group-header{background:#F2F5F9;color:#0F1B2D;font-weight:600;opacity:1}
+html.light-sidebar .nav-group.has-active .nav-group-header .nav-group-chevron{color:#0F1B2D}
+.nav-group.has-active .nav-group-header::before{display:none}
+/* an item inside a group: a dot and semibold, not a second solid pill under its parent's */
+.nav-group-inner .nav-item{position:relative}
+html.light-sidebar .nav-group-inner .nav-item.active,html.light-sidebar .nav-group-inner .nav-item.active:hover{background:transparent;color:#0F1B2D;font-weight:600;box-shadow:none}
+html.light-sidebar .nav-group-inner .nav-item.active::after{content:'';position:absolute;left:2px;top:50%;width:6px;height:6px;margin-top:-3px;border-radius:50%;background:var(--gold)}
+html.light-sidebar .nav-group-inner .nav-item:not(.active){color:var(--neutral)}
+html.light-sidebar.dark .nav-group.has-active .nav-group-header{background:rgba(159,176,198,.14);color:var(--text)}
+html.light-sidebar.dark .nav-group-inner .nav-item.active{color:var(--text)}
+
+/* ---- dashboard ---- */
+.ui-seg{background:#EEF2F6}
+.ui-seg .btn{border:1px solid transparent}
+.ui-seg .btn.primary,html.dark .ui-seg .btn.primary{background:var(--card);border-color:#D0D5DD;box-shadow:0 1px 2px rgba(16,24,40,.08),0 1px 3px rgba(16,24,40,.06)}
+html.dark .ui-seg{background:var(--muted-bg)}html.dark .ui-seg .btn.primary{border-color:var(--control)}
+.ui-kpi .b{height:6px;border-radius:999px;background:#EAECF0}.ui-kpi .b i{border-radius:999px;min-width:0}
+html.dark .ui-kpi .b{background:var(--muted-line)}
+.ui-kpi .v,.ui-need small,.mkpi-num,td.num{font-variant-numeric:tabular-nums}
+.ui-go{font-weight:600;color:var(--navy-ink)}button.ui-kpi:hover .ui-go{text-decoration:underline;text-underline-offset:3px}
+.ui-need ul{gap:12px 16px;margin-top:12px}
+.ui-need li{padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+.ui-need li.danger{background:var(--danger-bg);border-color:var(--danger-line)}
+.ui-need li.warn{background:var(--warn-bg);border-color:var(--warn-line)}
+.ui-need li.info{background:#F5F8FC;border-color:#DCE3EC}
+html.dark .ui-need li.info{background:var(--info-bg);border-color:var(--info-line)}
+.ui-need li .i{background:var(--card)!important}
+.ui-need li .btn{flex:none;min-width:92px;background:var(--card)}
+.ui-charts{align-items:stretch}.ui-charts>.card{height:100%;display:flex;flex-direction:column}
+.ui-charts>.card>.ui-empty{flex:1;justify-content:center}
+html:not(.dark) :is(.ui-ch p,.ui-empty,.ui-empty p,.ui-kpi .n){color:#667085}
+
+/* ---- Life / Health / General Insurance ---- */
+#insKpis .mkpi-row{grid-template-columns:repeat(6,minmax(0,1fr));gap:12px}
+#insKpis .mkpi-row>*{max-width:none}
+#insKpis .mkpi{padding:16px 18px;height:100%;box-sizing:border-box;border:1px solid var(--line)}
+#insKpis .mkpi-lbl{display:flex;align-items:center;gap:6px}
+#insKpis .mkpi-lbl:not(:has(i))::before{content:'';width:7px;height:7px;border-radius:50%;background:#98A2B3}
+#insKpis .mkpi.selected,html.dark #insKpis .mkpi.selected{border:1.5px solid #0F1B2D;box-shadow:0 0 0 3px rgba(15,27,45,.08)}
+html.dark #insKpis .mkpi.selected{border-color:var(--gold-light)}
+@media (max-width:1280px){#insKpis .mkpi-row{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:600px){#insKpis .mkpi-row{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.ins-tools{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-bottom:12px}
+.ins-tools .list-searchrow{flex:1 1 280px;margin:0}.ins-tools .list-search{flex:1;width:100%;max-width:380px}
+.ins-tools-r{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end;margin-left:auto}
+.ins-tools-r .list-sort{min-width:0}
+#insPolicyTable thead th{background:#F9FAFC;font-size:12px;font-weight:600;color:#475467;text-transform:uppercase;letter-spacing:.04em}
+html.dark #insPolicyTable thead th{background:var(--head);color:var(--muted)}
+#insPolicyTable td.empty{padding:8px}
+#insPolicyTable .ui-empty{padding:40px 20px}
+@media (max-width:767px){.ins-tools-r{margin-left:0;justify-content:flex-start;width:100%}.ins-tools-r>:not(.btn){flex:1 1 calc(50% - 4px);min-width:0}.ins-tools-r>:not(.btn) :is(select,.list-sort,button){width:100%;min-width:0;max-width:none}.ins-tools-r>.btn{flex:1 1 100%}
+  #insPolicyTable:has(td.empty){min-width:0!important;width:100%}#insPolicyTable:has(td.empty) thead{display:none}
+  .hr-nudge{padding:12px 16px 0}.hr-nudge-card{flex-wrap:wrap}.hr-nudge-a{width:100%;padding-left:44px}}
+html.dark .nav-sec{color:var(--muted)}

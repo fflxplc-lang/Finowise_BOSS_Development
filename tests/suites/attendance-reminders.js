@@ -54,17 +54,25 @@ suite(async t => {
       DB.hrConfig.reminders.inAfter = times.past;
       hrNudgeClear(); hrNudgeTick();
       const el = document.getElementById('hrNudge');
-      return {before, after: {due: (hrNudgeDue() || {}).key, on: el.classList.contains('on'),
-              text: el.textContent.replace(/\s+/g, ' ').trim(),
+      const text = el.textContent.replace(/\s+/g, ' ').trim();
+      /* A banner at the top of the page, above the cards: never floating over them, and put
+         back, as it was, by every redraw. */
+      render();
+      const again = document.getElementById('hrNudge');
+      return {before, after: {due: (hrNudgeDue() || {}).key, on: el.classList.contains('on'), text,
               hasButton: el.innerHTML.indexOf('hrPunchIn()') >= 0,
-              outsideRoot: !document.getElementById('root').contains(el)}};
+              survives: again === el && el.classList.contains('on') && el.textContent.replace(/\s+/g, ' ').trim() === text,
+              aboveContent: el.nextElementSibling === document.getElementById('content'),
+              floating: getComputedStyle(el).position === 'fixed'}};
     }, {soon, past});
     if(r.before.due || r.before.on) throw new Error('it nagged before the configured time');
     if(r.after.due !== 'in' || !r.after.on) throw new Error('it did not appear after it');
     if(!r.after.hasButton) throw new Error('and it offers no way to punch in');
-    if(!r.after.outsideRoot) throw new Error('it lives inside #root, so a render would wipe it');
-    if(!/have not punched in/.test(r.after.text)) throw new Error('it says: ' + r.after.text);
-    return '“' + r.after.text.slice(0, 54) + '…”, outside #root so every module shows it';
+    if(!r.after.survives) throw new Error('a redraw wiped it');
+    if(!r.after.aboveContent || r.after.floating) throw new Error('it is not a banner above the page content');
+    if(!/Attendance pending for today/.test(r.after.text) || !/haven.t punched in/.test(r.after.text) || !/Remind in \d+m/.test(r.after.text))
+      throw new Error('it says: ' + r.after.text);
+    return '“' + r.after.text.slice(0, 54) + '…”, a banner above the content that every redraw keeps';
   });
 
   await t.step('it comes back at the interval, not once', async () => {

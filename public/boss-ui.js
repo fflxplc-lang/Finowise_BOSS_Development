@@ -40,6 +40,8 @@ const UI_ICON_PATHS = {
   "info":"<circle cx=\"12\" cy=\"12\" r=\"10\"/> <path d=\"M12 16v-4\"/> <path d=\"M12 8h.01\"/>",
   "layout-dashboard":"<rect width=\"7\" height=\"9\" x=\"3\" y=\"3\" rx=\"1\"/> <rect width=\"7\" height=\"5\" x=\"14\" y=\"3\" rx=\"1\"/> <rect width=\"7\" height=\"9\" x=\"14\" y=\"12\" rx=\"1\"/> <rect width=\"7\" height=\"5\" x=\"3\" y=\"16\" rx=\"1\"/>",
   "list-checks":"<path d=\"M13 5h8\"/> <path d=\"M13 12h8\"/> <path d=\"M13 19h8\"/> <path d=\"m3 17 2 2 4-4\"/> <path d=\"m3 7 2 2 4-4\"/>",
+  "download":"<path d=\"M12 15V3\"/> <path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\"/> <path d=\"m7 10 5 5 5-5\"/>",
+  "log-in":"<path d=\"m10 17 5-5-5-5\"/> <path d=\"M15 12H3\"/> <path d=\"M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4\"/>",
   "log-out":"<path d=\"m16 17 5-5-5-5\"/> <path d=\"M21 12H9\"/> <path d=\"M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4\"/>",
   "mail":"<path d=\"m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7\"/> <rect x=\"2\" y=\"4\" width=\"20\" height=\"16\" rx=\"2\"/>",
   "megaphone":"<path d=\"M11 6a13 13 0 0 0 8.4-2.8A1 1 0 0 1 21 4v12a1 1 0 0 1-1.6.8A13 13 0 0 0 11 14H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z\"/> <path d=\"M6 14a12 12 0 0 0 2.4 7.2 2 2 0 0 0 3.2-2.4A8 8 0 0 1 10 14\"/> <path d=\"M8 6v8\"/>",
@@ -365,6 +367,16 @@ function uiKpi(o){
   return `<${tag} ${o.go ? `type="button" onclick="${o.go}"` : ''} class="ui-kpi ${o.tone || ''}"><span class="l">${uiIcon(o.icon, 18)}${esc(o.label)}</span>
     <span class="v">${o.value}</span>${o.bar !== undefined ? `<span class="b" role="img" aria-label="${o.bar}%"><i style="width:${o.bar}%"></i></span>` : ''}<span class="n">${o.note}</span></${tag}>`;
 }
+/* "Freedom LifeX" signed in as the firm's own account is not a person called Freedom. */
+function uiGreeting(hello){
+  const name = String((me() || {}).name || '').trim();
+  if(!name) return hello + ', there';
+  const firm = String(((DB.config || {}).company || {}).name || (typeof PRODUCT_NAME !== 'undefined' ? PRODUCT_NAME : '')).trim().toLowerCase();
+  const org = (firm && name.toLowerCase() === firm) || /\b(lifex|ltd|limited|pvt|llp|inc|admin|team|office|support|accounts|services|solutions|technologies|group)\b/i.test(name);
+  return org ? 'Welcome back, ' + name : hello + ', ' + name.split(/[\s—]+/)[0];
+}
+function uiConnText(){ return live.connected ? '<span class="ui-live">Live</span>' : 'Reconnecting. Figures may be a moment behind.'; }
+function uiPeriodWord(r){ return r.k === 'today' ? 'today' : r.k === 'week' ? 'this week' : r.k === 'month' ? 'this month' : 'in this period'; }
 function uiDashboardHtml(){
   const seeDst = can('DST','view') && viewIsLive('dst'), seeBiz = can('Business','view') && viewIsLive('business');
   const hour = new Date().getHours(), hello = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
@@ -372,9 +384,8 @@ function uiDashboardHtml(){
   const pFrom = uiDay(-days, r.from), pTo = uiDay(-1, r.from);
   const inR = (d, a, b) => d && d >= a && d <= b;
   const pills = [['today','Today'],['week','This week'],['month','This month'],['custom','Custom']];
-  const head = `<div class="ui-hello"><div><h2>${hello}, ${esc(String((me() || {}).name || '').split(/[\s—]+/)[0] || 'there')}</h2>
-      <p>${esc(new Date().toLocaleDateString('en-IN', {weekday:'long', day:'numeric', month:'long', year:'numeric'}))} · ${live.connected
-        ? '<span class="ui-live">Live</span>' : 'Reconnecting. Figures may be a moment behind.'}</p></div>
+  const head = `<div class="ui-hello"><div><h2>${esc(uiGreeting(hello))}</h2>
+      <p>${esc(new Date().toLocaleDateString('en-IN', {weekday:'long', day:'numeric', month:'long', year:'numeric'}))} · <span class="ui-conn">${uiConnText()}</span></p></div>
     <div class="ui-hello-r">${uiSeg(pills, r.k, k=>`window._uiRange='${k}'; render()`, 'Period')}
     ${r.k === 'custom' ? `<div class="ui-dates"><input type="date" id="uiFrom" aria-label="From" value="${r.from}" onchange="if(this.value){window._uiFrom=this.value; render()}">
       <span>to</span><input type="date" id="uiTo" aria-label="To" value="${r.to}" onchange="if(this.value){window._uiTo=this.value; render()}"></div>` : ''}</div></div>`;
@@ -392,7 +403,8 @@ function uiDashboardHtml(){
   const doneWord = businessDoneStatus(), bDone = bNow.filter(e=>e.status === doneWord);
   const total = sum(bNow), got = sum(bDone), pct = total ? Math.round(got / total * 100) : 0;
   const diff = now.length - prev;
-  const trend = `<em class="${diff > 0 ? 'up' : diff < 0 ? 'down' : ''}">${diff > 0 ? '▲ ' + diff + ' more than' : diff < 0 ? '▼ ' + (-diff) + ' fewer than' : 'Same as'}</em> ${r.was === 'yesterday' ? 'yesterday' : days === 1 ? 'the day before' : 'the ' + days + ' days before'}`;
+  const vs = r.was === 'yesterday' ? 'yesterday' : days === 1 ? 'previous day' : 'previous ' + days + ' days';
+  const trend = diff ? `<em class="${diff > 0 ? 'up' : 'down'}">${diff > 0 ? '▲ ' + diff : '▼ ' + (-diff)}</em> vs ${vs}` : `No change vs ${vs}`;
   const openDst = s => `window._dstStatus='${s}'; window._dstScope='all'; window._dstCol={}; window._dstDateFrom=''; window._dstDateTo=''; navigate('dst')`;
   const cards = [];
   if(seeDst) cards.push(uiKpi({icon:'inbox', label:'Services logged', value:now.length, note:trend}));
@@ -400,11 +412,11 @@ function uiDashboardHtml(){
     cards.push(uiKpi({icon:'indian-rupee', label:'Business logged', value:uiMoneyShort(total), bar:pct, note:pct + '% completed', go:`navigate('business')`}));
     const split = {}; bDone.forEach(e=>{ const k = e.dbtType || 'Other'; split[k] = (split[k] || 0) + uiNum(e.amount); });
     cards.push(uiKpi({icon:'done', label:'Business completed', tone:'ok', value:uiMoneyShort(got),
-      note: Object.keys(split).slice(0, 3).map(k=>esc(k) + ' ' + uiMoneyShort(split[k])).join(' · ') || 'Nothing completed in this period', go:`navigate('business')`}));
+      note: Object.keys(split).slice(0, 3).map(k=>esc(k) + ' ' + uiMoneyShort(split[k])).join(' · ') || 'No completions ' + uiPeriodWord(r), go:`navigate('business')`}));
   }
   if(seeDst){
     if(!seeBiz) cards.push(uiKpi({icon:'done', label:'Services completed', tone:'ok', value:doneNow, note:'in this period'}));
-    cards.push(uiKpi({icon:'clock', label:'Overdue follow-ups', tone:late.length ? 'danger' : '', value:late.length, note:late.length ? 'Open the overdue list' : 'Nothing is late', go:openDst('overdue')}));
+    cards.push(uiKpi({icon:'clock', label:'Overdue follow-ups', tone:late.length ? 'danger' : '', value:late.length, note:late.length ? '<span class="ui-go">View overdue →</span>' : 'Nothing is late', go:openDst('overdue')}));
   }
 
   /* Needs attention: as things stand now, whatever the period above says. */
@@ -412,13 +424,14 @@ function uiDashboardHtml(){
   const mineLate = late.filter(t=>t.assignTo === currentUser).length;
   const pend = biz.filter(e=>e.status !== doneWord);
   const need = [
-    late.length && ['alert', 'danger', uiPlural(late.length, 'overdue service'), mineLate ? mineLate + ' of them yours' : 'Assigned to your team', 'Review', openDst('overdue')],
-    dueToday.length && ['clock', 'warn', uiPlural(dueToday.length, 'service') + ' due today', 'Not completed yet', 'Open', `window._dstStatus=''; window._dstScope='all'; window._dstCol={due:'today'}; window._dstDateFrom=''; window._dstDateTo=''; navigate('dst')`],
-    ap && ['badge-check', 'warn', uiPlural(ap, 'approval') + ' waiting on you', 'Leave, access, deletes and plans', 'Decide', `navigate('approvals')`],
-    pend.length && ['indian-rupee', 'info', uiPlural(pend.length, 'business entry', 'business entries') + ' in the pipeline', money(sum(pend)) + ' not completed yet', 'View', `navigate('business')`],
+    late.length && ['alert', 'danger', uiPlural(late.length, 'overdue service'), mineLate ? mineLate + ' of them yours' : 'Assigned to your team', 'Review →', openDst('overdue')],
+    dueToday.length && ['clock', 'warn', uiPlural(dueToday.length, 'service') + ' due today', 'Not completed yet', 'Open →', `window._dstStatus=''; window._dstScope='all'; window._dstCol={due:'today'}; window._dstDateFrom=''; window._dstDateTo=''; navigate('dst')`],
+    ap && ['badge-check', 'warn', uiPlural(ap, 'approval') + ' waiting on you', 'Leave, access, deletes and plans', 'Decide →', `navigate('approvals')`],
+    /* The whole open pipeline, whatever the period: said so, so it cannot read as contradicting "Business logged" above. */
+    pend.length && ['indian-rupee', 'info', uiPlural(pend.length, 'open entry', 'open entries') + ' in pipeline', money(sum(pend)) + ' total open value (all-time)', 'View →', `navigate('business')`],
   ].filter(Boolean);
   const strip = `<div class="ui-need" aria-label="Needs attention"><h3>Needs attention</h3>${need.length ? `<ul>${need.map(([ic, tone, a, b, go, js])=>
-    `<li class="${tone}"><span class="i">${uiIcon(ic)}</span><span class="t"><b>${esc(a)}</b><small>${esc(b)}</small></span><button type="button" class="btn sm" onclick="${js}" aria-label="${esc(go + ': ' + a)}">${go}</button></li>`).join('')}</ul>`
+    `<li class="${tone}"><span class="i">${uiIcon(ic)}</span><span class="t"><b>${esc(a)}</b><small>${esc(b)}</small></span><button type="button" class="btn sm" onclick="${js}" aria-label="${esc(go.replace(' →', '') + ': ' + a)}">${go}</button></li>`).join('')}</ul>`
     : `<p class="ui-clear">${uiIcon('done', 20)} You're all caught up. Nothing is overdue or waiting.</p>`}</div>`;
 
   return `<section class="ui-dash" aria-label="Today">${head}<div class="ui-kpis">${cards.join('')}</div>${strip}${seeDst ? uiChartsHtml(tasks, now, r, uiLoggedDay, doneDay) : ''}</section>`;
@@ -441,18 +454,20 @@ function uiChartsHtml(tasks, now, r, logged, done){
       <small>${(days.length - 1 - i) % every === 0 ? esc(short(d)) : ''}</small></div>`; }).join('');
   const types = {}; now.forEach(t=>{ const k = t.taskType || 'Not named'; types[k] = (types[k] || 0) + 1; });
   const names = Object.keys(types).sort((x, y)=>types[y] - types[x]), show = names.slice(0, 5), rest = names.slice(5).reduce((s, k)=>s + types[k], 0);
+  const logBtn = can('DST','create') && viewIsLive('dst')
+    ? `<button type="button" class="btn primary" onclick="openDSTDrawer()">${uiIcon('plus', 16)}${tasks.length ? 'Log a service' : 'Log your first service'}</button>` : '';
   const bars = show.map(k=>[k, types[k]]).concat(rest ? [['Other services', rest]] : []), big = Math.max(1, ...bars.map(x=>x[1]));
   return `<div class="ui-charts">
-    <div class="card ui-chart"><div class="ui-ch"><h3>Services logged and completed</h3><p>${esc(short(from))} to ${esc(short(r.to))}, by day</p></div>
+    <div class="card ui-chart"><div class="ui-ch"><h3>Services logged and completed</h3><p>${esc(short(from))} – ${esc(short(r.to))} · Daily breakdown</p></div>
       ${any ? `<div class="ui-leg"><span><i class="s1"></i>Logged</span><span><i class="s2"></i>Completed</span></div>
       <div class="ui-plot"><div class="y" aria-hidden="true">${ticks.map(v=>`<span style="bottom:${v / max * 100}%">${v}</span>`).join('')}</div>
         <div class="g" aria-hidden="true">${ticks.map(v=>`<span style="bottom:${v / max * 100}%"></span>`).join('')}</div><div class="cs">${cols}</div></div>
       <details class="ui-more"><summary>Show as a table</summary><div class="ui-tb"><table data-nopage><thead><tr><th>Day</th><th>Logged</th><th>Completed</th></tr></thead><tbody>${
         days.map(d=>`<tr><td>${esc(fmtDate(d))}</td><td>${a[d] || 0}</td><td>${b[d] || 0}</td></tr>`).join('')}</tbody></table></div></details>`
-      : uiEmpty('inbox', 'No services in this period', 'Pick a longer period, or log one now.', can('DST','create') ? `<button type="button" class="btn primary" onclick="openDSTDrawer()">Log service</button>` : '')}</div>
+      : uiEmpty('inbox', 'No services in this period', 'Pick a longer period, or log one now.', logBtn)}</div>
     <div class="card ui-chart"><div class="ui-ch"><h3>Most logged services</h3><p>In the period above</p></div>
       ${bars.length ? `<ol class="ui-hb">${bars.map(([k, n])=>`<li><span class="t" title="${esc(k)}">${esc(k)}</span><span class="n">${n}</span><span class="tr"><i style="width:${n / big * 100}%"></i></span></li>`).join('')}</ol>`
-        : uiEmpty('clock', 'Nothing logged yet', 'Services appear here by type as they are logged.')}</div></div>`;
+        : uiEmpty('chart-column', 'Nothing logged yet', 'Services appear here by type as they are logged.', logBtn ? logBtn.replace('btn primary', 'btn') : '')}</div></div>`;
 }
 /* The chart's tooltip: one box, moved to whichever day is pointed at or tabbed to. */
 (function(){

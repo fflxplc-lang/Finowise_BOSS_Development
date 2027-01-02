@@ -79,7 +79,7 @@ suite({mail: true}, async t => {
       await t.wait(2500);
       const r = await t.eval(() => ({on: document.getElementById('hrNudge').classList.contains('on'),
         txt: document.getElementById('hrNudge').textContent}));
-      if(r.on && /not punched in/i.test(r.txt)) throw new Error('reminded after punching in, reload ' + (i + 1));
+      if(r.on && /not punched in|haven.t punched in|Attendance pending/i.test(r.txt)) throw new Error('reminded after punching in, reload ' + (i + 1));
     }
     return 'two reloads, no reminder';
   });
