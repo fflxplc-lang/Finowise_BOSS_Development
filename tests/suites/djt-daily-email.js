@@ -23,12 +23,21 @@ suite({mail: true}, async t => {
     await save('team');
     const d = new Date().toISOString().slice(0, 10);
     const y = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
-    const task = (who, due, title, st) => ({id: uid('DST'), taskType: 'ZZ Type', description: title, assignTo: who, assignedDate: y, dueDate: due,
+    /* (29-12-2026) the letter is the DJT: sub-tasks on their Date of Action, never the main task; DWT slots only
+       with "Add to DJT" ticked */
+    const main = who => ({id: uid('DST'), taskType: 'ZZ Type', description: 'ZZ Main task ' + who, assignTo: who, assignedDate: d, dueDate: d,
+      overallStatus: 'Not Started', urgencyLevel: 'Medium', createdBy: who, createdAt: new Date().toISOString()});
+    const pa = main(a.id), pb = main(b.id);
+    const task = (who, due, title, st) => ({id: uid('DST'), parentTaskId: who === a.id ? pa.id : pb.id, taskType: 'ZZ Type', description: title, assignTo: who, assignedDate: due, dueDate: due,
       overallStatus: st, urgencyLevel: 'Medium', createdBy: who, createdAt: new Date().toISOString()});
-    DB.tasks = (DB.tasks || []).filter(x => !/^ZZ /.test(x.description || '')).concat([
+    DB.tasks = (DB.tasks || []).filter(x => !/^ZZ /.test(x.description || '')).concat([pa, pb,
       task(a.id, y, 'ZZ Done yesterday', 'Completed'), task(a.id, y, 'ZZ Left open', 'In Progress'),
       task(a.id, d, 'ZZ Due today', 'Not Started'), task(b.id, d, 'ZZ Bala only', 'Not Started')]);
     await save('tasks');
+    const slot = (title, djt) => ({id: uid('WA'), userId: a.id, date: d, days: [], title, activityType: 'Internal / admin', plannedStart: '15:00', plannedEnd: '15:30',
+      status: 'Planned', addToDjt: djt, createdAt: new Date().toISOString(), createdBy: a.id});
+    DB.workActivities = (DB.workActivities || []).filter(x => !/^ZZ /.test(x.title || '')).concat([slot('ZZ Slot not on DJT', false), slot('ZZ Slot on DJT', true)]);
+    await save('workActivities');
     DB.djtEntries = (DB.djtEntries || []).concat([{id: uid('DJT'), userId: a.id, date: y, learning: 'ZZ learned the NAV file', breakdown: '', breakthrough: 'ZZ closed two SIPs'}]);
     await save('djtEntries');
     DB.config.general = Object.assign({}, DB.config.general, {djtDailyEmail: true});
@@ -53,9 +62,11 @@ suite({mail: true}, async t => {
     if(!a || !b) throw new Error('not mailed: ' + t.mail.received.map(m => m.to.join(',')).join(' ; '));
     if(to('zz.idle@')) throw new Error('somebody with an empty day was mailed');
     const txt = a.text || a.body;
-    if(!/1 of 2 done/.test(a.subject) || !/1 job today/.test(a.subject)) throw new Error(a.subject);
-    for(const re of [/ZZ Done yesterday/, /ZZ Left open/, /carry these forward/i, /ZZ Due today/, /ZZ learned the NAV file/, /ZZ closed two SIPs/])
+    if(!/1 of 2 done/.test(a.subject) || !/2 jobs today/.test(a.subject)) throw new Error(a.subject);
+    for(const re of [/ZZ Done yesterday/, /ZZ Left open/, /carry these forward/i, /ZZ Due today/, /ZZ Slot on DJT/, /ZZ learned the NAV file/, /ZZ closed two SIPs/])
       if(!re.test(txt)) throw new Error('missing ' + re + ' in:\n' + txt.slice(0, 900));
+    if(/ZZ Slot not on DJT/.test(txt) || /ZZ Slot not on DJT/.test(a.html || '')) throw new Error('a DWT slot not added to the DJT is in the letter');
+    if(/\[DST\] ZZ Main task/.test(txt)) throw new Error('a main DST task is listed in the letter');
     if(/ZZ Bala only/.test(txt) || /ZZ Due today/.test(b.text || b.body)) throw new Error('someone else\'s work in the letter');
     const note = await t.eval(async id => { const r = await fetch('/api/storage/notifications'); const j = await r.json();
       return JSON.parse(j.value || '[]').filter(n => n.userId === id && n.kind === 'djt-daily').length; }, ids.a);

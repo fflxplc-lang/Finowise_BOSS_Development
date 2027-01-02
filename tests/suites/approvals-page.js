@@ -23,7 +23,9 @@ suite(async t => {
       try {
         await requestDelete('LMS', [l.id], {reason: 'Duplicate of another lead'});
         DB.hrLeave = DB.hrLeave || [];
-        DB.hrLeave.push({id: uid('HRL'), userId: m.id, from: '2026-12-01', to: '2026-12-01', type: 'Casual Leave', unit: 'Full Day', reason: 'Family function',
+        /* a date ahead (26-12-2026): past-dated Casual Leave is no longer sent for approval */
+        const ahead = (()=>{ const d = new Date(); d.setDate(d.getDate() + 10); return hrDateKey(d); })();
+        DB.hrLeave.push({id: uid('HRL'), userId: m.id, from: ahead, to: ahead, type: 'Casual Leave', unit: 'Full Day', reason: 'Family function',
           status: 'Pending', approverId: boss, requestedAt: now, requestedBy: m.id, at: now});
         await save('hrLeave');
         DB.accessRequests = DB.accessRequests || [];

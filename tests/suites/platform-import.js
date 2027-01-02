@@ -161,7 +161,7 @@ suite(async t => {
        handed over as its own module and kept that way so it stays
        provably unmodified. Both come off this server and neither is a
        dependency. Anything else pulled in would be a library. */
-    const OURS = /^\/(config|boss-ui|appraisal-engine|multi-asset|client-merge|import-compare|client-import|book-aum|import-templates|import-management|marketing-creatives|systematic-plans|rta-import|insurance-flow|pagination|record-notes|skill-center|sdc-video-library|boss-calls|boss-riya-chat|riya-voice-hud|riya-guard|ria-quartiles|review\/review-report)\.js(\?|$)/;
+    const OURS = /^\/(config|appraisal-engine|multi-asset|cms-audit|field-detect|rms-conversion|client-merge|import-compare|client-import|book-aum|import-templates|import-management|marketing-creatives|systematic-plans|pagination|record-notes|skill-center|sdc-video-library|upskill|adv-filter|review\/review-report|ria-quartiles|resources|custom-report|task-approvals|data-access|goal-mapping|ops-tasks|ops-incentive|hr-policy|portfolio-dup-audit|lng-move|upload-audit|nav-history|project-io|backup-recovery|qms-approval|goal-progress-map|dashboard-tabs|reonboard|project-dashboard|family-report|compliance-center|performance-tracker|meeting-frequency|rms-duplicates|boss-ui|rta-import|insurance-flow|boss-calls|boss-riya-chat|riya-voice-hud|riya-guard)\.js(\?|$)/;
     const r = await t.eval(()=>({supported: xlsxSupported(),
       lib: typeof window.XLSX,
       all: Array.from(document.querySelectorAll('script[src]')).map(s=>s.src),
@@ -511,6 +511,7 @@ suite(async t => {
        now: the ledger, plus the imported position for the clients a
        platform has reported on. */
     const r = await t.eval(()=>{
+      try { localStorage.setItem('boss.dashTab', 'cards'); } catch(e){} window._dt = null; /* (31-12-2026) the earlier cards sit under "All cards" */
       navigate('dashboard');
       const book = mdBookRows();
       const aum = book.reduce((s,x)=>s+x.aum, 0);

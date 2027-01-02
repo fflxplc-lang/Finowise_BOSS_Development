@@ -226,7 +226,7 @@ suite(async t => {
   await t.step('the same file again is refused, by its contents', async () => {
     const r = await upload([['stocks-motilal-oswal:aum', FILES.stocks2]]);
     const x = r.results[0];
-    if(!x.skipped || !/Already uploaded as version 2/.test(x.error)) throw new Error(JSON.stringify(x));
+    if(!x.skipped || !/already been uploaded\. No changes have been made.*version 2/.test(x.error)) throw new Error(JSON.stringify(x));
     return x.error;
   });
 

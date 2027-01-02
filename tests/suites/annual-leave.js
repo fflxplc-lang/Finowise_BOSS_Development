@@ -40,7 +40,9 @@ suite(async t => {
         try {
           hrOpenLeaveRequest(o.lock);
           const set = (id, v) => { const el = document.getElementById(id); el.value = v; };
-          set('f_hrReqType', 'Casual Leave');
+          /* Sick Leave (26-12-2026): from November the page is told it is 1 June, and the server — on the real
+             date — refuses past-dated Casual Leave sent for approval. The balances are the same for any type. */
+          set('f_hrReqType', 'Sick Leave');
           if(!o.lock){ set('f_hrReqFrom', o.from); set('f_hrReqTo', o.to || o.from); }
           set('f_hrReqDuration', o.dur || 'Full Day');
           hrLeaveBalanceNote();

@@ -11,7 +11,7 @@ suite(async t => {
 
   await t.step('punched in, then out: the confirmation shows the message, the time and the hours', async () => {
     const r = await t.eval(async ()=>{
-      DB.hrConfig = Object.assign({}, DB.hrConfig, {location: {required: false, note: ''}, weeklyOff: [], holidays: [],
+      DB.hrConfig = Object.assign({}, DB.hrConfig, {learningAtPunchOut: true, location: {required: false, note: ''}, weeklyOff: [], holidays: [],
         day: Object.assign({}, (DB.hrConfig || {}).day, {punchInFrom: '00:00', punchOutUntil: '23:59'})});
       window.hrClosedDayWhy = () => ''; window.hrIsSunday = () => false;
       DB.hrAttendance = []; await save('hrConfig'); await save('hrAttendance');

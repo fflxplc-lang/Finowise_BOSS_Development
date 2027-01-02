@@ -70,5 +70,31 @@ suite(async t => {
     return 'NJ uploads removed; the Finowise file keeps only Priya\'s row (server copy); the older holding gone; Hemant has nothing left; audit written';
   });
 
+  /* (30-12-2026) A bulk upload's line whose rows no longer name the client (re-matched, merged, rows not on file):
+     it counted on the Portfolio tab but the delete list said "No imported investment data". */
+  await t.step('a portfolio line from a bulk upload with no rows naming the client is listed, and deleting sets it aside', async () => {
+    const r = await t.eval(async ()=>{
+      const now = new Date().toISOString();
+      const c = {id: uid('CMS'), cmsName: 'ZZ Anna Orphan', pan: 'ZZANO1234A', rmName: currentUser, createdAt: now}; initState('CMS', c); DB.clients.push(c); await save('clients');
+      const pw = (await maCreateUpload({uploadType: 'platform', platform: 'NJ', product: 'MF', kind: 'aum', batchId: uid('PW'), file: 'NJ_BULK_ZZ.xlsx', status: 'Processed',
+        rows: [{client_name: 'ZZ Somebody Else', pan: 'ZZSEL1234S', security_name: 'ZZ Bluechip', invested: 1, current_value: 1}]})).upload;
+      DB.platformHoldings.push({id: uid('PHD'), key: 'ma|nj|MF|' + c.id, clientId: c.id, platform: 'NJ', product: 'MF', report: 'AUM', source: 'multiasset', format: 'multiasset',
+        invested: 100000, current: 109765, batchId: pw.id, file: 'NJ_BULK_ZZ.xlsx', asOf: now});
+      await save('platformHoldings');
+      const before = clientBookAum(c);
+      window._clientTab = 'portfolio'; navigate('cms', c.id); await new Promise(z=>setTimeout(z, 300));
+      document.getElementById('cwdOpen').click(); await new Promise(z=>setTimeout(z, 200));
+      const rows = [...document.querySelectorAll('#cwdTable tbody tr')].map(tr=>tr.textContent.replace(/\s+/g, ' ').trim());
+      if(!rows.length) return {before, rows, empty: (document.querySelector('.modal') || document.body).textContent.slice(0, 200)};
+      cwdPick('all'); window.confirm = ()=>true;
+      await cwdDelete(); await new Promise(z=>setTimeout(z, 300));
+      const line = DB.platformHoldings.find(h=>h.clientId === c.id);
+      return {before, rows, after: clientBookAum(c), kept: !!line, aside: !!(line && line.deletedAt && line.maStale)};
+    });
+    if(!r.rows.length) throw new Error('not listed: ' + JSON.stringify(r));
+    if(r.before !== 109765 || r.after !== 0 || !r.kept || !r.aside) throw new Error(JSON.stringify(r));
+    return r.rows[0].slice(0, 90) + ' → set aside, AUM ' + r.before + ' → 0';
+  });
+
   await t.step('nothing went wrong on the page', async () => { if(t.errors.length) throw new Error(t.errors.join(' | ')); return 'ok'; });
 });

@@ -60,6 +60,7 @@ const SEED = async () => {
     createdBy:currentUser, createdAt:new Date().toISOString()});
   await save('clients'); await save('transactions');
   await save('businessEntries'); await save('commissionRates');
+  try { localStorage.setItem('boss.dashTab', 'cards'); } catch(e){} window._dt = null; /* (31-12-2026) the earlier cards sit under "All cards" */
   navigate('dashboard');
 };
 
@@ -210,10 +211,12 @@ suite(async t => {
     const r = await t.eval(async ()=>{
       const real = window.canAdmin;
       window.canAdmin = (f) => f === 'manageReports' ? false : real(f);
+      try { localStorage.setItem('boss.dashTab', 'cards'); } catch(e){} window._dt = null; /* (31-12-2026) the earlier cards sit under "All cards" */
       navigate('dashboard');
       await new Promise(r=>setTimeout(r,250));
       const hidden = document.getElementById('content').textContent.indexOf('Admin only') < 0;
       window.canAdmin = real;
+      try { localStorage.setItem('boss.dashTab', 'cards'); } catch(e){} window._dt = null; /* (31-12-2026) the earlier cards sit under "All cards" */
       navigate('dashboard');
       await new Promise(r=>setTimeout(r,250));
       const shown = document.getElementById('content').textContent.indexOf('Admin only') >= 0;
@@ -265,11 +268,14 @@ suite(async t => {
     return 'all three';
   });
 
-  await t.step('a person’s own day is still on the screen', async () => {
-    const txt = await t.eval(()=>document.getElementById('content').textContent);
-    for(const w of ['Your day','My Open Leads','Overdue Tasks'])
-      if(txt.indexOf(w) < 0) throw new Error('"' + w + '" went missing');
-    return 'leads, overdue tasks and reviews kept';
+  /* (30-12-2026) "Your day" was taken off the Dashboard, as asked. */
+  await t.step('"Your day" (open leads, overdue tasks, upcoming reviews) is no longer on the Dashboard', async () => {
+    const r = await t.eval(()=>({heads: [...document.querySelectorAll('#content .md-sec-head h2')].map(h=>h.textContent.trim()),
+      txt: document.getElementById('content').textContent, w: ['myClients', 'myLeads', 'myTasks', 'myReviews'].filter(id=>dashWidget(id))}));
+    if(r.heads.indexOf('Your day') >= 0 || r.w.length) throw new Error(JSON.stringify(r.heads) + ' ' + r.w.join());
+    for(const w of ['My Open Leads', 'Overdue Tasks (DJT view)', 'Upcoming Reviews', 'My Clients — Move Stage'])
+      if(r.txt.indexOf(w) >= 0) throw new Error('"' + w + '" still shown');
+    return 'gone';
   });
 
   await t.step('nothing was alerted', async () => {

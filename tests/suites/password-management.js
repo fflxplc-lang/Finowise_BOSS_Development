@@ -166,4 +166,27 @@ suite({mail: true}, async t => {
     if(/issuedPassword|Starlight|Moonrise|Sunrise/.test(r) || r.indexOf(m.password) >= 0) throw new Error('the account list carries a password');
     return 'the account list holds statuses only';
   });
+
+  await t.step('issuing a temporary password shows it to the admin at once: hidden, then Show and Copy; it signs in', async () => {
+    const r = await t.eval(async (id) => {
+      await resendMemberCredentials(id);
+      const el = document.getElementById('issuedPw');
+      const out = {open: !!el, typeBefore: el && el.type, len: el ? el.value.length : 0};
+      await memberIssuedPwToggle();
+      out.typeAfter = el && el.type; out.btn = (document.getElementById('issuedPwShow') || {}).textContent;
+      out.password = el && el.value;
+      out.note = /shown only now/.test(document.getElementById('overlay').textContent);
+      out.audit = (DB.auditLog || []).some(a => a.recordId === id && a.action === 'Temporary Password Shown');
+      closeModal(); await loadAccounts();
+      out.keptReadable = JSON.stringify(accountFor(recById(DB.team, id)) || {}).indexOf(out.password) >= 0;
+      return out;
+    }, m.id);
+    if(!r.open || r.typeBefore !== 'password' || r.typeAfter !== 'text' || r.btn !== 'Hide' || r.len < 8 || !r.note || !r.audit || r.keptReadable)
+      throw new Error(JSON.stringify(Object.assign({}, r, {password: '…'})));
+    const {ctx, p} = await fresh();
+    const landed = await signIn(p, m.email, r.password);
+    await ctx.close();
+    if(landed !== '/set-password') throw new Error('the shown password did not sign in: ' + landed);
+    return 'hidden until Show (audited), then shown; it signs in and asks for their own; still not kept readable';
+  });
 });

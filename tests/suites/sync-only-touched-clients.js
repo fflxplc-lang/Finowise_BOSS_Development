@@ -15,7 +15,7 @@ suite(async t => {
     for(let i = 1; i <= 6; i++) mk('CMS-ZZS' + i, 'ZZ SYNC ' + i);
     await save('clients');
     for(let i = 1; i <= 6; i++) await maSaveManual('CMS-ZZS' + i, 'NJ', 'MF', 'aum', [{security_name: 'ZZ Fund ' + i, invested: 1000 * i, current_value: 1100 * i}], 'seed');
-    const lines = () => (DB.platformHoldings || []).filter(h=>h.source === 'multiasset' && /^CMS-ZZS/.test(h.clientId)).map(h=>h.clientId + '|' + h.current).sort();
+    const lines = () => (DB.platformHoldings || []).filter(h=>h.source === 'multiasset' && !h.deletedAt && /^CMS-ZZS/.test(h.clientId)).map(h=>h.clientId + '|' + h.current).sort();
     window._zzLines = lines;
     return {before: lines()};
   });

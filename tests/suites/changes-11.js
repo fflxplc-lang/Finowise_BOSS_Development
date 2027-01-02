@@ -242,7 +242,8 @@ suite(async t => {
     await t.wait(150);
     await t.page.setInputFiles('#f_qImages', {name: 'error-screen.png', mimeType: 'image/png', buffer: PNG});
     await t.wait(200);
-    await t.page.setInputFiles('#f_qImages', {name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello')});
+    /* (01-01-2027) a ticket now takes documents (PDF, Word, Excel, text…) too; a web page is still refused */
+    await t.page.setInputFiles('#f_qImages', {name: 'page.html', mimeType: 'text/html', buffer: Buffer.from('<script>alert(1)</script>')});
     await t.wait(200);
     const r = await t.eval(async ()=>{
       const thumbs = document.querySelectorAll('#qAttachList img').length;
@@ -259,8 +260,8 @@ suite(async t => {
     if(r.n !== 1 || r.name !== 'error-screen.png') throw new Error('the ticket lists ' + r.n + ' images');
     if(!r.stored) throw new Error('the image is not on the server');
     if(r.inStore) throw new Error('the picture itself was written into the ticket list');
-    if(!t.dialogs.some(d=>/is not an image/.test(d))) throw new Error('the text file was not refused');
-    return 'saved under its own key; the text file refused';
+    if(!t.dialogs.some(d=>/cannot go on a ticket/.test(d))) throw new Error('the web page was not refused');
+    return 'saved under its own key; the web page refused';
   });
 
   await t.step('the ticket page shows the image', async () => {

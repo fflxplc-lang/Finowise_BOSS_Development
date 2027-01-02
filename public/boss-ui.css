@@ -538,8 +538,8 @@ html[data-theme="freedom-lifex"]:not(.dark) .ui-new{background:var(--primary);bo
 html[data-theme="freedom-lifex"]:not(.dark) .ui-new:hover{background:var(--primary-hover);border-color:var(--primary-hover);transform:translateY(-1px);box-shadow:0 2px 4px rgba(6,47,53,.18),0 8px 18px rgba(6,47,53,.16)}
 html[data-theme="freedom-lifex"]:not(.dark) .ap-top-btn{background:var(--surface);border:1px solid var(--border-strong);color:var(--text-1)}
 html[data-theme="freedom-lifex"]:not(.dark) .ap-top-btn:hover{background:var(--primary-soft);border-color:var(--primary)}
-.topnav-right .ap-top-btn{position:relative;margin-right:13px}
-.topnav-right .ap-top-btn::after{content:'';position:absolute;right:-13px;top:8px;bottom:8px;width:1px;background:var(--line);pointer-events:none}
+.topnav-right #apTopBtn{position:relative;margin-right:13px}
+.topnav-right #apTopBtn::after{content:'';position:absolute;right:-13px;top:8px;bottom:8px;width:1px;background:var(--line);pointer-events:none}
 html[data-theme="freedom-lifex"]:not(.dark) .notif-badge .count{background:var(--nav-active-bg);color:#fff;border:2px solid #fff;box-shadow:0 1px 2px rgba(13,35,39,.2)}
 /* the connection dot between the buttons is gone; the greeting says Live or Offline */
 #liveDot{display:none!important}
@@ -609,3 +609,33 @@ html.dark[data-theme="freedom-lifex"] .btn.primary:hover{background:#F7B89C;bord
   html[data-theme="freedom-lifex"]:not(.dark) .ui-kpi .l .ui-i{display:none}}
 /* the last card on a page scrolls clear of the AI button */
 html[data-theme="freedom-lifex"] #content{padding-bottom:88px}
+
+/* ---- the top bar's quick buttons (Markets, KYC, Raise a Query, Task Approvals; 02-01-2027) ----
+   On a laptop they are icons with their name on hover and for screen readers, so the search box keeps its room. */
+.ap-top-btn{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;text-decoration:none}
+.topnav-search{min-width:180px}
+@media (max-width:1720px){
+  .topnav-right :is(#mktTopBtn,#kycTopBtn,#qTopBtn,#taTopBtn){width:40px;padding:0;justify-content:center;position:relative}
+  .topnav-right :is(#mktTopBtn,#kycTopBtn,#qTopBtn,#taTopBtn) .ap-top-l,.topnav-right #mktTopBtn .mkt-chip{display:none}
+  .topnav-right :is(#qTopBtn,#taTopBtn) .ap-top-n{position:absolute;top:-4px;right:-4px;border:2px solid var(--card);box-sizing:content-box}
+}
+@media (max-width:1100px){.topnav-right #apTopBtn .ap-top-l{display:none}.topnav-right #apTopBtn{width:40px;padding:0;justify-content:center}}
+@media (max-width:767px){
+  .topnav-search{min-width:0;flex:1 1 96px}
+  .topnav-right{min-width:0;flex:0 1 auto;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;padding:4px 2px}
+  .topnav-right::-webkit-scrollbar{display:none}
+}
+/* Dashboard pieces from FINOWISE_BOSS (02-01-2027), read at the same contrast as the rest */
+.hr-lb-chip .hr-lb-sep{color:var(--text-3)}html.dark .hr-lb-chip .hr-lb-sep{color:var(--muted)}
+html.dark .dt-act-n.danger,html.dark .dt-act-n.warn,html.dark .dt-act-n.ok{color:#0B1A1C}
+/* "Colleagues saved changes" (02-01-2027): in the corner of the top bar on a laptop, where no form field can be
+   under it — at the bottom it sat on a field of the longer DST form, and its ✕ ran off the edge. */
+.crm-newbuild.crm-held{gap:10px;align-items:center}
+.crm-newbuild.crm-held>span:first-child{flex:1 1 0;min-width:0}.crm-newbuild.crm-held>span.row{flex:0 0 auto}
+@media (min-width:768px){.crm-newbuild.crm-held{width:520px;max-width:calc(100vw - 24px)}}
+.crm-newbuild.crm-held .btn.sm{min-height:30px;height:30px;padding:0 10px}
+@media (min-width:768px){
+  .crm-newbuild.crm-held{top:6px;bottom:auto;right:12px;max-width:520px;min-height:52px;padding:6px 10px;box-sizing:border-box;font-size:12px;line-height:1.35;box-shadow:0 8px 24px rgba(8,22,24,.25)}
+}
+/* A project's checklist (two cells a column) scrolls sideways rather than squeezing every column to a word a line */
+#prjCheckTable th{white-space:nowrap;min-width:84px}#prjCheckTable td{min-width:84px}

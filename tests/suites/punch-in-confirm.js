@@ -4,7 +4,7 @@ suite(async t => {
   await t.home();
   await t.step('punching in shows the card: the message, the time, first punch of the day', async () => {
     const r = await t.eval(async ()=>{
-      DB.hrConfig = Object.assign({}, DB.hrConfig, {location: {required: false, note: ''}, weeklyOff: [], holidays: [],
+      DB.hrConfig = Object.assign({}, DB.hrConfig, {learningAtPunchOut: true, location: {required: false, note: ''}, weeklyOff: [], holidays: [],
         day: Object.assign({}, (DB.hrConfig || {}).day, {punchInFrom: '00:00', punchOutUntil: '23:59'})});
       window.hrClosedDayWhy = () => ''; window.hrIsSunday = () => false;
       DB.hrAttendance = []; await save('hrConfig'); await save('hrAttendance');

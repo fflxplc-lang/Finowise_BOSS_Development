@@ -18,9 +18,7 @@ suite(async t => {
     const r = await t.eval(async (U) => {
       const month = incMonthKey(), d = month + '-10', now = new Date().toISOString();
       DB.team = DB.team.filter(x => x.id !== U).concat([{id: U, name: 'ZZ Feed', email: 'feed@example.com', role: defaultRole(),
-        status: 'Active', branch: 'Varanasi', incentiveCtc: 360000, departments: ['DEP-ZZFEED'], documents: [], notes: [], perms: {}, adminFlags: {}}]);
-      DB.config.departments = (DB.config.departments || []).filter(x => x.id !== 'DEP-ZZFEED').concat([{id: 'DEP-ZZFEED', name: 'ZZ Feed Desk', active: true}]);
-      DB.config.incentive = Object.assign({}, DB.config.incentive, {deptModels: Object.assign({}, (DB.config.incentive || {}).deptModels, {'DEP-ZZFEED': 'sales'})});
+        status: 'Active', branch: 'Varanasi', incentiveCtc: 360000, incentiveCategory: 'sales', documents: [], notes: [], perms: {}, adminFlags: {}}]);
       const clean = (k, p) => { DB[k] = (DB[k] || []).filter(x => !String(x.id).startsWith(p)); };
       ['clients','reviews','businessEntries','recommendations','transactions','insPolicies','callEntries'].forEach(k => clean(k, 'ZZF'));
       DB.clients.push(
@@ -148,23 +146,20 @@ suite(async t => {
     return want.join(' · ') + '; a click → 5 stream cards and the Total EP card, the total, the Monthly / Quarterly / Annual split in the header and the business tables';
   });
 
-  await t.step('the department decides the model, set in Setup; Users & Access carries no Incentive column', async () => {
+  /* (10-12-2026) The method is set per department, or for somebody in no department in the incentive setup's
+     People table; Users & Access no longer carries an Incentive column. */
+  await t.step('sales or not: no Incentive column in Users & Access; set in the incentive setup', async () => {
     const r = await t.eval(async (U) => {
       openSetupScreen('usermanagement'); await new Promise(r => setTimeout(r, 200));
-      const heads = [...document.querySelectorAll('th')].map(th => th.textContent.trim());
-      const um = {incentive: heads.indexOf('Incentive') >= 0, tfa: heads.indexOf('Two-Factor') >= 0 || heads.some(h => /Two-Factor/.test(h)),
-        cells: document.querySelectorAll('.inc-method-cell, .inc-method-pick').length};
-      const setup = renderSettingsIncentiveGrid();
-      const hasRow = /data-dept="DEP-ZZFEED"/.test(setup);
-      const why = incCategoryWhy(U);
-      await incSetDeptModel('DEP-ZZFEED', 'nonSales');
-      const off = incCategoryOf(U);
-      await incSetDeptModel('DEP-ZZFEED', 'sales');
-      return {um, hasRow, why, off, on: incCategoryOf(U)};
+      const heads = [...document.querySelectorAll('#content thead th, .modal thead th, thead th')].map(th => th.innerText.trim());
+      const picks = document.querySelectorAll('.inc-method-pick').length;
+      await incSetPersonCategory(U, 'nonSales');
+      const after = DB.team.find(x => x.id === U).incentiveCategory;
+      await incSetPersonCategory(U, 'sales');
+      return {incHead: heads.some(h => /^incentive$/i.test(h)), twoFactor: heads.some(h => /two-factor/i.test(h)), picks, after};
     }, U);
-    if(r.um.incentive || r.um.cells || !r.um.tfa) throw new Error('Users & Access: ' + JSON.stringify(r.um));
-    if(!r.hasRow || r.off !== 'nonSales' || r.on !== 'sales' || !/ZZ Feed Desk/.test(r.why)) throw new Error(JSON.stringify(r));
-    return 'no Incentive column in Users & Access; Setup: ZZ Feed Desk moved to Task bank and back (' + r.why + ')';
+    if(r.incHead || r.picks || !r.twoFactor || r.after !== 'nonSales') throw new Error(JSON.stringify(r));
+    return 'Users & Access has no Incentive column; ZZ Feed set to Non-sales and back from the incentive setup';
   });
 
   await t.step('nothing went wrong on the page', async () => { if(t.errors.length) throw new Error(t.errors.join(' | ')); return 'no page errors'; });

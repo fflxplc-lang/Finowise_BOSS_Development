@@ -53,6 +53,8 @@ async function signInAs(t, who){
   /* A new account's password was issued, so the first thing asked is to
      choose their own (password-management covers that page). */
   if(new URL(p.url()).pathname === '/set-password'){
+    /* (26-12-2026) a first sign-in opens the Employee Onboarding form; this suite is about something else, so it is put off (Later) */
+    await p.addInitScript(() => { window._onbLater = true; });
     await p.fill('#password', 'Chosen#Pass1'); await p.fill('#confirm', 'Chosen#Pass1');
     await Promise.all([p.waitForNavigation({waitUntil: 'domcontentloaded'}), p.click('button[type=submit]')]);
   }

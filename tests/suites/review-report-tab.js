@@ -35,6 +35,8 @@ suite(async t => {
         if(card) card.click();
         /* since 23-11-2026 the card first asks Family or Individual */
         await new Promise(res=>setTimeout(res, 150));
+        /* since 01-01-2027 it first asks Old or New version */
+        const oldBtn = document.getElementById('rrChooseOld'); if(oldBtn){ oldBtn.click(); await new Promise(res=>setTimeout(res, 150)); }
         const ind = document.getElementById('rrChooseIndividual');
         const asked = !!ind;
         if(ind) ind.click();

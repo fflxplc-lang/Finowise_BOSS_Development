@@ -1,7 +1,7 @@
 /* LEARNING & GROWTH AT PUNCH-OUT (04-12-2026). Synthetic data only.
    Punch Out asks first: Learning Source, Growth Impact 1–5 stars and Remark — all mandatory (Remark since 05-12-2026).
    Submitting saves the share and completes the punch-out by itself. Once a day: a later punch-out
-   goes straight through. The server keeps one per person per day, written by that person, never edited.
+   goes straight through. The server keeps one per person per day, written by that person; only they may update it, on its own day, with the old answers kept (learning-edit-same-day).
    Shares are reported (filters, KPIs, CSV) for those whose scope reaches them. */
 const {suite} = require('../lib/harness');
 
@@ -10,7 +10,7 @@ suite(async t => {
 
   await t.step('punched in; Punch Out opens the Learning & Growth form, and nothing is punched yet', async () => {
     const r = await t.eval(async ()=>{
-      DB.hrConfig = Object.assign({}, DB.hrConfig, {location: {required: false, note: ''}, weeklyOff: [], holidays: [],
+      DB.hrConfig = Object.assign({}, DB.hrConfig, {learningAtPunchOut: true, location: {required: false, note: ''}, weeklyOff: [], holidays: [],
         day: Object.assign({}, (DB.hrConfig || {}).day, {punchInFrom: '00:00', punchOutUntil: '23:59'})});
       window.hrClosedDayWhy = () => ''; window.hrIsSunday = () => false;
       DB.hrAttendance = []; await save('hrConfig'); await save('hrAttendance');
@@ -18,13 +18,18 @@ suite(async t => {
       document.getElementById('piDone') && document.getElementById('piDone').remove();
       await hrPunchOut();
       await new Promise(z=>setTimeout(z, 200));
+      // 08-12-2026: the form opens on the three kinds of entry; Learning keeps its own fields
+      const picks = [...document.querySelectorAll('#lgAsk .lg-pick')].map(b=>b.dataset.type).join(',');
+      const sourceBefore = !!document.querySelector('#lgAsk #lgSource');
+      hrLgOpen('learning');
       const f = document.getElementById('lgAsk');
       const rec = hrAttendanceOf(me().id, hrToday());
       return {form: !!f, text: f ? f.innerText : '', options: f ? [...f.querySelectorAll('#lgSource option')].map(o=>o.value).filter(Boolean) : [],
         stars: f ? f.querySelectorAll('.lg-star').length : 0, remark: !!(f && f.querySelector('#lgRemark')),
-        out: !!(rec && rec.sessions.some(s=>s.out)), done: !!document.getElementById('poDone')};
+        out: !!(rec && rec.sessions.some(s=>s.out)), done: !!document.getElementById('poDone'), picks, sourceBefore};
     });
     if(!r.form) throw new Error('no Learning & Growth form');
+    if(r.picks !== 'learning,breakthrough,breakdown' || r.sourceBefore) throw new Error('first screen: ' + r.picks + ' / source shown ' + r.sourceBefore);
     if(r.options.join(',') !== 'Client,Management,Team,Self,Other') throw new Error('sources: ' + r.options.join(','));
     if(r.stars !== 5 || !r.remark) throw new Error('stars ' + r.stars + ', remark ' + r.remark);
     if(r.out || r.done) throw new Error('punched out before the form was submitted');
@@ -33,7 +38,7 @@ suite(async t => {
 
   await t.step('submitting without the mandatory answers is refused on the form', async () => {
     const r = await t.eval(async ()=>{
-      await hrLearningSubmit();
+      await hrLearningSubmit();                 // the Learning form, empty: its three fields refuse
       await new Promise(z=>setTimeout(z, 100));
       const errs = [...document.querySelectorAll('#lgAsk .lg-err')].map(e=>e.textContent).filter(Boolean);
       return {open: !!document.getElementById('lgAsk'), errs, saved: hrLearningAll().length,
@@ -45,6 +50,7 @@ suite(async t => {
   });
 
   await t.step('Cancel closes it without punching out', async () => {
+    await t.page.click('#lgBack');               // back to the three kinds, then Cancel
     await t.page.click('#lgAsk .lg-cancel');
     await t.wait(300);
     const r = await t.eval(()=>({open: !!document.getElementById('lgAsk'), out: hrAttendanceOf(me().id, hrToday()).sessions.some(s=>s.out)}));
@@ -54,11 +60,13 @@ suite(async t => {
 
   await t.step('source, 4 stars and a remark → saved, and the punch-out completes by itself', async () => {
     await t.eval(()=>hrPunchOut());
+    await t.page.click('#lgAsk .lg-pick[data-type="learning"]');
     await t.page.waitForSelector('#lgAsk #lgSource');
     await t.page.selectOption('#lgSource', 'Client');
     await t.page.click('#lgAsk .lg-star[data-n="4"]');
     await t.page.fill('#lgRemark', 'ZZ learned to explain SIP step-ups with the client\'s own numbers');
     const word = await t.eval(()=>document.getElementById('lgImpactWord').textContent);
+    await t.page.click('#lgSaveEntry');
     await t.page.click('#lgSubmit');
     await t.page.waitForSelector('#poDone', {timeout: 15000});
     const r = await t.eval(async ()=>{
@@ -122,10 +130,14 @@ suite(async t => {
       let csv = '';
       const was = window.exportDownload; window.exportDownload = (n, txt)=>{ csv = n + '\n' + txt; };
       hrLearningExport(); window.exportDownload = was;
+      /* 31-12-2026: the report itself is in Reports › People & Learning › Learning Report; the card links to it */
+      const moved = !!document.getElementById('lgMoved') && !card.querySelector('#lgReport');
+      navigate('reports', 'learningReport'); await new Promise(z=>setTimeout(z, 200));
+      const inReports = !!document.getElementById('lgReport') && /4\.0/.test(document.getElementById('lgReport').innerText);
       hrLearningSetFilter('source', 'Team'); await new Promise(z=>setTimeout(z, 150));
       const filtered = (document.getElementById('lgTable') || {rows: []}).rows.length;
       hrLearningSetFilter('source', '');
-      return {card: !!card, shared: /Shared today/.test(text), report: /Learning report/.test(text), avg: /4\.0/.test(text), csv, filtered};
+      return {card: !!card, shared: /Shared today/.test(text), report: moved && inReports, avg: /4\.0/.test(text), csv, filtered};
     });
     if(!r.card || !r.shared) throw new Error('card: ' + JSON.stringify(r));
     if(!r.report || !r.avg) throw new Error('report: ' + JSON.stringify(r));

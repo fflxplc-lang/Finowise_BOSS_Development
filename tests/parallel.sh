@@ -87,6 +87,9 @@ worker(){
         CRM_MARKET_URL="http://127.0.0.1:$(($PORT + 317))" \
         CRM_NSE_INDICES_URL="http://127.0.0.1:$(($PORT + 317))/api/allIndices" CRM_RBI_URL="http://127.0.0.1:$(($PORT + 317))/rbi/" \
         CRM_MARKET_CACHE_SECONDS=0 \
+      CRM_BACKUP=off \
+        CRM_MS_LOGIN_URL="http://127.0.0.1:$(($PORT + 323))" \
+        CRM_MS_GRAPH_URL="http://127.0.0.1:$(($PORT + 323))/v1.0" \
         RIA_ENGINE_PORT=$(($PORT + 400)) RIA_ENGINE_TOKEN= \
         exec node server.js ) > "$D/server.log" 2>&1 &
     SRV=$!

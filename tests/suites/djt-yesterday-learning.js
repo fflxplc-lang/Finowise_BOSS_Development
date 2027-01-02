@@ -34,7 +34,7 @@ suite(async t => {
   await t.step('a day with no share says so', async () => {
     const txt = await t.eval(async ()=>{ window._djt.date = addInterval(window._djt.date, -3, 'Days'); render(); await new Promise(z=>setTimeout(z, 300));
       return (document.getElementById('djtLearning') || {}).innerText || ''; });
-    if(!/Nothing shared at punch-out/.test(txt)) throw new Error(txt);
+    if(!/No Learning & Growth shared on/.test(txt)) throw new Error(txt);
     return txt.replace(/\s+/g, ' ');
   });
 });

@@ -196,6 +196,26 @@ suite(async t => {
     return r.name + ', ' + r.rows + ' rows, on the same export history and audit trail as Setup’s';
   });
 
+  await t.step('CMS Export is CMS only: one sheet, the CMS fields, no LMS / RMS / forms / portfolio', async () => {
+    const r = await t.eval(async ()=>{
+      const c = {id: uid('CMS'), cmsName: 'ZZ Own Fields', mobile: '9000033333', rmName: currentUser, createdAt: new Date().toISOString(), createdBy: currentUser,
+        lmsOnlyThing: 'from the lead', formData: {CLIENT_PROFILE: {cp_hobbies: 'Chess'}}, blueprintHistory: [{state: 'x'}]};
+      DB.clients.push(c); await save('clients');
+      DB.reviews.push({id: uid('RMS'), clientId: c.id, createdAt: new Date().toISOString(), createdBy: currentUser}); await save('reviews');
+      bulkSelection.CMS = new Set([c.id]);
+      const real = downloadXlsx; let book = null;
+      downloadXlsx = (sheets, name) => { book = {sheets, name}; return 1; };
+      try { await exportModuleNow('CMS'); } finally { downloadXlsx = real; bulkSelection.CMS = new Set(); }
+      const head = book.sheets[0].rows[0], row = book.sheets[0].rows[1];
+      return {n: book.sheets.length, names: book.sheets.map(x=>x.name), rows: book.sheets[0].rows.length, head,
+        name: row[head.findIndex(h=>/\(cmsName\)$/.test(h))], name2: book.name};
+    });
+    if(r.n !== 1 || r.rows !== 2) throw new Error('sheets ' + r.names.join(', ') + ' / rows ' + r.rows);
+    if(r.head.some(h=>/lmsOnlyThing|formData|blueprintHistory/.test(h))) throw new Error('other modules\' data: ' + r.head.join(' | '));
+    if(r.name !== 'ZZ Own Fields' || !r.head.includes('Stage')) throw new Error(JSON.stringify(r).slice(0, 600));
+    return '1 sheet (' + r.names[0] + '), ' + r.head.length + ' CMS columns, the ticked client only';
+  });
+
   await t.step('and it takes out only what that person may see', async () => {
     const r = await t.eval(async ()=>{
       const mine = {id: uid('TM'), name:'ZZ Narrow', role:'Operations', email:'zznarrow@zz.in',

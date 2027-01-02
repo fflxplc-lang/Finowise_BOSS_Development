@@ -28,17 +28,21 @@
 const {suite} = require('../lib/harness');
 
 /* The brief's own six sections, in the brief's own order. */
-const SECTIONS = ['Business Intelligence', 'Performance & Comparison', 'Operations & KPIs',
-                  'Trends', 'Sales & Growth', 'Compliance (Regulatory)'];
+const SECTIONS = [/* 21-12-2026: Custom Report, first */ 'Custom Report', 'Business Intelligence', 'Performance & Comparison', 'Operations & KPIs',
+                  'Trends', 'Sales & Growth', 'Compliance (Regulatory)',
+                  /* 08-12-2026: the Appreciation Report (Upskill / management learning rating) has its own section */
+                  'People & Learning'];
 
 /* The fourteen, and where each one belongs. */
 const WANT = {
-  bi:         ['Client Concentration', 'Client Engagement', 'Investment Activity', 'Servicing Worklist'],
+  custom:     ['Custom Report'],
+  bi:         ['Client Concentration', 'Client Engagement', 'Investment Activity', 'Servicing Worklist', 'Family-Wise Report'],   // family report 31-12-2026
   perf:       ['RM Leads Dashboard', 'Branch Comparison Report', 'Lead Source ROI'],
-  ops:        ['KPIs / MIS', 'Consent Analytics', 'Employee Report'],
+  ops:        ['KPIs / MIS', 'Consent Analytics', 'Employee Report', 'AUM & SIP Upload Audit'],   // upload audit added 30-12-2026
   trends:     ['AUM Trend (12 Months)', 'SIP Book Trend', 'Lost Lead Analysis'],
   sales:      [],
   compliance: ['Compliance Certificate'],
+  people:     ['Appreciation Report', 'Learning Report'],   // Learning Report moved here 31-12-2026
 };
 
 /* A small book whose answers are known: three clients, one of them never
@@ -110,7 +114,7 @@ suite(async t => {
     const got = await t.eval(()=>REPORTS.map(r=>({id:r.id, section:r.section, title:r.title,
       card: !!Array.from(document.querySelectorAll('.rep-card .rep-card-t'))
         .find(e=>e.textContent.trim() === r.title)})));
-    if(got.length !== 14) throw new Error(got.length + ' reports in the registry, expected 14');
+    if(got.length !== 19) throw new Error(got.length + ' reports in the registry, expected 19');
     const noCard = got.filter(r=>!r.card);
     if(noCard.length) throw new Error('no card drawn for: ' + noCard.map(r=>r.title).join(', '));
     return got.length + ' cards: ' + got.map(r=>r.title).join(' · ');
@@ -248,8 +252,8 @@ suite(async t => {
               title: document.getElementById('pageTitle').textContent.trim()};
     });
     if(r.open) throw new Error('a report is still open: ' + r.open);
-    if(r.cards !== 14) throw new Error('the shelf came back with ' + r.cards + ' cards');
-    if(r.sections !== 6) throw new Error('the shelf came back with ' + r.sections + ' sections');
+    if(r.cards !== 19) throw new Error('the shelf came back with ' + r.cards + ' cards');
+    if(r.sections !== SECTIONS.length) throw new Error('the shelf came back with ' + r.sections + ' sections');
     if(r.title !== 'Reports') throw new Error('the topbar still says "' + r.title + '"');
     return 'back to fourteen cards under six sections';
   });
@@ -264,7 +268,7 @@ suite(async t => {
               cards: document.getElementById('content').querySelectorAll('.rep-card').length};
     });
     if(r.open) throw new Error('the rail left ' + r.open + ' open');
-    if(r.cards !== 14) throw new Error('the shelf drew ' + r.cards + ' cards');
+    if(r.cards !== 19) throw new Error('the shelf drew ' + r.cards + ' cards');
     return 'the rail returns to the shelf';
   });
 
@@ -509,8 +513,8 @@ suite(async t => {
     if(!r.drew) throw new Error('the new run did not draw');
     if(!r.back) throw new Error('its page lost the way back');
     if(r.badge !== 'Ready to generate') throw new Error('the badge still reads "' + r.badge + '"');
-    if(r.cards !== 14) throw new Error(r.cards + ' cards after the switch, expected 14');
-    if(r.sections !== 6) throw new Error(r.sections + ' sections after the switch, expected 6');
+    if(r.cards !== 19) throw new Error(r.cards + " cards after the switch, expected 19");
+    if(r.sections !== SECTIONS.length) throw new Error(r.sections + " sections after the switch, expected " + SECTIONS.length);
     return 'ready, drawn, and the six sections and fourteen cards never moved';
   });
 

@@ -44,14 +44,16 @@ suite(async t => {
       const task = DB.tasks.find(x=>x.id === ids.t1);
       const q = (DB.deleteRequests || []).find(x=>x.recordId === ids.t1);
       const told = DB.notifications.some(n=>n.userId === ids.boss && n.kind === 'deleteRequest');
-      return {deleted: !!task.deletedAt, flagged: task.deleteRequestId === (q && q.id), q, told};
+      /* (08-12-2026) hidden from every screen while it waits — but not deleted: not in the Recycle Bin */
+      return {deleted: !!task.deletedAt && !deleteHeldPending(task), hidden: deleteHeldPending(task), flagged: task.deleteRequestId === (q && q.id), q, told};
     }, {ids, asMember, asAdmin});
     if(r.deleted) throw new Error('the task was deleted without approval');
+    if(!r.hidden) throw new Error('the task is not hidden while the delete waits');
     if(!r.q || r.q.status !== 'Pending' || r.q.approvers[0] !== ids.boss || r.q.requestedBy !== ids.rm) throw new Error('no proper request: ' + JSON.stringify(r.q));
     if(!r.flagged) throw new Error('the task is not marked as waiting');
     if(!r.told) throw new Error('the manager was not notified');
     if(!t.dialogs.some(d=>/for approval/.test(d))) throw new Error('the RM was not told it went for approval');
-    return 'request pending with the manager; the task untouched and marked; manager notified';
+    return 'request pending with the manager; the task hidden (not in the Recycle Bin) and marked; manager notified';
   });
 
   await t.step('the manager approves it from Delete Requests: then, and only then, it goes to the Recycle Bin', async () => {
@@ -99,9 +101,12 @@ suite(async t => {
         await deleteSubTaskRow(ids.t1, ids.sub);
       } finally { eval(asAdmin)(); }
       const pend = DB.deleteRequests.filter(x=>x.status === 'Pending').map(x=>x.recordId + ':' + x.kind);
-      return {pend, t3: !!DB.tasks.find(x=>x.id === ids.t3).deletedAt, sub: !!DB.tasks.find(x=>x.id === ids.sub).deletedAt};
+      const gone = r=>!!r.deletedAt && !deleteHeldPending(r);
+      return {pend, t3: gone(DB.tasks.find(x=>x.id === ids.t3)), sub: gone(DB.tasks.find(x=>x.id === ids.sub)),
+        hidden: deleteHeldPending(DB.tasks.find(x=>x.id === ids.t3)) && deleteHeldPending(DB.tasks.find(x=>x.id === ids.sub))};
     }, {ids, asMember, asAdmin});
     if(r.t3 || r.sub) throw new Error('bulk or sub-task delete went through without approval');
+    if(!r.hidden) throw new Error('bulk or sub-task delete not hidden while it waits');
     if(!r.pend.includes(ids.t3 + ':record') || !r.pend.includes(ids.sub + ':subtask')) throw new Error('requests: ' + r.pend.join(', '));
     return 'both raised as requests';
   });

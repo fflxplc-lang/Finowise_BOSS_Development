@@ -611,7 +611,7 @@ async function imRemoveUploads(ids, what){
   const gone = (DB.assetUploads || []).filter(u=>set.has(u.id));
   if(!gone.length) return;
   DB.assetUploads = (DB.assetUploads || []).filter(u=>!set.has(u.id));
-  await save('assetUploads');
+  await saveConfirmedRemoval('assetUploads');      // confirmed by the person before this was called
   await maMarkHistoryRemoved(gone.map(u=>u.id));
   for(const u of gone){ delete DB[maRowsKey(u.id)]; await sdel(maRowsKey(u.id)); if(u.hasFile) await sdel(maFileKey(u.id)); }
   maInvalidate();

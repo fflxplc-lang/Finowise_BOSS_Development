@@ -598,7 +598,9 @@ async function rtaImportOne(job, ctx){
   const sha = await maSha256(file.buffer);
   res.created = [];
   for(let i = 0; i < parts.length; i++){
-    const created = await maCreateUpload({uploadType: 'platform', platform, product: 'MF', kind, rta: src.label, batchId: ctx.batchId,
+    /* full: false — an RTA file is never "the whole report" that replaces earlier files (multi-asset.js,
+       28-12-2026): this import closes folios itself, by a zero balance or by "full book" (rtaClose…). */
+    const created = await maCreateUpload({uploadType: 'platform', platform, product: 'MF', kind, rta: src.label, batchId: ctx.batchId, full: false,
       snapshotDate: ctx.snapDate || read.asOf || null, file: job.file.name, fileType: job.file.type || '', format: file.format, size: job.file.size,
       sha256: sha ? sha + (parts.length > 1 ? ':' + (i + 1) : '') : null, status: 'Processed',
       notes: ['Read as the ' + src.label + ' ' + (kind === 'sip' ? 'SIP' : 'AUM') + ' file of ' + ent.label].concat(parts.length > 1 ? ['part ' + (i + 1) + ' of ' + parts.length] : [])

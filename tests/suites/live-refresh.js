@@ -60,7 +60,7 @@ suite(async t => {
   await t.step('a save with no render() still reaches the Dashboard', async () => {
     /* No navigate, no render, no closeModal — nothing that would redraw.
        If the figure moves, it moved because the write itself asked for it. */
-    await t.eval(()=>navigate('dashboard'));
+    await t.eval(()=>(localStorage.setItem('boss.dashTab', 'cards'), window._dt = null, navigate('dashboard')));
     await t.wait(400);
     const before = await t.eval(SCREEN_AUM);
     await t.eval(x => PUT_(x, 'ZZ Silent One'), 111111);
@@ -127,7 +127,7 @@ suite(async t => {
   await t.step('a modal left open does not stop the page behind it catching up', async () => {
     /* Closing a wizard with its × rather than its own button was the way
        a screen went stale: nothing in that path called render(). */
-    await t.eval(()=>navigate('dashboard'));
+    await t.eval(()=>(localStorage.setItem('boss.dashTab', 'cards'), window._dt = null, navigate('dashboard')));
     await t.wait(400);
     const before = await t.eval(SCREEN_AUM);
     const r = await t.eval(async x => {
@@ -158,7 +158,7 @@ suite(async t => {
     const p2 = await ctx.newPage();
     try {
       await signIn(p2, 'http://localhost:' + port);
-      await p2.evaluate(()=>navigate('dashboard'));
+      await p2.evaluate(()=>(localStorage.setItem('boss.dashTab', 'cards'), window._dt = null, navigate('dashboard')));
       await p2.waitForTimeout(900);
       const before = await p2.evaluate(SCREEN_AUM);
       const liveOn = await p2.evaluate(()=>!!document.querySelector('.live-dot.on'));
@@ -209,7 +209,7 @@ suite(async t => {
         if(live.src){ live.src.close(); live.src = null; }   // the stream is gone
         live.connected = false;
         window.EventSource = function(){ throw new Error('no stream here'); };
-        navigate('dashboard');
+        (localStorage.setItem('boss.dashTab', 'cards'), window._dt = null, navigate('dashboard'));
       });
       await p2.waitForTimeout(600);
       const before = await p2.evaluate(SCREEN_AUM);
@@ -242,7 +242,7 @@ suite(async t => {
         live.connected = false;
         window.EventSource = function(){ throw new Error('no stream here'); };
         clearTimeout(liveCatchTimer);                      // and no timer either
-        navigate('dashboard');
+        (localStorage.setItem('boss.dashTab', 'cards'), window._dt = null, navigate('dashboard'));
       });
       await p2.waitForTimeout(500);
       const before = await p2.evaluate(SCREEN_AUM);

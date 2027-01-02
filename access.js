@@ -137,7 +137,7 @@ function make(opts) {
   const viewerMemo = new WeakMap();
   function viewer(user) {
     if (user && typeof user === 'object') {
-      const stamp = [genOf('team'), genOf('settings'), genOf('config'), off(), user.member_id, user.email, user.role].join('|');
+      const stamp = [genOf('team'), genOf('settings'), genOf('config'), genOf('dataAccess'), off(), user.member_id, user.email, user.role].join('|');
       const c = viewerMemo.get(user);
       if (c && c.stamp === stamp) return c.v;
       const v = viewerNow(user);
@@ -152,10 +152,14 @@ function make(opts) {
     if (v.none) return 'none';
     if (!v.sig) {
       const fl = ['manageUsers', 'managePermissions'].map((f) => (flag(v, f) ? 1 : 0)).concat(['admin', 'staff'].map((g) => (hrGrant(v, g) ? 1 : 0)));
-      v.sig = [v.m.id, v.branch, v.branchScope ? 1 : 0, v.ops ? 1 : 0, fl.join(''), Array.from(v.mine).sort().join(','), Array.from(v.opsMine || []).sort().join(',')].join('|');
+      v.sig = [v.m.id, v.branch, v.branchScope ? 1 : 0, v.national ? 1 : 0, v.ops ? 1 : 0, fl.join(''), Array.from(v.mine).sort().join(','), Array.from(v.opsMine || []).sort().join(','),
+        Array.from(v.granted || []).sort().join(',')].join('|');
     }
     return v.sig;
   }
+  /* NATIONAL (11-12-2026): a person whose branch is "National" works across the firm — every branch's
+     records, whatever their scope, in every module they hold. Their module permissions still apply. */
+  const isNational = (b) => /^\s*national\s*$/i.test(String(b || ''));
   function viewerNow(user) {
     const m = memberOf(user);
     if (off()) return { full: true, user, m };
@@ -165,9 +169,31 @@ function make(opts) {
     const team = parts.indexOf('team') >= 0, branchScope = parts.indexOf('branch') >= 0;
     const mine = new Set([m.id]);
     if (team) descendants(m.id).forEach((x) => mine.add(x));
-    return { user, m, scope: parts.join(','), team, branchScope, branch: m.branch || '', ops: isOps(m), mine,
-      opsMine: new Set([m.id].concat(team ? Array.from(descendants(m.id)) : [])) };
+    return { user, m, scope: parts.join(','), team, branchScope, branch: m.branch || '', national: isNational(m.branch), ops: isOps(m), mine,
+      opsMine: new Set([m.id].concat(team ? Array.from(descendants(m.id)) : [])), granted: grantedTo(m.id, mine) };
   }
+  /* TEAM MEMBER DATA ACCESS & VISIBILITY (22-12-2026, Setup › Users, public/data-access.js). An administrator
+     (or whoever manages users or permissions) grants a person sight of chosen colleagues' DJT and
+     performance data, and takes it away again. Rows: {viewerId, memberIds[]}. Read-only: what a grant
+     opens is sent to the person to read (seesRead) — every write is still judged by their own scope. */
+  const GRANT_READ = new Set(['leads', 'clients', 'reviews', 'tasks', 'meetings', 'callEntries', 'businessEntries', 'transactions',
+    'platformHoldings', 'platformSips', 'queries', 'recommendations', 'hrLearning', 'sdcResults', 'projects']);
+  function grantedTo(id, mine) {
+    const out = new Set();
+    arr('dataAccess').forEach((g) => {
+      if (!g || g.deletedAt || g.viewerId !== id || !Array.isArray(g.memberIds)) return;
+      g.memberIds.forEach((x) => { if (x && x !== id && !(mine && mine.has(x))) out.add(String(x)); });
+    });
+    return out;
+  }
+  function seesRead(v, key, r, L) {
+    if (sees(v, key, r, L)) return true;
+    if (!v.granted || !v.granted.size || !r || !GRANT_READ.has(key)) return false;
+    const rule = RULES[key];
+    if (v.granted.has(rule.owner(r, L))) return true;
+    return !!(rule.people && rule.people(r, L).some((p) => p && v.granted.has(p)));
+  }
+  const mayGrant = (v) => flag(v, 'manageUsers') || flag(v, 'managePermissions');
   function moduleOpen(v, mod) {
     const roles = ((obj('config').moduleRoles) || {})[mod];
     return !Array.isArray(roles) || !roles.length || roles.indexOf(v.m.role) >= 0;
@@ -198,6 +224,36 @@ function make(opts) {
     lookCache = { c, l, t, L };
     return L;
   }
+  /* the main task's current Assign To, by id — worked out once per version of the task list */
+  function parentHolder(id, L) {
+    const k = 'taskHolder|' + genOf('tasks');
+    let m = L.memo.get(k);
+    if (!m) {
+      L.memo.forEach((_, x) => { if (x.indexOf('taskHolder|') === 0) L.memo.delete(x); });
+      m = new Map(); arr('tasks').forEach((t) => { if (t && t.id && !t.parentTaskId && !t.deletedAt) m.set(t.id, t.assignTo || ''); });
+      L.memo.set(k, m);
+    }
+    return m.get(id) || '';
+  }
+  /* the projects, by id — worked out once per version of the project list */
+  function projectById(id, L) {
+    const k = 'projectsById|' + genOf('projects');
+    let m = L.memo.get(k);
+    if (!m) {
+      L.memo.forEach((_, x) => { if (x.indexOf('projectsById|') === 0) L.memo.delete(x); });
+      m = new Map(); arr('projects').forEach((p) => { if (p && p.id) m.set(p.id, p); });
+      L.memo.set(k, m);
+    }
+    return m.get(id) || null;
+  }
+  function projectMembers(p, L) {
+    if (!p) return [];
+    const mm = p.members || {}, out = [p.owner, p.assignTo];
+    if (mm.mode === 'national') L.team.forEach((t, id) => { if (t && !t.deletedAt) out.push(id); });
+    else if (mm.mode === 'branch') L.team.forEach((t, id) => { if (t && !t.deletedAt && (t.branch || '') === (mm.branch || '')) out.push(id); });
+    else if (Array.isArray(mm.ids)) mm.ids.forEach((x) => out.push(x));
+    return out.filter(Boolean);
+  }
   function listOwner(r, f, L) {
     for (const k of f) if (r && r[k]) return r[k];
     const c = r && r.clientId ? L.clients.get(r.clientId) : null; if (c && c.rmName) return c.rmName;
@@ -220,18 +276,42 @@ function make(opts) {
     clients: { mod: 'CMS', owner: (r) => r.rmName, branch: (r) => r.branch },
     reviews: { mod: 'RMS', owner: (r, L) => r.assignTo || (L.clients.get(r.clientId) || {}).rmName, branch: (r, L) => r.branch || (L.clients.get(r.clientId) || {}).branch },
     tasks: { mod: 'DST', owner: (r, L) => listOwner(r, TASK_F, L), branch: (r, L) => listBranch(r, TASK_F, L),
-      people: (r) => [r.assignTo, r.createdBy, r.assignedBy, r.originalAssignee, r.completedBy]
+      /* 05-12-2026: whoever holds the main task now sees and works its sub-tasks — a sub-task kept the
+         Assign To its main task had when it was made, so a reassigned task's sub-tasks stayed out of
+         the new holder's reach. */
+      /* 22-12-2026: a task (or sub-task) waiting for somebody to approve it is theirs to read and to take */
+      people: (r, L) => [r.assignTo, r.createdBy, r.assignedBy, r.originalAssignee, r.completedBy, r.parentTaskId ? parentHolder(r.parentTaskId, L) : '',
+        r.pendingAssign && r.pendingAssign.to, r.lastRejection && r.lastRejection.by]
         .concat(...(r.assignHistory || []).map((h) => [h.by, h.from, h.to])) },
-    queries: { mod: 'Queries', owner: (r, L) => r.assignTo || (L.clients.get(r.clientId) || {}).rmName, branch: (r, L) => r.branch || (L.clients.get(r.clientId) || {}).branch },
+    /* Task Approvals (22-12-2026, public/task-approvals.js): a request is its recipient's, by their scope
+       (team, branch), and always the assigner's and the recipient's own. */
+    taskApprovals: { mod: 'DST', owner: (r) => r.to, branch: (r, L) => r.branch || ((L.team.get(r.to) || {}).branch) || '', people: (r) => [r.from, r.to, r.decidedBy] },
+    /* (01-01-2027) whoever raised a query and its Approval Manager(s) reach it too (qms-approval.js) */
+    queries: { mod: 'Queries', owner: (r, L) => r.assignTo || (L.clients.get(r.clientId) || {}).rmName, branch: (r, L) => r.branch || (L.clients.get(r.clientId) || {}).branch,
+      people: (r) => [r.createdBy, r.assignedBy].concat(r.approval && Array.isArray(r.approval.approverIds) ? r.approval.approverIds : []) },
     recommendations: { mod: 'Recommendations', owner: (r, L) => listOwner(r, ALLOC_F, L), branch: (r, L) => listBranch(r, ALLOC_F, L) },
-    meetings: { mod: 'Meetings', owner: (r, L) => listOwner(r, MEET_F, L), branch: (r, L) => listBranch(r, MEET_F, L) },
+    /* (10-12-2026) Every BOSS person attending a meeting — mapped from their registered email onto
+       attendeesInternal, or named at RMS Mode of Meeting (withTeam) — sees it too: it is on their DWT and DJT. */
+    meetings: { mod: 'Meetings', owner: (r, L) => listOwner(r, MEET_F, L), branch: (r, L) => listBranch(r, MEET_F, L),
+      people: (r) => [].concat(Array.isArray(r.attendeesInternal) ? r.attendeesInternal : [], Array.isArray(r.withTeam) ? r.withTeam : []) },
     callEntries: { mod: 'Calls', owner: (r) => r.loggedBy, branch: (r, L) => listBranch(r, CALL_F, L) },
     businessEntries: { mod: 'Business', owner: (r, L) => { const c = L.clients.get(r.clientId); if (c) return c.rmName; const l = L.leads.get(r.leadId); return l ? l.assignedTo : r.createdBy; },
       branch: (r, L) => { const c = L.clients.get(r.clientId); if (c) return c.branch || ''; const l = L.leads.get(r.leadId); return (l && l.branch) || ''; } },
     transactions: { mod: 'Transactions', owner: (r, L) => listOwner(r, TXN_F, L), branch: (r, L) => listBranch(r, TXN_F, L) },
     platformHoldings: { mod: 'Transactions', owner: (r, L) => (L.clients.get(r.clientId) || {}).rmName || r.importedBy, branch: (r, L) => (L.clients.get(r.clientId) || {}).branch || r.branch },
+    /* CMS › Insurance policy register (12-12-2026, public/cms-audit.js): by its client's own scope. */
+    insurancePolicies: { mod: 'CMS', owner: (r, L) => (L.clients.get(r.clientId) || {}).rmName || r.createdBy, branch: (r, L) => (L.clients.get(r.clientId) || {}).branch || r.branch || '', people: (r) => [r.createdBy] },
     platformSips: { mod: 'Transactions', owner: (r, L) => (L.clients.get(r.clientId) || {}).rmName || r.importedBy, branch: (r, L) => (L.clients.get(r.clientId) || {}).branch || r.branch },
-    projects: { mod: 'Projects', owner: (r) => r.owner, branch: (r) => r.branch },
+    /* 31-12-2026 (public/project-dashboard.js): a project's members see it — National: everybody; Branch: that
+       branch's people; Individuals: those picked — and its owner and Assign to, always. */
+    projects: { mod: 'Projects', owner: (r) => r.owner, branch: (r) => r.branch, people: (r, L) => projectMembers(r, L) },
+    /* the project dashboard's cells: by their project — its owner, branch and members — and whoever filled them */
+    projectTracking: { mod: 'Projects', owner: (r, L) => (projectById(r.projectId, L) || {}).owner, branch: (r, L) => (projectById(r.projectId, L) || {}).branch || '',
+      people: (r, L) => projectMembers(projectById(r.projectId, L), L).concat([r.by, r.createdBy]) },
+    /* Compliance Center tasks (31-12-2026, public/compliance-center.js): whoever a task is assigned to, by their
+       scope (team, branch); always its assignee, its reviewer and whoever raised it. */
+    complianceTasks: { mod: 'Compliance', owner: (r) => r.assignTo, branch: (r, L) => r.branch || ((L.team.get(r.assignTo) || {}).branch) || '',
+      people: (r) => [r.assignTo, r.reviewer, r.createdBy] },
     communications: { mod: 'CMS', owner: (r, L) => { const x = viaRecord(r, L); return (x.c && x.c.rmName) || (x.l && x.l.assignedTo) || r.by; },
       branch: (r, L) => { const x = viaRecord(r, L); return (x.c && x.c.branch) || (x.l && x.l.branch) || r.branch; }, people: (r) => [r.by] },
     /* Skill Development Center assignment results (01-12-2026): each person's own, their team's
@@ -240,6 +320,23 @@ function make(opts) {
     /* Learning & Growth shared at punch-out (04-12-2026): each person's own, their team's or branch's by
        their scope. Added by the person themselves (their own record); never changed (server.js learningGuard). */
     hrLearning: { mod: 'Team', owner: (r) => r.userId, branch: (r) => r.branch || '' },
+    /* Late-arrival notices (26-12-2026, server.js lateArrivalAlerts): each person's own, their team's or branch's
+       by their scope. Written only by the server. */
+    hrLateAlerts: { mod: 'Team', owner: (r) => r.userId, branch: (r) => r.branch || '' },
+    /* Proposals saved from Resources › Calculator (17-12-2026, public/resources.js): by the client's or lead's
+       own scope when made for one, and always to whoever made it; one made for a person not in BOSS is its
+       maker's (their team's and branch's by scope). */
+    proposals: { mod: 'CMS', owner: (r, L) => { const x = viaRecord(r, L); return (x.c && x.c.rmName) || (x.l && x.l.assignedTo) || r.createdBy; },
+      branch: (r, L) => { const x = viaRecord(r, L); return (x.c && x.c.branch) || (x.l && x.l.branch) || r.branch || ''; }, people: (r) => [r.createdBy] },
+    /* Funds and SIPs mapped to a client's goals (22-12-2026, public/goal-mapping.js): by the client's own scope. */
+    /* editDelete (24-12-2026): unmapping a fund or SIP from a goal marks its mapping row deleted. That is an edit of
+       the client's goals, not the deletion of a record: it needs CMS Edit, never Delete permission or the reporting
+       manager's delete approval. With that approval asked of it, an unmap said "a delete needs your reporting
+       manager's approval" and no request was ever raised — the goal window has no way to ask for one. */
+    goalMappings: { mod: 'CMS', editDelete: true, owner: (r, L) => (L.clients.get(r.clientId) || {}).rmName || r.by, branch: (r, L) => (L.clients.get(r.clientId) || {}).branch || '', people: (r) => [r.by] },
+    /* Previous review data uploaded on the review page (09-12-2026): by the client's own scope (a family's
+       rows are kept under its head), and always to whoever uploaded them. */
+    reviewHistory: { mod: 'CMS', owner: (r, L) => (L.clients.get(r.clientId) || {}).rmName || r.by, branch: (r, L) => (L.clients.get(r.clientId) || {}).branch || '', people: (r) => [r.by] },
     /* Notes on a client, lead or review page (record-notes.js, 01-12-2026): by the client's or lead's own scope. */
     recordNotes: { mod: 'CMS', owner: (r, L) => { const x = viaRecord(r, L); return (x.c && x.c.rmName) || (x.l && x.l.assignedTo) || r.by; },
       branch: (r, L) => { const x = viaRecord(r, L); return (x.c && x.c.branch) || (x.l && x.l.branch) || ''; }, people: (r) => [r.by] },
@@ -253,14 +350,15 @@ function make(opts) {
     if (v.none || !r) return false;
     const rule = RULES[key];
     if (!rule) return true;
+    if (v.national) return true;                    // every branch's records (isNational)
     const owner = rule.owner(r, L), branch = rule.branch(r, L);
-    if (rule.people && rule.people(r).some((p) => p && v.mine.has(p))) return true;
-    /* A client can name a Relationship Member and an Operations Member as well as its RM
-       (the page's clientOwners): they, and their managers, see the client and what hangs off it. */
-    if (CLIENT_MAPPED.has(key)) {
-      const cl = key === 'clients' ? r : (r.clientId ? L.clients.get(r.clientId) : (r.recordModule === 'CMS' && r.recordId ? L.clients.get(r.recordId) : null));
-      if (cl && [cl.relationshipMember, cl.operationsMember].some((p) => p && v.mine.has(p))) return true;
-    }
+      if (rule.people && rule.people(r, L).some((p) => p && v.mine.has(p))) return true;
+      /* A client can name a Relationship Member and an Operations Member as well as its RM
+         (the page's clientOwners): they, and their managers, see the client and what hangs off it. */
+      if (CLIENT_MAPPED.has(key)) {
+        const cl = key === 'clients' ? r : (r.clientId ? L.clients.get(r.clientId) : (r.recordModule === 'CMS' && r.recordId ? L.clients.get(r.recordId) : null));
+        if (cl && [cl.relationshipMember, cl.operationsMember].some((p) => p && v.mine.has(p))) return true;
+      }
     /* Operations first: its rule takes in everything the branch scope does,
        plus records whose own branch is blank but whose client is the branch's. */
     if (v.ops) {
@@ -286,7 +384,7 @@ function make(opts) {
   const TEAM_PRIVATE = /salary|ctc|bank|aadhaar|aadhar|^pan|pannumber|uan$|pfuan|esic|emergency|personalemail|address|pincode|^dob$|dateofbirth|documents|incentive|appraisal|payroll|grosspay|netpay/i;
   /* Does what this person is sent of a store depend on anything but the store itself? Only these do. */
   const AUDIT_DEPS = ['leads', 'clients', 'reviews', 'tasks', 'queries', 'recommendations', 'transactions'];
-  const filtered = (key) => !!RULES[key] || /^assetRows\./.test(key) || key === 'notifications' || key === 'auditLog' || key === 'team';
+  const filtered = (key) => !!RULES[key] || key === 'dataAccess' || /^assetRows\./.test(key) || /^cifFile\./.test(key) || key === 'notifications' || key === 'auditLog' || key === 'team';
   /* A stamp of everything besides the store's own text that what filterRead returns depends on: the
      same stamp and the same text give the same answer, so the server can tell "unchanged for this
      person" without filtering again. */
@@ -294,19 +392,65 @@ function make(opts) {
     const v = viewer(user);
     if (v.full || !filtered(key)) return v.full ? 'full' : 'plain';
     if (v.none) return 'none';
-    const deps = key === 'auditLog' ? AUDIT_DEPS.concat(['team']) : (key === 'notifications' || key === 'team') ? [] : ['clients', 'leads', 'team'];
+    const deps = key === 'auditLog' ? AUDIT_DEPS.concat(['team']) : (key === 'notifications' || key === 'team' || key === 'dataAccess') ? [] : ['clients', 'leads', 'team'];
     return viewerSig(v) + '|' + deps.map(genOf).join('.');
   }
+  /* WHAT A PERSON WAS LAST SENT OF A STORE, UNTIL IT CHANGES (15-12-2026). Measured at the live size (195 MB,
+     tabs re-reading a store each time a colleague saves it): filterRead parsed the whole store again on every
+     read — clients 6 MB, notifications 5, team 4.6, the audit log 17.7 — for every person, every time. That
+     was the largest single cost on the server (9 of 45 s of a busy minute), and most of its garbage
+     collection. Now the stored text is parsed once per version (list, as everything else here), and the
+     filtered answer is kept against readStamp — this person's view and the versions of every store the
+     answer depends on — so the next read of an unchanged store by the same person is not worked out again.
+     A text that is not the stored one (an audit tail) is filtered as before. Kept within a budget. */
+  const outCache = new Map();
+  let outBytes = 0;
+  const OUT_BUDGET = Math.max(0, Number(process.env.CRM_FILTER_CACHE_MB || 64)) * 1e6;
   function filterRead(user, key, text) {
     if (text === undefined) return text;
     const v = viewer(user);
     if (v.full) return text;
     if (!filtered(key)) return text;                    // passed through as it is: not even parsed
-    let val; try { val = JSON.parse(text); } catch (e) { return text; }
+    if (!OUT_BUDGET || text !== storeText(key) || /^cifFile\./.test(key)) return filterReadNow(v, key, text);
+    const ck = readStamp(user, key) + '\u0000' + key;
+    const c = outCache.get(ck);
+    if (c && c.t === text) { outCache.delete(ck); outCache.set(ck, c); return c.out; }
+    const out = filterReadNow(v, key, text);
+    if (c) { outBytes -= c.out.length; outCache.delete(ck); }
+    if (typeof out === 'string' && out.length <= OUT_BUDGET / 4) {
+      outCache.set(ck, { t: text, out }); outBytes += out.length;
+      for (const [k2, e] of outCache) { if (outBytes <= OUT_BUDGET) break; outBytes -= e.out.length; outCache.delete(k2); }
+    }
+    return out;
+  }
+  function filterReadNow(v, key, text) {
+    /* A document a client uploaded with their CIF (05-12-2026) is read only by those who see the client
+       (or lead) it belongs to. Its record id is written near the start, so the file is not parsed. */
+    if (/^cifFile\./.test(key)) {
+      const m = /^\{"token":"[^"]*","recordId":"([^"]*)"/.exec(String(text).slice(0, 400));
+      const id = m ? m[1] : '';
+      if (!id) return text;
+      const L = lookups();
+      const c = arr('clients').find((x) => x && x.id === id), l = c ? null : arr('leads').find((x) => x && x.id === id);
+      if (c ? sees(v, 'clients', c, L) : l ? sees(v, 'leads', l, L) : true) return text;
+      return 'null';
+    }
+    /* the stored text's parse where one is already kept (clients, leads, team… — never changed here, every
+       branch below builds new lists); any other store is parsed for this read and let go, not kept: keeping
+       a parse of every store anybody reads (assetRows.*, communications, the audit log…) is several times
+       the database in memory, and on the live server that is what memory ran out on (15-12-2026) */
+    const pc = parseCache.get(key);
+    let val; try { val = pc && pc.t === text ? pc.v : JSON.parse(text); } catch (e) { return text; }
+    if (val === null) return text;
     if (RULES[key]) {
       if (!Array.isArray(val)) return text;
       const L = lookups();
-      return JSON.stringify(val.filter((r) => sees(v, key, r, L)));
+      return JSON.stringify(val.filter((r) => seesRead(v, key, r, L)));
+    }
+    /* who may see whose data: a user manager reads every grant, anybody else only their own */
+    if (key === 'dataAccess') {
+      if (mayGrant(v)) return text;
+      return JSON.stringify(Array.isArray(val) && v.m ? val.filter((g) => g && g.viewerId === v.m.id) : []);
     }
     if (/^assetRows\./.test(key) && Array.isArray(val)) {
       const L = lookups();
@@ -315,7 +459,7 @@ function make(opts) {
       let got = L.memo.get(mk);
       if (!got) {
         got = { mine: new Map(), pans: new Set(), names: new Set() };
-        arr('clients').forEach((c) => { if (c && sees(v, 'clients', c, L)) { got.mine.set(c.id, c); if (c.pan) got.pans.add(String(c.pan).toUpperCase()); if (c.cmsName) got.names.add(String(c.cmsName).trim().toLowerCase()); } });
+        arr('clients').forEach((c) => { if (c && seesRead(v, 'clients', c, L)) { got.mine.set(c.id, c); if (c.pan) got.pans.add(String(c.pan).toUpperCase()); if (c.cmsName) got.names.add(String(c.cmsName).trim().toLowerCase()); } });
         L.memo.set(mk, got);
       }
       const { mine, pans, names } = got;
@@ -370,8 +514,13 @@ function make(opts) {
       if (!self && !manager && !hr) return { no: 'only user managers and HR change somebody else\'s account' };
       const locked = self && !manager ? SELF_LOCKED : (!manager ? GRANTS : []);
       const out = {}, dropped = [];
-      Object.keys(set || {}).forEach((f) => { if (locked.indexOf(f) >= 0 && !same(set[f], cur[f])) dropped.push(f); else out[f] = set[f]; });
-      const outUnset = (unset || []).filter((f) => { if (locked.indexOf(f) >= 0 && cur[f] !== undefined) { dropped.push(f); return false; } return true; });
+      /* (26-12-2026) The Date of Joining decides probation and leave: a person enters their own once, at
+         onboarding, while it is blank; after that it is HR's or a user manager's to change. */
+      /* (28-12-2026) The probation period in months, likewise: entered by the person at onboarding while blank. */
+      const blank = (f) => cur[f] === undefined || cur[f] === null || String(cur[f]).trim() === '';
+      const onceLocked = (f) => (f === 'dateOfJoining' || f === 'probationMonths') && self && !manager && !hr && !blank(f);
+      Object.keys(set || {}).forEach((f) => { if ((locked.indexOf(f) >= 0 || onceLocked(f)) && !same(set[f], cur[f])) dropped.push(f); else out[f] = set[f]; });
+      const outUnset = (unset || []).filter((f) => { if ((locked.indexOf(f) >= 0 || onceLocked(f)) && cur[f] !== undefined) { dropped.push(f); return false; } return true; });
       return { set: out, unset: outUnset, dropped };
     }
     const rule = RULES[key];
@@ -380,13 +529,45 @@ function make(opts) {
     if (!fields.length) return { set, unset };
     /* The manager deciding a delete they were asked to approve settles the
        record whatever their own scope: the request is the permission. */
-    const DEL_F = ['deleteRequestId', 'deletedAt', 'deletedBy', 'deleteApprovedBy'];
+    const DEL_F = ['deleteRequestId', 'deletedAt', 'deletedBy', 'deleteApprovedBy', 'deleteHiddenAt'];
     if (v.m && fields.every((f) => DEL_F.indexOf(f) >= 0) && arr('deleteRequests').some((q) => q && q.recordId === cur.id
       && (q.status === 'Approved' || q.status === 'Rejected') && q.decidedBy === v.m.id)) return { set, unset };
+    /* Hidden while the delete waits (08-12-2026): the person whose request is waiting on this record may
+       mark it deleted with the request, and take the mark off again once they withdraw it. Nothing else. */
+    if (v.m && fields.every((f) => f === 'deleteRequestId' || f === 'deletedAt' || f === 'deletedBy' || f === 'deleteHiddenAt')) {
+      const mine = (st) => arr('deleteRequests').some((q) => q && q.recordId === cur.id && q.requestedBy === v.m.id && q.status === st
+        && (st !== 'Pending' || q.id === (set || {}).deleteRequestId));
+      if (set && set.deleteRequestId && set.deleteHiddenAt && set.deletedAt && !cur.deletedAt && can(v, rule.mod, 'delete') && mine('Pending')
+        && (!set.deletedBy || set.deletedBy === v.m.id)) return { set, unset };
+      if (cur.deleteHiddenAt && !(set && set.deletedAt) && mine('Withdrawn')) return { set, unset };
+    }
+    /* while it waits, nobody but the approver brings it back: withdrawing the request is the way */
+    if (cur.deleteHiddenAt && ((unset || []).indexOf('deletedAt') >= 0 || (set && 'deletedAt' in set && !set.deletedAt))
+      && arr('deleteRequests').some((q) => q && q.recordId === cur.id && q.status === 'Pending'))
+      return { no: 'a delete of this record is waiting for approval — withdraw the request to bring it back' };
     if (!sees(v, key, Object.assign({}, cur, { deletedAt: null }), L)) return { no: 'that record is not mapped to you' };
+    /* MOVE TO LNG (29-12-2026, public/lng-move.js): a client with no AUM may be moved to the Lead Nurture Group by
+       somebody who may edit it — the client is hidden from CMS (not deleted) and an LNG lead made from it. That
+       needs no Delete permission, but only for exactly that: the LNG lead must already exist and name this client,
+       and the client must hold nothing by the server's own reading (no platform holding with a value, no completed
+       transaction). Anything with money goes to an admin, who is not narrowed here. */
+    if (key === 'clients' && set && set.deletedAt && !cur.deletedAt && set.movedToLngAt && set.lngLeadId && mayWrite(v, 'CMS')) {
+      const lead = arr('leads').find((l) => l && l.id === set.lngLeadId && l.fromClientId === cur.id && !l.deletedAt);
+      const num = (x) => Number(String(x == null ? '' : x).replace(/[^0-9.-]/g, '')) || 0;
+      const held = arr('platformHoldings').some((h) => h && !h.deletedAt && h.clientId === cur.id && num(h.current) > 0)
+        || arr('transactions').some((t) => t && !t.deletedAt && t.clientId === cur.id && t.status === 'Completed' && num(t.amount) > 0);
+      if (!lead) return { no: 'the LNG lead for this client is not on file yet' };
+      if (held) return { no: 'this client has AUM — moving them to LNG needs an admin\'s approval' };
+      return { set, unset };
+    }
     /* Asking for a delete marks the record; Delete permission is enough for that. */
     if (fields.every((f) => f === 'deleteRequestId') && can(v, rule.mod, 'delete')) return { set, unset };
-    if (set && set.deletedAt && !cur.deletedAt) {
+    /* (01-01-2027) the person who created a project (or owns it) deletes it themselves, without an approval */
+    if (set && set.deletedAt && !cur.deletedAt && key === 'projects' && v.m && (cur.createdBy === v.m.id || cur.owner === v.m.id)) {
+      /* allowed as it is */
+    } else if (set && set.deletedAt && !cur.deletedAt && rule.editDelete) {
+      if (!mayWrite(v, rule.mod)) return { no: 'you do not have permission to change ' + rule.mod + ' records' };
+    } else if (set && set.deletedAt && !cur.deletedAt) {
       if (!can(v, rule.mod, 'delete')) return { no: 'you do not have Delete permission on ' + rule.mod };
       if (needsApproval(v) && !deleteApproved(cur.id, v.m.id)) return { no: 'a delete needs your reporting manager\'s approval — ask for it from the record' };
     } else if (PRIMARY.has(key) && !mayWrite(v, rule.mod)) return { no: 'you do not have permission to change ' + rule.mod + ' records' };
@@ -404,17 +585,62 @@ function make(opts) {
   }
   /* The save as asked, trimmed to what this person may do. Returns the
      patch / value to apply, and what was left out and why. */
+  /* The field registry (config.customFields): Setup › Fields and a new field added from an upload
+     (field-detect.js, 12-12-2026) — only an administrator or somebody holding Manage Fields changes it. */
+  function mayManageFields(user) {
+    if (isAdminUser(user)) return true;
+    const m = memberOf(user);
+    return !!(m && m.adminFlags && m.adminFlags.manageFields);
+  }
+  function guardFieldRegistry(user, beforeText, patch, value, denied) {
+    if (mayManageFields(user)) return value;
+    let before = {}; try { before = JSON.parse(beforeText || '{}') || {}; } catch (e) { before = {}; }
+    const was = JSON.stringify(before.customFields === undefined ? null : before.customFields);
+    if (patch && patch.kind === 'obj') {
+      if (patch.set && 'customFields' in patch.set) {
+        if (JSON.stringify(patch.set.customFields) !== was) denied.push({ id: 'customFields', why: 'only an administrator or Manage Fields adds or changes fields' });
+        delete patch.set.customFields;
+      }
+      if (Array.isArray(patch.unset) && patch.unset.indexOf('customFields') >= 0) {
+        patch.unset = patch.unset.filter((x) => x !== 'customFields'); denied.push({ id: 'customFields', why: 'only an administrator or Manage Fields removes fields' });
+      }
+    } else if (typeof value === 'string') {
+      let next; try { next = JSON.parse(value); } catch (e) { return value; }
+      if (next && typeof next === 'object' && JSON.stringify(next.customFields === undefined ? null : next.customFields) !== was) {
+        if (before.customFields === undefined) delete next.customFields; else next.customFields = before.customFields;
+        denied.push({ id: 'customFields', why: 'only an administrator or Manage Fields adds or changes fields' });
+        return JSON.stringify(next);
+      }
+    }
+    return value;
+  }
   function guardWrite(user, key, beforeText, patch, value, removedIds) {
     const v = viewer(user);
+    if (key === 'config') {
+      const early = [];
+      value = guardFieldRegistry(user, beforeText, patch, value, early);
+      if (v.full) return { patch, value, denied: early };
+      const r = guardWrite2(v, user, key, beforeText, patch, value, removedIds);
+      r.denied = early.concat(r.denied || []);
+      return r;
+    }
     if (v.full) return { patch, value, denied: [] };
+    return guardWrite2(v, user, key, beforeText, patch, value, removedIds);
+  }
+  function guardWrite2(v, user, key, beforeText, patch, value, removedIds) {
     const denied = [];
     const L = lookups();
     /* the firm's settings: who may see and do what is not anybody's to widen */
     if (key === 'config' && patch && patch.kind === 'obj') {
       const may = flag(v, 'managePermissions') || flag(v, 'manageUsers');
-      if (!may) ['moduleRoles', 'roles', 'roleTemplates', 'rolePerms', 'roleDefaults'].forEach((k) => {
+      if (!may) ['moduleRoles', 'roles', 'roleTemplates', 'rolePerms', 'roleDefaults', 'reonboard'].forEach((k) => {
         if (patch.set && k in patch.set) { delete patch.set[k]; denied.push({ id: k, why: 'only user managers change who may do what' }); }
         if (Array.isArray(patch.unset) && patch.unset.indexOf(k) >= 0) { patch.unset = patch.unset.filter((x) => x !== k); denied.push({ id: k, why: 'only user managers change who may do what' }); }
+      });
+      /* the dashboard's updates, quotes and reminders (31-12-2026): administrators and those who manage settings or users */
+      if (!(may || flag(v, 'manageModuleSettings'))) ['dashHome'].forEach((k) => {
+        if (patch.set && k in patch.set) { delete patch.set[k]; denied.push({ id: k, why: 'only those who manage module settings post dashboard updates' }); }
+        if (Array.isArray(patch.unset) && patch.unset.indexOf(k) >= 0) { patch.unset = patch.unset.filter((x) => x !== k); denied.push({ id: k, why: 'only those who manage module settings post dashboard updates' }); }
       });
       return { patch, value, denied };
     }
@@ -422,9 +648,26 @@ function make(opts) {
       Object.keys(patch.set || {}).filter((k) => /^access\./.test(k)).forEach((k) => { delete patch.set[k]; denied.push({ id: k, why: 'only user managers change access settings' }); });
       return { patch, value, denied };
     }
+    /* who may see whose data is given only by somebody who manages users or permissions */
+    if (key === 'dataAccess' && !mayGrant(v)) {
+      const why = 'only an administrator or a user manager grants or takes away access to colleagues\' data';
+      if (patch && patch.kind === 'rows') {
+        (patch.adds || []).concat(patch.changes || []).forEach((r) => denied.push({ id: r && r.id, why }));
+        (patch.removed || []).forEach((id) => denied.push({ id, why }));
+        patch.adds = []; patch.changes = []; patch.removed = [];
+        return { patch, value, denied };
+      }
+      if (typeof value === 'string') { denied.push({ id: 'dataAccess', why }); return { patch, value: beforeText === undefined ? '[]' : beforeText, removed: [], denied }; }
+      return { patch, value, denied };
+    }
     if (!RULES[key] && key !== 'team') return { patch, value, denied };
     const rule = RULES[key];
-    let cur; try { cur = JSON.parse(beforeText || '[]'); } catch (e) { cur = []; }
+    /* The stored list as the lookups above already parsed it (15-12-2026): it is only read here, and
+       parsing the 6 MB client list again was part of every client save's second on the live server. */
+    let cur;
+    if (beforeText !== undefined && beforeText === storeText(key)) cur = list(key);
+    else { try { cur = JSON.parse(beforeText || '[]'); } catch (e) { cur = []; } }
+    if (cur === null) cur = [];
     if (!Array.isArray(cur)) return { patch, value, denied };
     const byId = new Map(cur.filter((r) => r && r.id).map((r) => [String(r.id), r]));
     /* Adding: with the module's Create permission, or a record that is the
@@ -503,13 +746,25 @@ function make(opts) {
     }
     return { patch, value, denied };
   }
-  function mayDeleteStore(user, key) {
-    const v = viewer(user);
-    return v.full || (!RULES[key] && key !== 'team' && key !== 'config' && key !== 'settings');
+  /* An administrator: the sign-in account's own role, or the team member it is linked to (Audit Mode). */
+  function isAdminUser(user) {
+    if (!user) return false;
+    if (user.role === 'admin') return true;
+    const m = memberOf(user);
+    return !!(m && m.role === ADMIN_ROLE);
   }
-  /* One record, one person: would they be sent it? The same rule filterRead applies to a whole store
-     (used by the MySQL repository, db/repo.js, which narrows by SQL first and decides here). */
-  function seesRow(user, key, r) { const v = viewer(user); return sees(v, key, r, lookups()); }
-  return { viewer, filterRead, readStamp, guardWrite, mayDeleteStore, sees, seesRow, opsOnly, RULES, memberOf, CLIENT_MAPPED };
+  function mayDeleteStore(user, key) {
+    if (key === 'auditMode') return isAdminUser(user);
+    const v = viewer(user);
+    return v.full || (!RULES[key] && key !== 'team' && key !== 'config' && key !== 'settings' && key !== 'auditMode' && key !== 'dataAccess');
+  }
+    /* One record, one person: would they be sent it? The same rule filterRead applies to a whole store
+       (used by the MySQL repository, db/repo.js, which narrows by SQL first and decides here). */
+    function seesRow(user, key, r) { const v = viewer(user); return sees(v, key, r, lookups()); }
+    return { viewer, filterRead, readStamp, guardWrite, mayDeleteStore, isAdminUser, sees, seesRead, seesRow, opsOnly, RULES, memberOf, CLIENT_MAPPED,
+      // client-docs-server.js (08-12-2026): the same module permissions, record lookups and departments
+      can, lookups, deptNames,
+      /* a store as parsed now, shared: for code that only reads it (server.js storeRows, 15-12-2026) */
+      parsed: list };
 }
 module.exports = { make };

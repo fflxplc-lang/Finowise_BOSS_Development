@@ -10,8 +10,7 @@
 
    The two rules that do exist and must hold: a record counts once —
    two task rows over the same source must not pay twice for one piece
-   of work — and a person is on one method, never both, decided by the
-   departments they are in (08-12-2026: no account override, no role rule). */
+   of work — and a person is on one method, never both. */
 const {suite} = require('../lib/harness');
 
 const SEED = async ()=>{
@@ -51,41 +50,34 @@ suite(async t => {
 
   t.section('who is paid which way');
 
-  await t.step('the department decides; an old account flag or role rule does not', async () => {
+  /* (10-12-2026) The department decides now: a method set on the account, or a role rule, applies only to
+     somebody in no department (asked: "map the incentive model according to department"). */
+  await t.step('the department decides; the role and account rules apply only to somebody in no department', async () => {
     await t.eval(SEED);
     const r = await t.eval(async ()=>{
       const say = id => incCategoryOf(id) + ' (' + incCategoryWhy(id) + ')';
-      const byDept = say('USR-INC0'), other = say('USR-INC1');
-      /* What used to overrule the department no longer does. */
+      const byDept = say('USR-INC0'), otherDept = say('USR-INC1');
       DB.config.incentive = Object.assign({}, DB.config.incentive,
         {salesRoles:[roleOf(DB.team.find(x=>x.id === 'USR-INC2'))]});
+      const roleInDept = say('USR-INC2');
+      const u2 = DB.team.find(x=>x.id === 'USR-INC2'); setUserDepartments(u2, []);
+      const byRole = say('USR-INC2');
+      u2.incentiveCategory = 'nonSales';
+      const pinnedNoDept = say('USR-INC2');
       DB.team.find(x=>x.id === 'USR-INC0').incentiveCategory = 'nonSales';
-      DB.team.find(x=>x.id === 'USR-INC1').incentiveCategory = 'sales';
-      const ignored = [say('USR-INC0'), say('USR-INC1'), say('USR-INC2')];
+      const pinnedInDept = say('USR-INC0');
       DB.config.incentive = Object.assign({}, DB.config.incentive, {salesRoles:[]});
       delete DB.team.find(x=>x.id === 'USR-INC0').incentiveCategory;
-      delete DB.team.find(x=>x.id === 'USR-INC1').incentiveCategory;
-      /* Choosing a model for a department in Setup moves everybody in it. */
-      await incSetDeptModel('DEP-ZOPS', 'sales');
-      const moved = say('USR-INC1');
-      await incSetDeptModel('DEP-ZOPS', 'nonSales');
-      await incSetDeptModel('DEP-ZSALES', 'nonSales');
-      const off = say('USR-INC0');
-      await incSetDeptModel('DEP-ZSALES', 'sales');
-      /* Nobody chose yet: a department called Sales defaults to the grid. */
-      const named = incDeptModelInfo({id:'DEP-ZNEW', name:'Sales'});
-      const plain = incDeptModelInfo({id:'DEP-ZNEW2', name:'Accounts'});
-      return {byDept, other, ignored, moved, off, named, plain};
+      delete u2.incentiveCategory; setUserDepartments(u2, ['DEP-ZOPS']);
+      return {byDept, otherDept, roleInDept, byRole, pinnedNoDept, pinnedInDept};
     });
-    if(!/^sales \(their department, ZZ Sales Floor\)/.test(r.byDept)) throw new Error('the department gave: ' + r.byDept);
-    if(!/^nonSales \(department ZZ Back Office\)/.test(r.other)) throw new Error('the back office gave: ' + r.other);
-    if(!/^sales/.test(r.ignored[0]) || !/^nonSales/.test(r.ignored[1]) || !/^nonSales/.test(r.ignored[2]))
-      throw new Error('an account flag or role rule still decides: ' + r.ignored.join(' | '));
-    if(!/^sales \(their department, ZZ Back Office\)/.test(r.moved)) throw new Error('mapping the department gave: ' + r.moved);
-    if(!/^nonSales/.test(r.off)) throw new Error('unmapping the department gave: ' + r.off);
-    if(r.named.model !== 'sales' || r.named.chosen || r.plain.model !== 'nonSales')
-      throw new Error('defaults: ' + JSON.stringify([r.named, r.plain]));
-    return 'department → model; the old account flag and role rule ignored; a department set in Setup moves its people';
+    if(!/^sales \(their department, ZZ Sales Floor\)/.test(r.byDept)) throw new Error('the department rule gave: ' + r.byDept);
+    if(!/^nonSales \(their department, ZZ Back Office\)/.test(r.otherDept)) throw new Error('a non-sales department gave: ' + r.otherDept);
+    if(!/^nonSales \(their department/.test(r.roleInDept)) throw new Error('a role beat the department: ' + r.roleInDept);
+    if(!/^sales \(their role, /.test(r.byRole)) throw new Error('the role rule (no department) gave: ' + r.byRole);
+    if(!/^nonSales \(set on this account\)/.test(r.pinnedNoDept)) throw new Error('the account (no department) gave: ' + r.pinnedNoDept);
+    if(!/^sales \(their department, ZZ Sales Floor\)/.test(r.pinnedInDept)) throw new Error('the account beat the department: ' + r.pinnedInDept);
+    return 'department → its method, whatever the role or account; no department → the account, then the role';
   });
 
   await t.step('nobody is on both methods at once', async () => {

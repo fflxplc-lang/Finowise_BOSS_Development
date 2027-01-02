@@ -54,6 +54,8 @@ suite(async t => {
 
   await t.step('2 · the report asks Family or Individual first', async () => {
     const r = await t.eval(async (id)=>{ await ReviewReport.open(id); await new Promise(z=>setTimeout(z, 200));
+      /* since 01-01-2027 it asks Old or New version first */
+      const oldBtn = document.getElementById('rrChooseOld'); if(oldBtn) oldBtn.click(); await new Promise(z=>setTimeout(z, 200));
       const out = {fam: !!document.getElementById('rrChooseFamily'), ind: !!document.getElementById('rrChooseIndividual'), text: (document.querySelector('.modal') || {}).innerText || ''};
       closeModal(); return out; }, ids.wife);
     if(!r.fam || !r.ind || !/3 members/.test(r.text)) throw new Error(JSON.stringify(r));

@@ -200,9 +200,8 @@ suite(async t => {
       await dashSave(d=>{ Object.keys(plan).forEach(id=>{
         if(plan[id].length) d.roles[id] = plan[id]; else delete d.roles[id]; }); });
       const rev = dashRoles(dashWidget('revenue'));
-      const mine = dashRoles(dashWidget('myLeads'));
       const lms = dashRoles(dashWidget('effLms'));
-      return {rev, mine, lms, roles: roleList().length};
+      return {rev, lms, roles: roleList().length};
     });
     if(r.rev.indexOf('Operations') >= 0) throw new Error('Operations was given the revenue card');
     if(r.rev.indexOf('Admin') < 0 || r.rev.indexOf('Manager') < 0)

@@ -66,6 +66,7 @@ const MA_MAX_BYTES = 8 * 1024 * 1024;
 const MA_KEEP_FILE_BYTES = 3 * 1024 * 1024;     // originals up to this size are kept for download
 const MA_KIND_LABEL = {aum:'AUM', sip:'SIP'};
 const MA_PAN = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
+const MA_DUP_MESSAGE = 'This portfolio has already been uploaded. No changes have been made.';
 
 /* What the module is holding while it runs. */
 const MA = {cache:null, picked:{}, uploadType:'platform', clientName:'', snapDate:'', busy:false, createClients:true, overwrite:false, rm:'', noRmRm:'',
@@ -240,7 +241,14 @@ const MaExtract = (function(){
   /* Column names the firm has taught it (Upload page › Column names):
      a heading, exactly as a file spells it, and the field it is. */
   let CUSTOM = new Map();
-  const TOTAL_ROW = /^(grand\s+)?(sub\s*)?total\b|^net\s+total|^overall/i;
+  /* "STP Grand Total:", "SIP Total" — a section's own total line, not an investment (14-12-2026). */
+  const TOTAL_ROW = /^((stp|swp|sip|scheme|folio|category|portfolio|client|investor)\s+)?(grand\s+)?(sub\s*)?total\b|^net\s+total|^overall/i;
+  /* A transfer table is not a list of SIPs or holdings (14-12-2026): Finowise's Current Portfolio has an
+     "STP Summary" (Folio | From Scheme Name | To Scheme Name | … | Frequency | Amount) below the holdings.
+     Its "Scheme Name", "Frequency" and "Amount" made it look like a SIP table, so each STP came in as a
+     SIP of the From scheme and the "STP Grand Total:" line as another. */
+  const TRANSFER_HEAD = /^(from|to|source|target|destination)\s+(scheme|fund|plan)\b/;
+  const TRANSFER_TITLE = /^\s*(stp|swp|systematic\s+transfer|systematic\s+withdrawal)\b/i;
   const CLIENT_HEADING = /^(?:client|investor|customer|account\s+holder|holder)(?:\s*name)?\s*[:\-–]\s*(.+?)(?:\s+(?:pan|client\s*(?:id|code)|ucc)(?:\s*no)?\s*[:\-–]\s*([A-Z0-9]+))?\s*$/i;
   const NAME_PAN = /^(?:(?:client|investor|customer)?\s*name\s*[:\-–]\s*)?([A-Za-z][A-Za-z .'&-]{1,80}?)\s*\(\s*([A-Z]{5}[0-9]{4}[A-Z])\s*\)\s*$/;
   const SECTION_END = /\b(transactions?|txn|trxn|realised|realized|redeemed|redemptions?|past|closed|sold|switch(es)?|capital gains?|dividend history|stp|swp|cash ?flows?|sip details|sip summary|systematic)\b/i;
@@ -334,7 +342,15 @@ const MaExtract = (function(){
   function findHeader(rows, maxScan){
     const scan = maxScan || (P.special ? 40 : 400);
     let best = null;
+    let title = '';
     rows.slice(0, scan).forEach((row, idx)=>{
+      /* the section title right above this row ("STP Summary", "SIP Summary"): a lone text cell */
+      const filled = row.filter(c=>!blank(c));
+      if(!filled.length) return;
+      const above = title;
+      title = filled.length === 1 && typeof filled[0] === 'string' && parseNumber(filled[0]) === null ? filled[0] : '';
+      if(title) return;
+      if(row.some(c=>typeof c === 'string' && TRANSFER_HEAD.test(norm(c))) || TRANSFER_TITLE.test(above)) return;
       const mapping = {}, used = new Set();
       row.forEach((cell, col)=>{
         const field = matchField(cell);
@@ -1012,6 +1028,43 @@ function maSchemeKey(n){
     .replace(/\b(fund|scheme|plan|option|reg|regular|dir|direct|gr|growth|idcw|div|dividend|payout|reinvestment|the|of|and)\b/g, ' ')).replace(/\s+/g, '');
   return base ? base + maPlanTag(n) : '';
 }
+/* =====================================================================
+   THE LATEST PORTFOLIO REPLACES THE ONE BEFORE IT (28-12-2026)
+
+   Asked: re-uploading a portfolio must never add its AUM or SIP again, and a changed portfolio must
+   overwrite the old figures, not add to them.
+
+   The rule above picked the newest row of each HOLDING. A newer report therefore replaced only the
+   holdings it named in exactly the same way: a holding the new report no longer listed (redeemed,
+   switched), or one it wrote differently (another folio format, an ISIN added, a reworded scheme name),
+   kept its row from the older upload — and was added on top of the new report's figures.
+
+   Now a platform report is the client's whole portfolio on that platform, for that category: the newest
+   full report (with the rest of its upload batch) for a client + category + platform + AUM/SIP replaces
+   every older full report for the same. The newest-row-per-holding rule still runs after it, so:
+     · hand entries ("Entered by hand", removals) and imports from a client's page — which carry only
+       the rows ticked — are not full reports and still change only the holdings they name;
+     · the same folio reported by two MF platforms still counts once;
+     · a row imported as a separate copy on purpose (dup_ok) still counts as its own record.
+   Nothing is deleted: older versions stay on file, and removing the newest brings the one before back.
+   ===================================================================== */
+function maIsFullReport(u){
+  if(!u) return false;
+  if(u.full === true) return true;
+  if(u.full === false || u.manual) return false;
+  /* before 28-12-2026 uploads carried no flag: an import from a client's page carries the ticked rows only */
+  return !/Client-Wise Import/i.test(String(u.notes || ''));
+}
+function maScopeKey(r){ return r._c.ck + '|' + (r._u.kind === 'sip' ? 'sip' : 'aum') + '|' + r.product + '|' + r.platform_key; }
+/* Rows of a full report that a newer full report (another batch) of the same scope replaces. */
+function maSupersededFilter(all){
+  const top = new Map();
+  all.forEach(r=>{ const u = r._u; if(!maIsFullReport(u)) return;
+    const k = maScopeKey(r), s = u.seq || 0, t = top.get(k);
+    if(!t || s > t.seq) top.set(k, {seq: s, batch: u.batchId || u.id}); });
+  return r => { const u = r._u; if(!maIsFullReport(u)) return false;
+    const t = top.get(maScopeKey(r)); return !!t && (u.batchId || u.id) !== t.batch && (u.seq || 0) < t.seq; };
+}
 function maState(){
   const c = MA.cache;
   if(c && c.uploadsRef === DB.assetUploads && c.clientsRef === DB.clients && c.nUp === (DB.assetUploads || []).length
@@ -1027,6 +1080,18 @@ function maState(){
     const w = who(r);
     Object.defineProperty(r, '_c', {value: w, enumerable: false, writable: true, configurable: true});
   });
+  const picked = maCountRows(all, true);
+  const cur = new Set(picked.holdings.concat(picked.sips).map(r=>r._u.id));
+  MA.cache = {uploadsRef: DB.assetUploads, clientsRef: DB.clients, nUp: (DB.assetUploads || []).length,
+    nCl: (DB.clients || []).length, at: Date.now(), all, holdings: picked.holdings, sips: picked.sips, currentUploads: cur, superseded: picked.superseded};
+  return MA.cache;
+}
+/* What the screens count, from every row on file. replace=false is the rule as it was before 28-12-2026,
+   kept for the Portfolio Duplicate Audit (maCountRows) to show what was counted twice. */
+function maCountRows(allIn, replace){
+  const gone = replace ? maSupersededFilter(allIn) : ()=>false;
+  const superseded = replace ? allIn.filter(gone) : [];
+  const all = replace ? allIn.filter(r=>!gone(r)) : allIn;
   const holdRows = all.filter(r=>r._u.kind !== 'sip');
   const sipRows = all.filter(r=>r._u.kind === 'sip');
   const idKey = r => r._c.ck + '|' + r.product + '|' + (r.product === 'MF' ? '' : r.platform_key) + '|'
@@ -1059,10 +1124,7 @@ function maState(){
   /* Two SIPs the registrar numbers apart (an RTA file's registration number) stay two, even on one day for one amount. */
   const sips = sameAs(newest(sipRows, idKey).filter(r=>!r.removed), r=>String(r.start_date || '') + '|' + String(r.sip_amount || '')
     + (r.src && r.src.regNo ? '|' + r.src.regNo : ''));
-  const cur = new Set(holdings.concat(sips).map(r=>r._u.id));
-  MA.cache = {uploadsRef: DB.assetUploads, clientsRef: DB.clients, nUp: (DB.assetUploads || []).length,
-    nCl: (DB.clients || []).length, at: Date.now(), all, holdings, sips, currentUploads: cur};
-  return MA.cache;
+  return {holdings, sips, superseded};
 }
 function maInvalidate(){ MA.cache = null; }
 
@@ -1186,10 +1248,13 @@ async function maCreateUpload(body){
   const sameScope = u => u.uploadType === uploadType && maKey(u.clientName) === maKey(clientName)
     && maKey(u.platform) === maKey(platform) && u.product === prod && u.kind === kind && (u.rta || '') === rta;
   const scoped = maUploads().filter(sameScope);
+  /* (28-12-2026) The same file is recognised by its contents (SHA-256), not its name: for this scope, or as a
+     Platform Wise file of the same platform + category + kind that already carried it. */
   if(body.sha256){
-    const dup = scoped.find(u=>u.sha256 === body.sha256);
-    if(dup) return {skipped: true, message: 'Already uploaded as version ' + dup.version + ' ("' + dup.file
-      + '", data as of ' + fmtDate(dup.snapshotDate) + ').'};
+    const dup = scoped.find(u=>u.sha256 === body.sha256)
+      || maUploads().find(u=>u.sha256 === body.sha256 && u.uploadType === 'platform' && maKey(u.platform) === maKey(platform) && u.product === prod && u.kind === kind);
+    if(dup) return {skipped: true, duplicate: true, message: MA_DUP_MESSAGE + ' (Same file as ' + (dup.uploadType === 'platform' ? 'Platform Wise ' : '')
+      + 'version ' + dup.version + ', "' + dup.file + '", data as of ' + fmtDate(dup.snapshotDate) + '.)'};
   }
   const fields = kind === 'sip' ? MA_SIP_FIELDS : MA_HOLDING_FIELDS;
   const state = maState();
@@ -1244,8 +1309,8 @@ async function maCreateUpload(body){
   after.forEach((list, k)=>{ if(before.has(k) && sig(before.get(k)) === sig(list)) unchanged.add(k); });
   const unchangedClients = unchanged.size;
   rows = rows.filter(r=>!unchanged.has(r._c.ck));
-  if(!rows.length && input.length) return {skipped: true, unchanged: true, unchangedClients,
-    message: 'Nothing changed: the dashboard already has this data.'};
+  if(!rows.length && input.length) return {skipped: true, unchanged: true, duplicate: true, unchangedClients,
+    message: MA_DUP_MESSAGE + ' (The holdings, folios and values are the same as the data on file.)'};
   const people = new Set(rows.filter(r=>r.client_name !== MA_UNASSIGNED).map(r=>r._c.ck));
   const matched = new Set(rows.filter(r=>r._c.clientId).map(r=>r._c.clientId));
   const unmatched = Array.from(new Set(rows.filter(r=>!r._c.clientId).map(r=>r._c.name)));
@@ -1257,7 +1322,10 @@ async function maCreateUpload(body){
     file: String(body.file || '').split(/[\\/]/).pop().slice(0, 200), format: body.format || '', size: Number(body.size) || 0,
     sha256: body.sha256 || null, status: body.status || 'Processed', notes: String(body.notes || '').slice(0, 1000),
     rowsCount: rows.length, clientsCount: people.size, matchedClients: matched.size, unmatched: unmatched.slice(0, 200),
-    unchangedClients, hasFile: false, at: new Date().toISOString(), by: currentUser};
+    unchangedClients, hasFile: false, at: new Date().toISOString(), by: currentUser,
+    /* 28-12-2026: a full report replaces the client's older report for this platform + category; a partial one
+       (the rows ticked on a client's page, a SIP list read off an AUM statement) changes only what it names. */
+    full: body.full === false ? false : true};
   if(rta) up.rta = rta;
   /* Rows first, under their own key: an upload whose rows did not land
      must not be listed as though they had. */
@@ -1288,6 +1356,22 @@ async function maMarkHistoryRemoved(ids){
   (DB.importHistory || []).forEach(h=>{ if(h && h.uploadId && set.has(h.uploadId) && !h.uploadRemovedAt){ h.uploadRemovedAt = at; h.uploadRemovedBy = currentUser; n++; } });
   if(n) await save('importHistory');
   return n;
+}
+/* Removing uploads without asking (the caller has asked): the import history's Delete uses it for every
+   upload a deleted import brought in (15-12-2026). Returns what was removed. */
+async function maRemoveUploadsNow(ids){
+  const set = new Set(ids || []);
+  const gone = (DB.assetUploads || []).filter(x=>x && set.has(x.id));
+  if(!gone.length) return [];
+  DB.assetUploads = (DB.assetUploads || []).filter(x=>!(x && set.has(x.id)));
+  /* only from Import History's "Delete the import" — the person's own choice */
+  await (typeof saveConfirmedRemoval === 'function' ? saveConfirmedRemoval('assetUploads') : save('assetUploads'));
+  await maMarkHistoryRemoved(gone.map(u=>u.id));
+  for(const u of gone){ delete DB[maRowsKey(u.id)]; await sdel(maRowsKey(u.id)); if(u.hasFile) await sdel(maFileKey(u.id)); }
+  maInvalidate();
+  for(const u of gone) await logAudit('Import', u.id, 'Multi-asset upload removed', [
+    {field:'Upload', oldValue: u.platform + ' · ' + u.product + ' · ' + MA_KIND_LABEL[u.kind] + ' v' + u.version + ' · ' + u.file, newValue: ''}]);
+  return gone;
 }
 async function maRemoveUpload(id){
   if(!maCanUpload()){ alert('You do not have permission to remove uploads.'); return; }
@@ -1401,11 +1485,43 @@ async function maSyncCrm(opts){
   const inScope = h => !scope || scope.has(h.clientId);
   const rowsUnknown = id => { const u = (DB.assetUploads || []).find(x=>x && x.id === id); if(!u || u.deletedAt) return false;
     const v = DB[maRowsKey(id)]; return !(Array.isArray(v) && v.length); };
-  const keepOld = (fresh, old) => {
+  /* NEVER A BULK DELETE (30-12-2026). Reported again: "This save would permanently remove 649 records from
+     platformHoldings" on "Apply corrected AUM & SIP to every client". The rebuild wrote the store as delete-and-
+     recreate: a line the uploads no longer give (the same folio now counted once, a report replaced by a newer
+     one, a client moved off CMS) was dropped from the list, and a line whose key had changed got a new id — so
+     every rebuild across the book was a save that deleted hundreds of records, which the server rightly stops.
+     Now a line is changed in place, never removed by a rebuild:
+       · a line keeps its id when its key changed but it is the same client, category and platform
+         (SIPs: the same folio and scheme too) — an update, not a delete and an add;
+       · a line no longer given is set aside: deletedAt + maStale (+ maStaleAt) — not counted anywhere (every
+         reader skips deletedAt, as with maShadowed), not in the Recycle Bin, never purged, and taken back up,
+         same id, the moment its rows give it again.
+     A line already set aside stays as it is. */
+  const setAside = new Set();
+  const keepOld = (fresh, old, claimed) => {
     const out = fresh.filter(inScope);
     const have = new Set(out.map(x=>x.key));
-    old.forEach((h, k)=>{ if(have.has(k)) return; if(!inScope(h) || rowsUnknown(h.batchId)){ out.push(h); have.add(k); } });
+    old.forEach((h, k)=>{ if(have.has(k) || claimed.has(h.id)) return;
+      if(!inScope(h) || rowsUnknown(h.batchId) || h.deletedAt){ out.push(h); have.add(k); return; }
+      setAside.add(h.id);
+      out.push(Object.assign({}, h, {deletedAt: now, maStale: true, maStaleAt: now})); have.add(k); });
     return out;
+  };
+  /* the old line a fresh one is, when its key changed: same client, category, platform (and, for a SIP, folio and scheme) */
+  const looseH = h => [h.clientId, h.product, maKey(h.platform)].join('|');
+  const looseS = x => [x.clientId, x.product, maKey(x.platform), String(x.folio || '').toLowerCase(), String(x.isin || '').toUpperCase() || String(x.schemeName || '').toLowerCase()].join('|');
+  const pool = (old, loose) => { const m = new Map(); old.forEach(h=>{ const k = loose(h); if(!m.has(k)) m.set(k, []); m.get(k).push(h); }); return m; };
+  /* after the exact keys: a fresh line with no old line of its key takes the id of an old line of the same
+     client/category/platform (and folio/scheme) whose own key is no longer given */
+  const adopt = (fresh, old, loose) => {
+    const keys = new Set(fresh.map(x=>x.key)), claimed = new Set();
+    fresh.forEach(x=>{ const o = old.get(x.key); if(o) claimed.add(o.id); });
+    const byLoose = pool(new Map(Array.from(old).filter(([k])=>!keys.has(k))), loose);
+    fresh.forEach(x=>{ if(old.has(x.key)) return;
+      const hit = (byLoose.get(loose(x)) || []).find(h=>!claimed.has(h.id));
+      if(!hit) return;
+      claimed.add(hit.id); x.id = hit.id; x.firstSeenAt = hit.firstSeenAt || x.firstSeenAt; });
+    return claimed;
   };
   const now = new Date().toISOString();
   const latestAt = new Map();          // clientId|legacyPlatform → newest upload time for MF
@@ -1500,13 +1616,17 @@ async function maSyncCrm(opts){
   const legacyS = (DB.platformSips || []).filter(x=>x && x.source !== 'multiasset');
   shade(legacyH); shade(legacyS);
   const sigOf = list => JSON.stringify(list.map(x=>Object.assign({}, x, {firstSeenAt: '', id: ''})).sort((a, b)=>a.key < b.key ? -1 : 1));
-  const finalH = keepOld(freshH, oldH), finalS = keepOld(freshS, oldS);
+  const claimedH = adopt(freshH.filter(inScope), oldH, looseH), claimedS = adopt(freshS.filter(inScope), oldS, looseS);
+  const finalH = keepOld(freshH, oldH, claimedH), finalS = keepOld(freshS, oldS, claimedS);
   freshH.length = 0; finalH.forEach(x=>freshH.push(x));
   freshS.length = 0; finalS.forEach(x=>freshS.push(x));
   const hChanged = shadowChanged || sigOf(Array.from(oldH.values())) !== sigOf(freshH);
   const sChanged = shadowChanged || sigOf(Array.from(oldS.values())) !== sigOf(freshS);
   if(hChanged){ DB.platformHoldings = legacyH.concat(freshH); await save('platformHoldings'); }
   if(sChanged){ DB.platformSips = legacyS.concat(freshS); await save('platformSips'); }
+  if(setAside.size && typeof logAudit === 'function')
+    await logAudit('Import', 'multiasset', 'Portfolio lines set aside (no longer given by the uploads)', [
+      {field: 'Lines', oldValue: String(setAside.size), newValue: 'set aside, not deleted — taken back up if their rows return'}]);
   /* The book's monthly line, as the platform import records it. */
   if((hChanged || sChanged) && !opts.noLedger && typeof aumLedgerRecord === 'function')
     await aumLedgerRecord(opts.asOn || '', opts.batchId || '');
@@ -2158,11 +2278,22 @@ async function maNjSipReport(file){
       cease: col(/^cease date$/), freq: col(/^frequency$/), amt: col(/^sip installment amount$/), last: col(/latest installment date/)};
     const per = {monthly: 1, quarterly: 1 / 3, weekly: 52 / 12, fortnightly: 26 / 12, daily: 21, yearly: 1 / 12, annual: 1 / 12, 'half yearly': 1 / 6};
     const out = [];
+    /* A SECOND SIP IN THE SAME SCHEME (05-12-2026). Reported: "I uploaded this NJ SIP report, it only shows
+       55,000" — the report had 19 SIPs, 75,000 a month, and 14 were read. NJ prints a further SIP on the same
+       scheme and folio (a step-up registered later) on the row under the first with Sr No, Investor, Scheme
+       and Folio left blank — merged cells — and a row with no scheme was passed over. Those cells are now
+       taken from the row above when a row carries an SIP of its own (an amount, a start date). */
+    let above = null, reportCount = null;
     for(let i = hi + 1; i < rows.length; i++){
       const r = rows[i];
-      if(/^total/i.test(r[0]) || /^note/i.test(r[0])) break;
-      const scheme = C.scheme >= 0 ? r[C.scheme] : '';
+      if(/^total/i.test(r[0]) || /^note/i.test(r[0])){ const m = String(r[0]).match(/no\.?\s*of\s*sip\s*:?\s*(\d+)/i); if(m) reportCount = Number(m[1]); break; }
+      let scheme = C.scheme >= 0 ? r[C.scheme] : '';
+      if(!scheme && above && C.amt >= 0 && P.parseNumber(r[C.amt]) && (C.start < 0 || r[C.start])){
+        ['investor', 'scheme', 'folio'].forEach(k=>{ if(C[k] >= 0 && !r[C[k]]) r[C[k]] = above[C[k]]; });
+        scheme = r[C.scheme];
+      }
       if(!scheme) continue;
+      above = r;
       const cell = k => C[k] >= 0 ? r[C[k]] : '';
       const date = k => { const v = cell(k); return v && v !== '-' ? P.parseDate(v) : null; };
       const amt = P.parseNumber(cell('amt'));
@@ -2176,8 +2307,12 @@ async function maNjSipReport(file){
         monthly_amount: amt === null ? null : Math.round(amt * (per[freq.toLowerCase()] || 1) * 100) / 100});
     }
     const live = out.filter(x=>x.live);
-    return {rows: out, notes: ['Read as NJ’s SIP Valuation Report: ' + out.length + ' SIP' + (out.length === 1 ? '' : 's') + ', ' + live.length + ' live (' +
-      live.reduce((n, x)=>n + (x.monthly_amount || 0), 0).toLocaleString('en-IN') + ' a month)' + (out.length - live.length ? ', ' + (out.length - live.length) + ' ceased' : '') + '. SIP figures only — nothing from it goes into AUM.']};
+    const notes = ['Read as NJ’s SIP Valuation Report: ' + out.length + ' SIP' + (out.length === 1 ? '' : 's') + ', ' + live.length + ' live (' +
+      live.reduce((n, x)=>n + (x.monthly_amount || 0), 0).toLocaleString('en-IN') + ' a month)' + (out.length - live.length ? ', ' + (out.length - live.length) + ' ceased' : '') + '. SIP figures only — nothing from it goes into AUM.'];
+    /* the report says how many SIPs it holds: a different count read is said, never passed over */
+    if(reportCount !== null && reportCount !== out.length)
+      notes.push('Check this file: the report says it holds ' + reportCount + ' SIPs, and ' + out.length + ' could be read from it.');
+    return {rows: out, notes, reportCount};
   }
   return null;
 }
@@ -3743,7 +3878,7 @@ async function maUploadAll(){
         const created = await maCreateUpload({uploadType: MA.uploadType, clientName, clientId: client ? client.id : '',
           platform: job.platform.name, product: job.platform.product, kind: job.kind, batchId, snapshotDate: MA.snapDate || null,
           file: job.file.name, fileType: job.file.type || '', format: r.format, size: job.file.size, sha256: await maSha256(r.buffer),
-          status: r.status, notes: r.notes.join('; '), rows: r.rows, buffer: r.buffer});
+          status: r.status, notes: r.notes.join('; '), rows: r.rows, buffer: r.buffer, full: !job.auto});
         const compare = typeof icRecord === 'function' ? await icRecord(cjob, r, created.skipped ? null : created, created.skipped ? 'skipped' : 'ok', created.skipped ? created.message : '') : null;
         if(created.skipped) results.push({job, skipped: true, unchanged: created.unchanged, error: created.message, clients: cl, compare});
         else results.push({job, ok: true, created, clients: cl, compare});
@@ -4118,13 +4253,13 @@ function maAddInvestmentButton(clientId){
 }
 
 /* ---- the four sections of Setup › Platform Import Mapping ----------- */
-const MA_SECTIONS = [['upload', 'Upload files'], ['rta', 'RTA files (CAMS / KFintech)'], ['swpstp', 'SWP / STP'], ['reports', 'Import comparison'], ['templates', 'Import templates']];
+const MA_SECTIONS = [['upload', 'Upload files'], ['rta', 'RTA files (CAMS / KFintech)'], ['swpstp', 'SWP / STP'], ['reports', 'Import comparison'], ['templates', 'Import templates'], ['dupaudit', 'Duplicate audit']];
 function maSectionBar(cur){
   maStyle();
   /* One section: what the files hold is read on the Main Dashboard and the
      client's own pages, not on a second screen here. */
   if(MA_SECTIONS.length < 2) return '';
-  return `<div class="tabs" style="margin:0 0 14px">${MA_SECTIONS.map(([id, label])=>`<div class="tab ${cur === id ? 'active' : ''}"
+  return `<div class="tabs" style="margin:0 0 14px">${MA_SECTIONS.filter(([id])=>id !== 'dupaudit' || (typeof pdaMay === 'function' && pdaMay())).map(([id, label])=>`<div class="tab ${cur === id ? 'active' : ''}"
     onclick="window._impMapSection='${id}'; ${id === 'data' ? "window._maRoute={page:'home'}; " : ''}render()">${esc(label)}</div>`).join('')}</div>`;
 }
 function maSectionHtml(cur){
@@ -4135,5 +4270,6 @@ function maSectionHtml(cur){
   if(cur === 'templates') return typeof itSectionHtml === 'function' ? itSectionHtml() : '';
   if(cur === 'rta') return typeof rtaSectionHtml === 'function' ? rtaSectionHtml() : '';
   if(cur === 'swpstp') return typeof spSectionHtml === 'function' ? spSectionHtml() : '';
+  if(cur === 'dupaudit') return typeof pdaHtml === 'function' ? pdaHtml() : '';
   return '';
 }

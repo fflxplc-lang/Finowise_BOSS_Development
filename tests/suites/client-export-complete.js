@@ -40,11 +40,11 @@ suite(async t => {
     return 'set up';
   });
 
-  await t.step('one client from its own page: every field and every linked record, in their own sheets', async () => {
+  await t.step('one client from its own page, "Export complete data — all modules": every field and every linked record', async () => {
     const r = await t.eval(async ({ids, capture})=>{
       eval(capture)();
       window._clientTab = 'overview'; navigate('cms', ids.a); await new Promise(z=>setTimeout(z, 200));
-      const btn = [...document.querySelectorAll('#content .prof-head button')].find(b=>/Export/.test(b.textContent));
+      const btn = [...document.querySelectorAll('#content .prof-head button')].find(b=>/Export complete data/.test(b.textContent));
       if(!btn) return {noButton: true};
       btn.click(); await new Promise(z=>setTimeout(z, 600));
       return {book: window._zzBook};
@@ -71,7 +71,7 @@ suite(async t => {
     return names.length + ' sheets: ' + names.join(', ');
   });
 
-  await t.step('the ticked clients only, from the CMS Export button', async () => {
+  await t.step('the CMS Export button (28-12-2026): the ticked clients only, in CMS fields only — one sheet', async () => {
     const r = await t.eval(async ({ids, capture})=>{
       eval(capture)();
       bulkSelection.CMS = new Set([ids.a, ids.b]);
@@ -82,10 +82,12 @@ suite(async t => {
       return window._zzBook;
     }, {ids, capture});
     if(!r) throw new Error('nothing was exported');
-    const summary = JSON.stringify(sheet(r, 'Summary'));
-    if(!/ZZ Export One/.test(summary) || !/ZZ Export Two/.test(summary)) throw new Error('a ticked client is missing');
-    if(/ZZ Not Exported/.test(JSON.stringify(r.sheets))) throw new Error('an unticked client came too');
-    return r.name;
+    const all = JSON.stringify(r.sheets);
+    if(r.sheets.length !== 1) throw new Error('sheets: ' + r.sheets.map(x=>x.name).join(', '));
+    if(!/ZZ Export One/.test(all) || !/ZZ Export Two/.test(all)) throw new Error('a ticked client is missing');
+    if(/ZZ Not Exported/.test(all)) throw new Error('an unticked client came too');
+    if(/Chess|ZZ call while a lead|ZZ reply|zzUnshownField|hunter2/.test(all)) throw new Error('data from other modules came too');
+    return r.name + ' — ' + r.sheets[0].name + ', ' + (r.sheets[0].rows.length - 1) + ' rows';
   });
 
   await t.step('a field closed to the person\'s role stays out', async () => {

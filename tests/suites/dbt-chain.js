@@ -55,7 +55,7 @@ suite(async t => {
      says monthly, which the SIP suite checks; here they have to be in
      the list and in their place. */
   const DBT_FORM = ['dbtType','clientId','leadId','sourceOfBusiness','reviewId','productCategory',
-    'platform','transactionType','executionDate','amount','sipStartDate','sipTenure','status'];
+    'platform','transactionType','executionDate','executionStartTime','executionEndTime','amount','sipStartDate','sipTenure','status'];
 
   await t.step('the form asks what the firm wrote down, in that order', async () => {
     const r = await t.eval(()=>{
@@ -142,6 +142,7 @@ suite(async t => {
       set('platform', cfgLabels('alloc.platforms')[0]);
       set('transactionType','Purchase'); set('amount','500000');
       set('executionDate', new Date().toISOString().slice(0,10));
+      set('executionStartTime', '10:00'); set('executionEndTime', '10:30');
       set('status', dbtConsentStatus());
       await saveDbtBatch();
       closeModal();
@@ -296,8 +297,9 @@ suite(async t => {
       stp: allocNeedsToScheme({transactionType:'STP'}),
       stpLong: allocNeedsToScheme({transactionType:'STP (Systematic Transfer Plan)'}),
       redeem: allocNeedsToScheme({transactionType:'Redemption'}),
-      shows: allocSchemeLineHtml({transactionType:'Switch', schemeName:'x'}, 0, ['Lumpsum'])
-               .indexOf('To Scheme') >= 0,
+      /* 22-12-2026: a Switch asks From (the client's holdings) and To; an STP still asks To Scheme */
+      shows: /data-switch-line/.test(allocSchemeLineHtml({transactionType:'Switch', schemeName:'x'}, 0, ['Lumpsum']))
+          && allocSchemeLineHtml({transactionType:'STP', schemeName:'x'}, 0, ['Lumpsum']).indexOf('To Scheme') >= 0,
       hides: allocSchemeLineHtml({transactionType:'Purchase', schemeName:'x'}, 0, ['Lumpsum'])
                .indexOf('To Scheme') >= 0}));
     if(r.purchase || r.redeem) throw new Error('it is asked for on a plain purchase or redemption');

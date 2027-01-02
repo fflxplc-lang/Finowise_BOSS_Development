@@ -33,12 +33,14 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const http = require('http');
+const https = require('https');
 
 const VIDEO_TYPES = { 'video/mp4': '.mp4', 'video/webm': '.webm', 'video/ogg': '.ogv', 'video/quicktime': '.mov' };
 const IMAGE_TYPES = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' };
 const ACCESS_MODES = ['all', 'employees', 'partners', 'selected'];
 
-function install({ app, checkApiKey, signedInUser, storeList, storeValue, dataDir, s3, cluster, preload, putList, writeToDisk }) {
+function install({ app, checkApiKey, signedInUser, storeList, storeValue, dataDir, s3, cluster, preload, putList, writeToDisk, microsoft }) {
   const MEDIA_DIR = process.env.CRM_SDC_MEDIA_DIR || path.join(dataDir, 'sdc-media');
   /* On AWS (an S3 bucket and the shared database): images in S3, notes in
      crm_kv (namespace sdcmedia), kept in memory on every instance. */
@@ -218,7 +220,7 @@ function install({ app, checkApiKey, signedInUser, storeList, storeValue, dataDi
   /* The courses that use a file, as a video, a thumbnail or a cover. */
   function coursesUsing(id) {
     return storeList('sdcCourses').filter((c) => c && !c.deletedAt && (c.coverId === id
-      || (c.modules || []).some((m) => (m.lessons || []).some((l) => l && (l.videoId === id || l.posterId === id || l.lmsVideoId === id)))));
+      || (c.modules || []).some((m) => (m.lessons || []).some((l) => l && (l.videoId === id || l.posterId === id || l.lmsVideoId === id || l.odItemId === id)))));
   }
   /* May this person play this library video (Setup › Import) because a
      course they may see uses it? Course managers may play any. */
@@ -328,6 +330,221 @@ function install({ app, checkApiKey, signedInUser, storeList, storeValue, dataDi
     res.sendFile(path.join(MEDIA_DIR, id + meta.ext), { acceptRanges: true, lastModified: true, dotfiles: 'allow', headers: { 'Content-Type': meta.mime } }, (err) => {
       if (err && !res.headersSent) res.status(err.statusCode || 404).end();
     });
+  });
+
+  /* VIDEOS KEPT IN ONEDRIVE (08-12-2026), from the B2B2C repo: a lesson can play a video that stays in the
+     firm's OneDrive, through the Microsoft 365 connection (Setup › Connections), streamed with byte ranges. */
+  /* ---- videos kept in OneDrive ----
+     A lesson can play a video that stays in the firm's OneDrive (or a SharePoint
+     library): Setup → Connections → Microsoft 365 names whose OneDrive and which
+     folder. The file is never copied here. It is streamed through this server
+     with byte ranges (so the player can seek), to whoever may see a course that
+     uses it; the OneDrive download link never reaches the browser. The app
+     registration needs the Files.Read.All application permission. */
+  const LOGIN = String(process.env.CRM_MS_LOGIN_URL || 'https://login.microsoftonline.com').replace(/\/+$/, '');
+  const GRAPH = String(process.env.CRM_MS_GRAPH_URL || 'https://graph.microsoft.com/v1.0').replace(/\/+$/, '');
+  const VIDEO_EXT = /\.(mp4|m4v|webm|ogv|ogg|mov)$/i;
+  const odItemOk = (id) => /^[A-Za-z0-9!_\-.]{1,200}$/.test(String(id || ''));
+  function odConf() {
+    const c = microsoft && microsoft();
+    if (!c || !c.config) return { ok: false, why: 'Microsoft 365 is not connected. Connect it in Setup → Connections → Microsoft 365, with the Files.Read.All permission.' };
+    const k = c.config, sec = c.secrets || {};
+    if (!k.tenantId || !k.clientId || !sec.clientSecret) return { ok: false, why: 'The Microsoft 365 connection is missing its tenant, application or secret (Setup → Connections).' };
+    if (!c.enabled) return { ok: false, why: 'The Microsoft 365 connection is switched off (Setup → Connections).' };
+    const user = String(k.oneDriveUser || k.userId || '').trim();
+    if (!user) return { ok: false, why: 'Say whose OneDrive holds the course videos: Setup → Connections → Microsoft 365 → “OneDrive for course videos”.' };
+    const folder = String(k.oneDriveFolder || '').trim().replace(/^\/+|\/+$/g, '');
+    return { ok: true, tenant: k.tenantId, client: k.clientId, secret: sec.clientSecret, user, folder };
+  }
+  function call(url, opts) {
+    opts = opts || {};
+    return new Promise((resolve, reject) => {
+      const u = new URL(url);
+      const lib = u.protocol === 'http:' ? http : https;
+      const req = lib.request(u, { method: opts.method || 'GET', headers: opts.headers || {}, timeout: opts.timeout || 15000 }, (res) => {
+        /* OneDrive's download address can hand on to where the file really is: follow it (never with our token). */
+        if (opts.stream && opts.follow !== false && [301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && (opts.hops || 0) < 5) {
+          res.resume();
+          const next = new URL(res.headers.location, url).toString();
+          const h = Object.assign({}, opts.headers || {}); delete h.Authorization;
+          return call(next, Object.assign({}, opts, { headers: h, hops: (opts.hops || 0) + 1 })).then(resolve, reject);
+        }
+        if (opts.stream) return resolve(res);
+        const chunks = []; res.on('data', (d) => chunks.push(d));
+        res.on('end', () => { const body = Buffer.concat(chunks).toString('utf8'); let json = null; try { json = JSON.parse(body); } catch (e) { /* not json */ }
+          resolve({ status: res.statusCode, json, body }); });
+      });
+      req.on('timeout', () => req.destroy(new Error('Microsoft did not answer in time')));
+      req.on('error', reject);
+      if (opts.body) req.write(opts.body);
+      req.end();
+    });
+  }
+  let tok = { key: '', value: '', until: 0 };
+  async function token(k) {
+    const key = k.tenant + '|' + k.client;
+    if (tok.key === key && tok.until > Date.now() + 60000) return tok.value;
+    const body = new URLSearchParams({ client_id: k.client, client_secret: k.secret, scope: 'https://graph.microsoft.com/.default', grant_type: 'client_credentials' }).toString();
+    const r = await call(LOGIN + '/' + encodeURIComponent(k.tenant) + '/oauth2/v2.0/token', { method: 'POST', body, headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Content-Length': Buffer.byteLength(body) } });
+    if (r.status !== 200 || !r.json || !r.json.access_token) throw new Error('Microsoft 365 refused the sign-in' + (r.json && r.json.error_description ? ': ' + String(r.json.error_description).split('\n')[0] : ' (' + r.status + ')'));
+    tok = { key, value: r.json.access_token, until: Date.now() + (Number(r.json.expires_in) || 3600) * 1000 };
+    return tok.value;
+  }
+  const drive = (k) => GRAPH + '/users/' + encodeURIComponent(k.user) + '/drive';
+  const pathUrl = (k, rel) => { const p = [k.folder, rel].filter(Boolean).join('/'); return p ? drive(k) + '/root:/' + p.split('/').map(encodeURIComponent).join('/') + ':' : drive(k) + '/root'; };
+  async function graph(k, url, again) {
+    const t = await token(k);
+    const r = await call(url, { headers: { Authorization: 'Bearer ' + t } });
+    /* A token issued before a permission was granted does not carry it: on a refusal, a fresh token is asked for once. */
+    if ((r.status === 403 || r.status === 401) && !again) { tok = { key: '', value: '', until: 0 }; return graph(k, url, true); }
+    const why = r.json && r.json.error ? ' (Microsoft: ' + [r.json.error.code, r.json.error.message].filter(Boolean).join(' — ').slice(0, 200) + ')' : '';
+    if (r.status === 404) { const e = new Error('Not found in OneDrive' + (k.folder ? ' — check that ' + k.user + ' has OneDrive and a folder “' + k.folder + '”' : ' — check that ' + k.user + ' has OneDrive') + '.' + why); e.status = 404; throw e; }
+    if (r.status === 403 || r.status === 401) {
+      /* Microsoft answers a user with no OneDrive (not licensed for it, or never opened) with a 403 "generalException";
+         a missing permission comes back as accessDenied / Authorization_RequestDenied. */
+      const code = String((r.json && r.json.error && r.json.error.code) || '');
+      const noDrive = /generalException|notFound|mysite|ResourceNotFound|itemNotFound/i.test(code + ' ' + ((r.json && r.json.error && r.json.error.message) || ''));
+      const e = new Error(noDrive
+        ? 'Microsoft could not open the OneDrive of ' + k.user + '. It has none yet: the account needs a Microsoft 365 licence that includes OneDrive, and must have opened OneDrive once (a shared mailbox or an alias such as noreply has no OneDrive). Use a licensed user’s address in Setup → Connections → Microsoft 365 → “OneDrive for course videos”.' + why
+        : 'Microsoft refused: the app registration needs the Files.Read.All application permission, with admin consent.' + why);
+      e.status = 403; throw e;
+    }
+    if (r.status >= 400) { const e = new Error('OneDrive answered ' + r.status + (r.json && r.json.error ? ': ' + r.json.error.message : '')); e.status = 502; throw e; }
+    return r.json;
+  }
+  /* Where the configured folder sits, so nothing outside it is browsed or played. */
+  let rootCache = { key: '', path: '', id: '' };
+  async function root(k) {
+    const key = k.user + '|' + k.folder;
+    if (rootCache.key === key && rootCache.at > Date.now() - 600000) return rootCache;
+    const j = await graph(k, pathUrl(k, '') + '?$select=id,name,parentReference');
+    const p = ((j.parentReference && j.parentReference.path) || '') + (k.folder ? '/' + j.name : '');
+    rootCache = { key, id: j.id, path: k.folder ? p : '/drive/root:', at: Date.now() };
+    return rootCache;
+  }
+  const inside = (r, item) => { const p = String((item.parentReference && item.parentReference.path) || ''); return item.id === r.id || p === r.path || p.startsWith(r.path + '/'); };
+  const isVideo = (it) => !!it.file && (/^video\//.test(String(it.file.mimeType || '')) || VIDEO_EXT.test(it.name || ''));
+
+  app.get('/api/sdc/onedrive/status', checkApiKey, (req, res) => {
+    const user = signedInUser(req);
+    if (!mayManage(user)) return res.status(403).json({ ok: false, message: 'Only course managers pick videos from OneDrive.' });
+    const k = odConf();
+    res.json(k.ok ? { ok: true, user: k.user, folder: k.folder || '(the whole OneDrive)' } : { ok: false, message: k.why });
+  });
+  /* GET /api/sdc/onedrive/browse?item=<folder id>  — a folder's sub-folders and videos (managers). */
+  app.get('/api/sdc/onedrive/browse', checkApiKey, async (req, res) => {
+    const user = signedInUser(req);
+    if (!mayManage(user)) return res.status(403).json({ ok: false, message: 'Only course managers pick videos from OneDrive.' });
+    const k = odConf();
+    if (!k.ok) return res.status(409).json({ ok: false, notConfigured: true, message: k.why });
+    try {
+      const r = await root(k);
+      const item = String((req.query || {}).item || '');
+      let here = { id: r.id, name: k.folder || 'OneDrive', parentReference: { path: '' } };
+      if (item && item !== r.id) {
+        if (!odItemOk(item)) return res.status(400).json({ ok: false, message: 'That is not a OneDrive folder.' });
+        here = await graph(k, drive(k) + '/items/' + encodeURIComponent(item) + '?$select=id,name,folder,parentReference');
+        if (!here.folder || !inside(r, here)) return res.status(403).json({ ok: false, message: 'That folder is outside the course-video folder.' });
+      }
+      const list = [];
+      let url = drive(k) + '/items/' + encodeURIComponent(here.id) + '/children?$top=200&$select=id,name,size,folder,file,lastModifiedDateTime,parentReference';
+      for (let i = 0; url && i < 10; i++) { const j = await graph(k, url); (j.value || []).forEach((x) => list.push(x)); url = j['@odata.nextLink'] || ''; }
+      const crumbs = [];
+      if (here.id !== r.id) { const rel = String((here.parentReference && here.parentReference.path) || '').slice(r.path.length).split('/').filter(Boolean); crumbs.push(...rel, here.name); }
+      res.set('Cache-Control', 'no-store').json({ ok: true, folder: k.folder || 'OneDrive', here: { id: here.id, name: here.name, isRoot: here.id === r.id, crumbs },
+        parent: here.id === r.id ? null : (here.parentReference && here.parentReference.id) || r.id,
+        items: list.filter((x) => x.folder || isVideo(x)).map((x) => ({ id: x.id, name: x.name, folder: !!x.folder, children: x.folder ? x.folder.childCount : undefined,
+          size: x.size || 0, mime: x.file ? x.file.mimeType || '' : '', modified: x.lastModifiedDateTime || '' }))
+          .sort((a, b) => (b.folder - a.folder) || String(a.name).localeCompare(String(b.name))) });
+    } catch (e) { res.status(e.status || 502).json({ ok: false, message: e.message }); }
+  });
+  /* When the file's answer carries no download address, its /content address sends one as a redirect (read, not followed). */
+  async function contentAddress(k, id, again) {
+    const t = await token(k);
+    const up = await call(drive(k) + '/items/' + encodeURIComponent(id) + '/content', { stream: true, follow: false, headers: { Authorization: 'Bearer ' + t } });
+    up.destroy();
+    if ((up.statusCode === 401 || up.statusCode === 403) && !again) { tok = { key: '', value: '', until: 0 }; return contentAddress(k, id, true); }
+    return [301, 302, 303, 307, 308].includes(up.statusCode) && up.headers.location ? new URL(up.headers.location, GRAPH).toString() : '';
+  }
+  /* The short-lived download address of a file, kept a few minutes; refreshed when OneDrive says it has expired. */
+  const links = new Map();
+  async function link(k, id, fresh) {
+    const hit = links.get(id);
+    if (!fresh && hit && hit.until > Date.now()) return hit;
+    /* No $select: OneDrive for Business leaves the download address out of an answer that names its fields. */
+    const j = await graph(k, drive(k) + '/items/' + encodeURIComponent(id));
+    const r = await root(k);
+    if (!inside(r, j)) { const e = new Error('That file is outside the course-video folder.'); e.status = 403; throw e; }
+    if (!isVideo(j)) { const e = new Error('That file is not a video.'); e.status = 415; throw e; }
+    const url = j['@microsoft.graph.downloadUrl'] || await contentAddress(k, id);
+    if (!url) { const e = new Error('OneDrive gave no download address for it (neither on the file nor from its /content address).'); e.status = 502; throw e; }
+    const out = { url, mime: (j.file && j.file.mimeType) || 'video/mp4', size: j.size || 0, name: j.name, until: Date.now() + 10 * 60000 };
+    links.set(id, out);
+    if (links.size > 500) links.delete(links.keys().next().value);
+    return out;
+  }
+  /* GET /api/sdc/od/:itemId — the video, streamed from OneDrive with byte ranges. Like /api/sdc/media/:id, no
+     API key header (a <video> cannot send one): the sign-in gate has checked the session, and here whoever may
+     see a course that uses the file may play it; a file no saved course uses yet is for course managers. */
+  /* What a file is, read from its first bytes (and its last, when the index sits at the end): whether a browser can play it. */
+  async function peek(l, range) {
+    const up = await call(l.url, { stream: true, timeout: 30000, headers: { Range: range } });
+    const chunks = []; let n = 0;
+    await new Promise((resolve) => { up.on('data', (d) => { chunks.push(d); n += d.length; if (n > 600000) { up.destroy(); resolve(); } }); up.on('end', resolve); up.on('error', resolve); up.on('close', resolve); });
+    return { status: up.statusCode, type: String(up.headers['content-type'] || ''), range: up.headers['content-range'] || '', buf: Buffer.concat(chunks) };
+  }
+  async function check(k, id) {
+    const l = await link(k, id, true);
+    const head = await peek(l, 'bytes=0-524287');
+    const out = { ok: true, name: l.name, size: l.size, mime: l.mime, upstream: head.status, ranges: head.status === 206 };
+    if (head.status >= 400) return Object.assign(out, { ok: false, problem: 'OneDrive did not send the file (' + head.status + ').' });
+    const b = head.buf;
+    let text = b.toString('latin1');
+    if (b.length >= 4 && b.readUInt32BE(0) === 0x1A45DFA3) out.container = 'WEBM / Matroska';
+    else if (b.length >= 12 && b.toString('latin1', 4, 8) === 'ftyp') { const brand = b.toString('latin1', 8, 12); out.container = brand === 'qt  ' ? 'MOV (QuickTime)' : 'MP4 (' + brand.trim() + ')'; }
+    else out.container = 'unknown';
+    if (!/moov/.test(text) && l.size > b.length && head.status === 206) {
+      const tail = await peek(l, 'bytes=' + Math.max(0, l.size - 524288) + '-' + (l.size - 1));
+      text += tail.buf.toString('latin1');
+      out.indexAtEnd = true;
+    }
+    out.codec = /hvc1|hev1/.test(text) ? 'HEVC (H.265)' : /avc1|avc3/.test(text) ? 'H.264' : /av01/.test(text) ? 'AV1' : /vp09/.test(text) ? 'VP9' : out.container.startsWith('WEBM') ? 'VP8 / VP9' : 'unknown';
+    if (out.codec === 'HEVC (H.265)') { out.ok = false; out.problem = 'The video is HEVC (H.265), which Chrome, Edge and Firefox on most computers cannot play. Save or export it as MP4 with H.264 (most screen recorders and HandBrake offer it) and pick it again.'; }
+    else if (out.container === 'MOV (QuickTime)') out.warn = 'A MOV file plays in some browsers only. MP4 with H.264 plays everywhere.';
+    else if (out.container === 'unknown') { out.ok = false; out.problem = 'This does not look like a video file a browser can play (' + (l.mime || 'unknown type') + ').'; }
+    if (!out.ranges) out.warn = (out.warn ? out.warn + ' ' : '') + 'OneDrive did not send byte ranges, so seeking may not work.';
+    return out;
+  }
+  app.get('/api/sdc/od/:id', async (req, res) => {
+    const id = String(req.params.id || '');
+    if (!odItemOk(id)) return res.status(404).end();
+    const user = signedInUser(req);
+    if (!user) return res.status(401).end();
+    if (!mayManage(user)) {
+      const m = memberOf(user);
+      if (!coursesUsing(id).some((c) => maySee(c, user, m, false))) return res.status(403).end();
+    }
+    const k = odConf();
+    if (!k.ok) return (req.query || {}).check ? res.status(503).json({ ok: false, problem: k.why }) : res.status(503).type('text/plain').send(k.why);
+    /* ?check=1: why a video does not play, in words (the player and the course builder ask). */
+    if ((req.query || {}).check) {
+      try { return res.set('Cache-Control', 'no-store').json(await check(k, id)); }
+      catch (e) { return res.status(200).json({ ok: false, problem: e.message }); }
+    }
+    try {
+      let l = await link(k, id), up;
+      const ask = (x) => call(x.url, { stream: true, timeout: 30000, headers: req.headers.range ? { Range: req.headers.range } : {} });
+      up = await ask(l);
+      if (up.statusCode === 401 || up.statusCode === 403 || up.statusCode === 404) { up.resume(); l = await link(k, id, true); up = await ask(l); }
+      if (up.statusCode >= 400) { up.resume(); return res.status(502).type('text/plain').send('OneDrive did not send the video (' + up.statusCode + ').'); }
+      res.status(up.statusCode === 206 ? 206 : 200);
+      res.set('Content-Type', /^video\//.test(String(up.headers['content-type'] || '')) ? up.headers['content-type'] : l.mime);
+      ['content-length', 'content-range', 'last-modified', 'etag'].forEach((h) => { if (up.headers[h]) res.set(h, up.headers[h]); });
+      res.set('Accept-Ranges', 'bytes');
+      res.set('Cache-Control', 'private, max-age=600');
+      up.pipe(res);
+      req.on('close', () => up.destroy());
+    } catch (e) { if (!res.headersSent) res.status(e.status || 502).type('text/plain').send(e.message); }
   });
 
   const videoInCourses = (lmvId) => coursesUsing(lmvId).length > 0;

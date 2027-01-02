@@ -49,6 +49,7 @@ const SEED = async ()=>{
   }
   await save('clients'); await save('transactions');
   await save('businessEntries'); await save('team');
+  try { localStorage.setItem('boss.dashTab', 'cards'); } catch(e){} window._dt = null; /* (31-12-2026) the earlier cards sit under "All cards" */
   navigate('dashboard');
   return true;
 };

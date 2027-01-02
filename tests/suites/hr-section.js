@@ -108,7 +108,7 @@ suite({mail: true}, async t => {
         hrStores: Object.keys(DB).filter(k=>k.indexOf('hr') === 0).sort()};
     });
     if(r.dup.length) throw new Error('a source reads an HR copy, not the original: ' + r.dup.join(', '));
-    if(r.hrStores.join(',') !== 'hrAppraisals,hrAttendance,hrCompOff,hrConfig,hrIncentives,hrLearning,hrLeave,hrRegularizations,hrSourceMaps')
+    if(r.hrStores.join(',') !== 'hrAppraisals,hrAttendance,hrCompOff,hrConfig,hrIncentives,hrLateAlerts,hrLearning,hrLeave,hrRegularizations,hrSourceMaps')
       throw new Error('HR owns an unexpected set of stores: ' + r.hrStores.join(', '));
     return r.info.length + ' sources, read where they live (' + r.stores.join(', ') + '); HR owns '
       + r.hrStores.length + ' stores of its own and nothing else';
@@ -450,12 +450,19 @@ suite({mail: true}, async t => {
         document.getElementById('f_hrReqTo').value = to;
         document.getElementById('f_hrReqReason').value = reason;
         ['f_hrReqDuration','f_hrReqDelegated'].forEach(id => { const el = document.getElementById(id); if(el && !el.value) el.value = id === 'f_hrReqDuration' ? 'Full Day' : 'No'; });
+        const said = [], al = window.alert; window.alert = m=>said.push(String(m));
         await hrSubmitLeaveRequest();
+        window.alert = al;
         currentUser = was;
-        return (DB.hrLeave || []).find(l=>l.reason === reason);
+        const got = (DB.hrLeave || []).find(l=>l.reason === reason);
+        if(!got) throw new Error('the leave request was not made: ' + said.join(' | ') + ' · ' + ((document.querySelector('.modal') || {}).innerText || '').slice(0, 300));
+        return got;
       };
-      const one = await mk('ZZ to be declined', '2027-01-04', '2027-01-05');
-      const two = await mk('ZZ to be approved', '2027-02-08', '2027-02-08');
+      /* (02-01-2027) dates counted from today, well clear of the earlier step's request for the next working
+         day: fixed dates (04-01-2027) became that very day and overlapped it, which BOSS rightly refuses. */
+      const away = n => { const d = new Date(); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+      const one = await mk('ZZ to be declined', away(40), away(41));
+      const two = await mk('ZZ to be approved', away(70), away(70));
       const was = currentUser; currentUser = head.id;
       /* the inbox offers both decisions by name */
       navigate('hrattendance');
@@ -659,7 +666,8 @@ suite({mail: true}, async t => {
       return out;
     }, {who: plain});
     if(!r.section || !r.rail) throw new Error('HR is not in their rail by default');
-    if(r.items.join(',') !== 'hrattendance')
+    /* (31-12-2026, b2c_Changes §4) plus their own Performance Tracker — "every employee should have access to their own" */
+    if(r.items.join(',') !== 'hrattendance,hrperformance')
       throw new Error('the HR group offers them: ' + r.items.join(', '));
     if(!r.widget) throw new Error('the punch clock is missing');
     if(r.leave) throw new Error('Leave Request is back on the main Dashboard');
@@ -855,14 +863,15 @@ suite({mail: true}, async t => {
       const hr = NAV_GROUPS.find(g=>g.id === 'hr');
       const others = NAV_GROUPS.filter(g=>g.id !== 'hr');
       return {groups, hrItems: hr ? hr.items : [],
-        gated: others.filter(g=>g.gate || g.itemGate).map(g=>g.id),
+        /* compliance (31-12-2026) is a new group, gated by its own access — not an existing one changed */
+        gated: others.filter(g=>g.id !== 'compliance' && (g.gate || g.itemGate)).map(g=>g.id),
         modules: MODULES.filter(m=>/hr/i.test(m)),
         actions: ACTIONS.length, flags: ADMIN_FLAGS.length,
         /* every other module still routes */
         routes: ['lms','cms','rms','dst','reports','settings'].filter(v=>{ navigate(v); return currentView === v; })};
     });
     if(r.groups.indexOf('hr') < 0) throw new Error('the HR group is not in the rail registry');
-    if(r.hrItems.length !== 4) throw new Error('HR carries ' + r.hrItems.length + ' items');
+    if(r.hrItems.length !== 5) throw new Error('HR carries ' + r.hrItems.length + ' items');   // + Performance Tracker (31-12-2026)
     if(r.gated.length) throw new Error('an existing group was given a gate: ' + r.gated.join(', '));
     if(r.modules.length) throw new Error('HR was added to the permission module list: ' + r.modules.join(', '));
     if(r.routes.length !== 6) throw new Error('an existing route stopped working: ' + r.routes.join(', '));

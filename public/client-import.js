@@ -316,7 +316,13 @@ function cwiSipPlan(){
   }
   const inactive = cwi.rows.filter(r=>/\(\s*sip\s+inactive\s*\)/i.test(String(r.v.security_name || ''))).map(r=>r.v);
   if((cwi.sipRows || []).length) return {active: cwi.sipRows, cease: on.filter(o=>!cwi.sipRows.some(v=>cwiSipSame(o, v))), source: 'summary', inactive};
-  return {active: [], cease: on.filter(o=>inactive.some(v=>cwiSipSame(o, v))), source: inactive.length ? 'inactive' : '', inactive};
+  /* No SIP Summary in this statement: the SIPs an earlier statement's summary put on file are no longer
+     listed, so they are not running (14-12-2026). This is also how the STP rows an older reader took for
+     SIPs ("STP Grand Total:" among them) go when the statement is imported again. SIPs from a SIP report
+     are left alone: a statement without a summary says nothing about them. */
+  const fromSummary = o => o._u && /SIP summary of a Client-Wise Import/i.test(String(o._u.notes || ''));
+  const cease = on.filter(o=>inactive.some(v=>cwiSipSame(o, v)) || fromSummary(o));
+  return {active: [], cease, source: inactive.length ? 'inactive' : (cease.length ? 'summary-gone' : ''), inactive};
 }
 function cwiDerive(v){
   if(!v || (cwi && cwi.kind === 'sip')) return v;
@@ -334,8 +340,18 @@ const cwiPortfolioKey = (lay, r) => lay === 'ins_policy' ? maKey(r.identifier) :
 function cwiClassify(resetSelection){
   const existing = cwiExisting();
   const byId = new Map(existing.map(r=>[maHoldingIdentity(r), r]));
+  /* ONE FOLIO, SEVERAL SIPS (05-12-2026). A SIP report can list two or more SIPs in the same
+     scheme and folio (a step-up started later, a second SIP on another day) — NJ's SIP Valuation
+     Report does. Each is its own SIP: in a SIP file the line is told apart by its start date, SIP
+     day and amount too, as the SIP book (platformSips) and maState do. Only a line identical in
+     all of these is a duplicate. It used to be keyed by scheme + folio alone, so the second SIP
+     was marked "dup" and never saved (an NJ file of 19 SIPs, ₹75,000 a month, came in as ₹55,000). */
+  const sipKind = cwi.kind === 'sip';
+  const lineKey = (base, r) => sipKind ? base + '|' + String(r.start_date || '') + '|' + String(r.sip_day || '') + '|' + (cwiNum(r.sip_amount) || '') : base;
+  const byLine = new Map(existing.map(r=>[lineKey(maHoldingIdentity(r), r), r]));
   const taken = new Set();
   cwi.rows.forEach(row=>{ const o = byId.get(cwiIdentity(row.v)); if(o) taken.add(o); });
+  const usedOld = new Set();
   const seen = new Set();
   const money = cwi.kind === 'sip' ? ['sip_amount'] : ['current_value', 'invested', 'quantity', 'current_price', 'xirr', 'portfolio_xirr'];
   cwi.rows.forEach(row=>{
@@ -347,11 +363,15 @@ function cwiClassify(resetSelection){
     else if(v.level !== 'details' && value === null && cwiNum(v.invested) === null && (cwi.kind !== 'sip' || cwiNum(v.quantity) === null)){
       status = 'invalid'; note = cwi.kind === 'sip' ? 'no SIP amount' : 'no amount was read (no current value or invested amount) — type it in, or check the file\'s columns'; }
     else {
-      const id = cwiIdentity(v);
-      if(seen.has(id)){ status = 'dup'; note = 'the same investment appears earlier in the file'; }
+      const id = cwiIdentity(v), line = lineKey(id, v);
+      if(seen.has(line)){ status = 'dup'; note = sipKind ? 'the same SIP (scheme, folio, start date, day and amount) appears earlier in the file' : 'the same investment appears earlier in the file'; }
       else {
-        seen.add(id);
-        let old = byId.get(id);
+        seen.add(line);
+        /* A SIP line is matched to the same SIP on file; failing that, to a SIP of that scheme
+           and folio no other line of the file took (its amount or day changed). */
+        let old = sipKind ? (byLine.get(line) && !usedOld.has(byLine.get(line)) ? byLine.get(line)
+          : existing.find(r=>!usedOld.has(r) && maHoldingIdentity(r) === id && !cwi.rows.some(o=>o !== row && lineKey(cwiIdentity(o.v), o.v) === lineKey(id, r)))) : byId.get(id);
+        if(old && sipKind) usedOld.add(old);
         row.replaces = null;
         if(!old && cwi.kind !== 'sip'){
           const pk = maKey((cwiPlatform() || {}).name);
@@ -418,6 +438,7 @@ function cwiSipBoxHtml(){
   const monthly = (sp.active || []).reduce((n, v)=>n + (cwiNum(v.monthly_amount) || cwiNum(v.sip_amount) || 0), 0);
   const lead = sp.source === 'summary' ? 'This statement also lists the client’s <b>' + sp.active.length + ' active SIP' + (sp.active.length === 1 ? '' : 's') + '</b> (' + money(monthly) + ' a month) — they are imported with it.'
     : sp.source === 'report' ? 'These are the client’s running SIPs on ' + esc(p.name) + '.'
+    : sp.source === 'summary-gone' ? 'This statement lists no running SIPs (it has no SIP Summary).'
     : 'Holdings marked “(SIP Inactive)” in this statement.';
   const cease = sp.cease || [];
   return `<label class="fx-note info" id="cwiSipBox" style="display:flex;gap:8px;align-items:flex-start;margin:0 0 10px;cursor:pointer">
@@ -536,7 +557,7 @@ async function cwiImport(){
     const onlyReplace = !rows.length;
     const created = onlyReplace ? {upload: {id: ''}, version: (cwi.dupFile && cwi.dupFile.version) || '', snapshotDate: cwi.snap || maToday()} : await maCreateUpload({uploadType: 'client', clientName: t.cmsName, clientId: t.id, platform: p.name, product: p.product,
       kind: cwi.kind, batchId, snapshotDate: cwi.snap || null, file: cwi.file.name, fileType: cwi.file.type || '', format: cwi.read.format,
-      size: cwi.file.size, sha256: cwi.dupFile ? null : cwi.sha, status: 'Processed', notes: notes.join('; ') + (cwi.dupFile ? '; the same file read again for figures the first import did not have' : ''), rows, buffer: cwi.read.buffer});
+      size: cwi.file.size, sha256: cwi.dupFile ? null : cwi.sha, status: 'Processed', notes: notes.join('; ') + (cwi.dupFile ? '; the same file read again for figures the first import did not have' : ''), rows, buffer: cwi.read.buffer, full: false});
     if(created.skipped) throw new Error(created.message);
     /* What the report replaces: holdings it no longer lists (when asked),
        and entries it matched under another folio or spelling. Each goes as
@@ -559,7 +580,7 @@ async function cwiImport(){
       const srows = sp.active.map(v=>{ const o = Object.assign({}, v, {client_name: t.cmsName, pan: maPanOf(t.pan) || v.pan || null, cid: t.id}); delete o.__derived; return o; });
       const su = await maCreateUpload({uploadType: 'client', clientName: t.cmsName, clientId: t.id, platform: p.name, product: p.product,
         kind: 'sip', batchId: batchId + '-SIP', snapshotDate: cwi.snap || created.snapshotDate || null, file: cwi.file.name, fileType: cwi.file.type || '', format: cwi.read.format,
-        size: cwi.file.size, sha256: cwi.sha, status: 'Processed', notes: 'SIP summary of a Client-Wise Import of holdings', rows: srows, buffer: cwi.read.buffer});
+        size: cwi.file.size, sha256: cwi.sha, status: 'Processed', notes: 'SIP summary of a Client-Wise Import of holdings', rows: srows, buffer: cwi.read.buffer, full: false});
       if(!su.skipped) cwi.sipAdded = srows.length;
     }
     if(cwi.sipOn && (sp.cease || []).length){
@@ -710,6 +731,25 @@ function cwdItems(clientId){
   };
   legacy(DB.platformHoldings, 'platformHoldings');
   legacy(DB.platformSips, 'platformSips');
+  /* LINES WITH NO UPLOAD ROWS BEHIND THEM (30-12-2026). Reported: a client's AUM from a bulk (platform-wise) upload
+     showed on the Portfolio tab, but this list said "No imported investment data". The list was built only from
+     upload rows that name this client — and a portfolio line can outlive its rows: the bulk file's rows no longer
+     tie to this client (matched by name once, or the client was merged / re-matched), the upload's rows are not on
+     file, or a rebuild that would have set the line aside was cancelled. Such a line still counted and could not be
+     deleted. Now every live imported line of this client that no upload row of theirs gives is listed too, by
+     platform, and deleting sets it aside (deletedAt + maStale — not counted anywhere, never hard-deleted). */
+  const backed = new Set();
+  st.all.forEach(r=>{ if(r._c && r._c.clientId === clientId) backed.add((r._u.kind === 'sip' ? 'platformSips' : 'platformHoldings') + '|' + r.product + '|' + maKey(r.platform)); });
+  const orphan = (list, label) => {
+    const by = new Map();
+    (list || []).filter(h=>h && !h.deletedAt && h.clientId === clientId && h.source === 'multiasset' && !backed.has(label + '|' + h.product + '|' + maKey(h.platform)))
+      .forEach(h=>{ const k = h.platform + '|' + h.product; if(!by.has(k)) by.set(k, []); by.get(k).push(h); });
+    by.forEach((hs, k)=>items.push({key: 'o:' + label + ':' + k, kind: 'orphan', store: label, ids: hs.map(h=>h.id), platform: hs[0].platform || '—', product: hs[0].product || '',
+      what: 'Imported line — its upload rows no longer name this client', report: label === 'platformSips' ? 'SIP' : 'AUM',
+      file: hs[0].file || '', at: hs[0].asOf || '', rows: hs.length, others: 0}));
+  };
+  orphan(DB.platformHoldings, 'platformHoldings');
+  orphan(DB.platformSips, 'platformSips');
   return items.sort((a, b)=>String(a.platform).localeCompare(String(b.platform)) || String(b.at || '').localeCompare(String(a.at || '')));
 }
 function cwdOpen(clientId){
@@ -789,6 +829,15 @@ async function cwdDelete(){
       DB[store] = (DB[store] || []).filter(h=>!(h && h.clientId === clientId && h.source !== 'multiasset' && plats.has(h.platform || '—')));
       await save(store);
       details.push({field: 'Older platform import · ' + (store === 'platformSips' ? 'SIP' : 'AUM') + ' · ' + Array.from(plats).join(', '), oldValue: (before - DB[store].length) + ' row(s)', newValue: 'deleted'});
+    }
+    for(const store of ['platformHoldings', 'platformSips']){
+      const ids = new Set([].concat(...items.filter(x=>x.kind === 'orphan' && x.store === store).map(x=>x.ids)));
+      if(!ids.size) continue;
+      const at = new Date().toISOString();
+      let n = 0;
+      (DB[store] || []).forEach(h=>{ if(h && ids.has(h.id) && !h.deletedAt){ h.deletedAt = at; h.deletedBy = currentUser; h.maStale = true; h.maStaleAt = at; n++; } });
+      await save(store);
+      details.push({field: 'Imported line with no upload rows · ' + (store === 'platformSips' ? 'SIP' : 'AUM'), oldValue: n + ' line(s)', newValue: 'set aside (not counted)'});
     }
     maInvalidate();
     await maSyncCrm({clientIds: [clientId]});

@@ -124,7 +124,7 @@ suite(async t => {
       const labels = (html.match(/<label>[^<]*/g) || [])
         .map(x=>x.replace('<label>','').trim()).filter(Boolean);
       const sw = allocSchemeLineHtml(Object.assign({}, line, {transactionType:'Switch'}), 0, ['Lumpsum']);
-      return {labels, toScheme: /<label>To Scheme/.test(sw),
+      return {labels, toScheme: /<label>From /.test(sw) && /<label>To /.test(sw),   // 22-12-2026: a Switch asks From and To
               statusOpts: cfgLabels('alloc.lineStatuses'), pending: allocStatusAt('pending'),
               statusInHtml: html.indexOf(allocStatusAt('pending')) >= 0};
     });

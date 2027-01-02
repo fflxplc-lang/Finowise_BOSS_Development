@@ -117,6 +117,44 @@ function bigStore(){
       await cdp.send('Emulation.setCPUThrottlingRate', {rate: Number(process.env.THROTTLE)});
       console.log('browser slowed ' + process.env.THROTTLE + 'x (an ordinary office PC)');
     }
+    /* PROFILE=view: a CPU profile of drawing that one screen, the functions that took the time, by self time
+       and by total time (21-12-2026, for the slow Insights › Analytics page). */
+    if(process.env.PROFILE){
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', {interval: 100});
+      await cdp.send('Profiler.start');
+      await page.evaluate(v => { const [a, b] = v.split(':'); navigate(a, b); }, process.env.PROFILE);
+      const {profile} = await cdp.send('Profiler.stop');
+      const byId = new Map(profile.nodes.map(n => [n.id, n])), self = new Map(), parent = new Map();
+      profile.nodes.forEach(n => (n.children || []).forEach(c => parent.set(c, n.id)));
+      const dt = profile.timeDeltas, cnt = new Map();
+      profile.samples.forEach((id, i) => cnt.set(id, (cnt.get(id) || 0) + (dt[i] || 0)));
+      const name = n => (n.callFrame.functionName || '(anon)') + ':' + (n.callFrame.lineNumber + 1);
+      const tot = new Map();
+      for(const [id, us] of cnt){
+        const n = byId.get(id); self.set(name(n), (self.get(name(n)) || 0) + us);
+        const seen = new Set(); let cur = id;
+        while(cur){ const nm = name(byId.get(cur)); if(!seen.has(nm)){ seen.add(nm); tot.set(nm, (tot.get(nm) || 0) + us); } cur = parent.get(cur); }
+      }
+      const top = m => [...m].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([k, v]) => '  ' + String(Math.round(v / 1000)).padStart(6) + ' ms  ' + k).join('\n');
+      console.log('self time:\n' + top(self) + '\ntotal time:\n' + top(tot));
+      return;
+    }
+    /* REPORTS=1: how long each report under Insights › Reports takes to draw. */
+    if(process.env.REPORTS){
+      const r = await page.evaluate(async () => {
+        const out = [];
+        for(const rep of REPORTS){
+          const t0 = performance.now(); let err = '';
+          try { openReport(rep.id); } catch(e){ err = String(e).slice(0, 80); }
+          await new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res)));
+          out.push([rep.id, Math.round(performance.now() - t0), err]);
+        }
+        return out;
+      });
+      r.forEach(x => console.log(('report ' + x[0]).padEnd(34) + String(x[1]).padStart(6) + ' ms ' + x[2]));
+      return;
+    }
     const views = (process.env.VIEWS || 'dashboard,lms,lng,cms,rms,dst,recommendations,meetings,calls,arc,dwt,djt,business,transactions,campaigns,projects,reports,mis,analytics,sdcanalytics,skills,teammembers,queries,recyclebin,approvals,profile,hrdashboard,hrattendance,portfolio').split(',');
     const ids = await page.evaluate(() => ({c: DB.clients[5].id, r: DB.reviews[5].id, l: DB.leads[5].id}));
     const cases = views.map(v => [v, null]).concat([['cms', ids.c], ['rms', ids.r], ['lms', ids.l], ['settings', 'importmgmt'], ['settings', 'sdccourses']]);

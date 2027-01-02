@@ -97,8 +97,20 @@ data.
 **Roll back a bad deploy:** revert the commit and push — that *is* the rollback,
 since the server hard-resets to whatever `main` says, within a minute.
 
-**Back up the data:** `scp lifex:/home/finowise/data/data.json ./backup.json`
-(it is the entire database).
+**Back up the data:** copy the whole data folder —
+`scp -r lifex:/home/finowise/data ./backup-data` — not data.json alone. Since
+15-12-2026 a save goes into `data.json.journal.<n>` beside data.json, and
+data.json is brought up to date every 10 minutes, when the journal grows, and
+whenever the server stops. So data.json alone, copied from a running server, can
+be up to about ten minutes behind; data.json together with its journal files is
+complete. (Stop the server first and data.json alone is complete.)
+
+**Putting a backup back:** stop the server, put the backup's data.json **and**
+its `data.json.journal.*` files in place (remove the current journal files), and
+start it. A journal that does not continue the data.json beside it is never
+applied: the server renames it `….unapplied-<time>` and says so in its log.
+Emergency switch: `CRM_JOURNAL=off` in the server's env makes every save rewrite
+data.json whole, as before (any journal on disk is still read in at start).
 
 ## TLS
 
@@ -106,3 +118,35 @@ Let's Encrypt via certbot, auto-renewing through the `certbot.timer` systemd
 unit. The certificate was issued **without a contact email**, so there will be
 no warning mail if renewal ever breaks. To add one:
 `certbot update_account --email you@example.com`.
+
+## Backups in OneDrive and recovery (01-01-2027)
+
+Setup › Import / Export & Backup › **Backup & Recovery** (administrators only). Every night at 00:00 IST BOSS
+takes an encrypted backup of the whole system (every store, users.db, every file of the data folder, the media
+folder) and puts it in OneDrive through the Microsoft 365 connection. Full backups on Sunday, differential ones
+in between. Nothing of the backup stays on the server.
+
+- The Azure app in Setup › Connections › Microsoft 365 needs the **Files.ReadWrite.All** *application* permission
+  with admin consent (the same one client documents use).
+- Server-side folder: `/home/finowise-b2c/onedrive-backup` (made by BOSS itself; `CRM_BACKUP_DIR` moves it).
+  It holds `secrets.json` (the encryption key, 0600), `state.json` (settings and history), and for 7 days the
+  data as it was before a restore (`pre-restore-*`). It is not inside the data folder and never in a backup.
+- **Keep the recovery key offline** (Backup & Recovery › Recovery Key & Security › Show). Without it and the
+  server, the backups cannot be opened. `CRM_BACKUP_KEY=BOSS1-…` in app.env overrides `secrets.json`.
+- `CRM_BACKUP=off` in app.env stops the automatic schedule (the page still works).
+
+**Restore on the same server:** Backup & Recovery › Restore. The backup is downloaded, checked, extracted and
+validated first; then writes stop, the current data is moved to `pre-restore-*`, the backup is put in place and
+the service exits (systemd restarts it). On start BOSS checks the data against the backup and, if it does not
+match, puts the previous data back by itself.
+
+**Restore on a brand-new server:** set the server up (setup.sh), stop the service, then as the app user:
+
+```bash
+cd /home/finowise-b2c/app
+export MS_TENANT_ID=… MS_CLIENT_ID=… MS_CLIENT_SECRET=… MS_ONEDRIVE_USER=<backup account> BOSS_BACKUP_KEY="BOSS1-…"
+node scripts/boss-restore.js list
+node scripts/boss-restore.js restore latest --data /home/finowise-b2c/data
+```
+
+Then `systemctl start finowise-b2c` and, in Backup & Recovery, press "Find backups in OneDrive".

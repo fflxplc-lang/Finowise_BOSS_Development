@@ -20,6 +20,8 @@ const DRAW = `() => { navigate('dashboard'); return document.getElementById('con
 
 suite(async t => {
   await t.home();
+  /* (31-12-2026) The Dashboard opens on Home; these cards are kept, whole, under its "All cards" tab. */
+  await t.eval(()=>{ try { localStorage.setItem('boss.dashTab', 'cards'); } catch(e){} window._dt = null; });
   let mgr = null, rm = null;
 
   await t.step('every card on the dashboard comes from the register', async () => {

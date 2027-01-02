@@ -5,6 +5,8 @@
 const {suite} = require('../lib/harness');
 suite(async t => {
   await t.home();
+  /* (31-12-2026) The Dashboard opens on Home; these cards are kept, whole, under its "All cards" tab. */
+  await t.eval(()=>{ try { localStorage.setItem('boss.dashTab', 'cards'); } catch(e){} window._dt = null; });
   await t.step('holdings in MF, Stocks and PMS show under those products; Asset class keeps Equity / Debt', async () => {
     const r = await t.eval(async ()=>{
       const c = {id: uid('CMS'), cmsName: 'ZZ Product Cut', pan: 'ZZPRC1234P', rmName: currentUser, createdAt: new Date().toISOString()};
